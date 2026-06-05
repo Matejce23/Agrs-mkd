@@ -1,0 +1,24 @@
+{
+  "name": "skalio-optimizer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Skalio Optimizer — RSOC campaign suggestions & optimization bot (Phase 1: Suggestions)",
+  "type": "module",
+  "scripts": {
+    "dev:server": "node --watch server/index.js",
+    "start": "node server/index.js",
+    "build:client": "cd client && npm install && npm run build",
+    "dev:client": "cd client && npm run dev",
+    "test": "node --test server/",
+    "postinstall": "echo 'Run: npm run build:client before npm start'"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "sharp": "^0.33.5"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

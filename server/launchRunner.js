@@ -1,0 +1,190 @@
+// Bulk AI Launch from a competitor feed. Functions take an injected client so
+// they're testable. Preview returns rich, editable items; run launches the exact
+// items it's given (after the user deletes any), with per-category presets.
+
+import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative } from './aiLaunch.js';
+import { DEFAULT_FEEDS } from './launchConfig.js';
+import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL } from './launchClassify.js';
+import { buildAdText } from './launchText.js';
+import { scanImage as realScanImage, visionConfigured } from './complianceVision.js';
+import { geoForKeyword, geoAIConfigured } from './geoAI.js';
+
+const LANG = { EN: 'English - en', ES: 'Spanish - es', DE: 'German - de', FR: 'French - fr', IT: 'Italian - it', PT: 'Portuguese - pt' };
+export const launchLanguage = (code) => LANG[(code || 'EN').toUpperCase()] || 'English - en';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const TIMEZONE = process.env.BOT_TIMEZONE || 'Europe/Skopje';
+const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+export const normKeyword = (k) => (k || '').trim().toLowerCase();
+
+export function lastDaysRange(days = 7) {
+  const end = new Date();
+  const start = new Date(end.getTime() - (Math.max(1, days) - 1) * 86400000);
+  return { startDate: ymd(start), endDate: ymd(end) };
+}
+
+function filtersFor(params) {
+  const { startDate, endDate } = lastDaysRange(params.lastDays || 7);
+  const daysRunning = (params.daysActiveMin && params.daysActiveMax)
+    ? [Number(params.daysActiveMin), Number(params.daysActiveMax)] : null;
+  return {
+    date: `${startDate},${endDate}`,
+    language: (params.language || 'EN').toUpperCase(),
+    feedProvider: params.feedProvider || undefined,           // '' = All competitors
+    mediaType: params.mediaType || undefined,
+    mainKeywordContains: (params.mainKeywordContains || '').trim() || undefined, // keyword search
+    daysRunning,
+  };
+}
+
+// Build editable launch items: top-N keywords after compliance + dedupe filtering,
+// each with up to 3 distinct competitor images, geo, headline, text, category.
+export async function collectTargets(client, params, ctx = {}) {
+  const launched = ctx.launched instanceof Set ? ctx.launched : new Set();
+  const f = filtersFor(params);
+  const quantity = Math.max(1, Math.min(Number(params.quantity) || 1, 200));
+  const maxImages = Math.max(1, Math.min(Number(params.maxImages) || 2, 3));   // default 2 per campaign
+  const stats = { scanned: 0, avoidedCompliance: 0, skippedDuplicate: 0, noImage: 0, imageScanned: 0, imageFixed: 0, imageRejected: 0 };
+  const items = [];
+  const blockedList = [];   // {keyword, term} — the auto-deleted keywords + trigger word
+  const dupeList = [];       // keywords skipped because already launched
+
+  // Vision scanner: inject ctx.scanImage (tests), else use Groq if configured,
+  // else null (scanning skipped). params.scanImages === false disables it.
+  const scanFn = ('scanImage' in ctx) ? ctx.scanImage
+    : (visionConfigured() && params.scanImages !== false ? realScanImage : null);
+
+  for (let page = 1; page <= 5 && items.length < quantity; page++) {
+    const folders = await client.adSpyKeywordFolders({ ...f, page, limit: 50 });
+    if (!folders.length) break;
+    for (const folder of folders) {
+      if (items.length >= quantity) break;
+      stats.scanned++;
+      const kw = folder.main_keyword;
+      const term = complianceBlock(kw);
+      if (term) { stats.avoidedCompliance++; blockedList.push({ keyword: kw, term }); continue; }
+      if (launched.has(normKeyword(kw))) { stats.skippedDuplicate++; dupeList.push(kw); continue; }
+
+      let ads = [];
+      try { ads = await client.adSpyKeywordAds({ keyword: kw, ...f }); } catch { /* */ }
+      let images = imagesFromAds(ads, maxImages);
+      if (!images.length) { stats.noImage++; continue; }
+      const primary = ads.find((a) => bestImageUrl(a) && parseGeo(a.geo).length) || ads.find((a) => bestImageUrl(a)) || ads[0];
+
+      // Vision compliance: compliant images stay manual; flagged images become
+      // gpt-image-2-low fix-creatives; scan-errors are dropped. Campaign dropped
+      // only if nothing usable remains. imageReview = per-image status for the UI.
+      let fixCreatives = [];
+      let imageReview;
+      if (scanFn) {
+        const verdicts = await Promise.all(images.map((img) => scanFn({ url: img.URL, keyword: kw })));
+        stats.imageScanned += images.length;
+        const kept = [];
+        const reasons = [];
+        imageReview = [];
+        verdicts.forEach((v, i) => {
+          const url = images[i].URL;
+          if (v && v.compliant) { kept.push(images[i]); imageReview.push({ url, status: 'ok' }); return; }
+          if (v && v._error) { stats.imageRejected++; reasons.push(v.reasons?.[0] || 'scan error'); imageReview.push({ url, status: 'dropped', reason: v.reasons?.[0] || 'scan error' }); return; }
+          stats.imageFixed++;
+          if (v?.reasons?.[0]) reasons.push(v.reasons[0]);
+          fixCreatives.push(buildFixCreative(images[i], v, fixCreatives.length, { introText: params.introText }));
+          imageReview.push({ url, status: 'fix', reason: v.reasons?.[0] || 'non-compliant' });
+        });
+        if (!kept.length && !fixCreatives.length) {
+          blockedList.push({ keyword: kw, term: `image: ${reasons[0] || 'non-compliant'}` });
+          continue;
+        }
+        images = kept;
+      } else {
+        imageReview = images.map((im) => ({ url: im.URL, status: 'ok' }));
+      }
+
+      const category = classifyCategory(kw);
+      const { primaryText, headline } = buildAdText(kw, category);  // always-manual compliant text
+      const competitorGeo = parseGeo(primary?.geo);
+      let geo;
+      if (params.geoMode === 'ai') {
+        const ai = await geoForKeyword(kw);            // AI picks sensible countries from the keyword
+        geo = ai.length ? ai : competitorGeo;          // fall back to competitor geo
+      } else {
+        geo = resolveGeo(params.geoMode, competitorGeo);
+      }
+      items.push({
+        keyword: kw,
+        competitors: folder.count,
+        category,
+        geo,
+        images,
+        fixCreatives,
+        imageReview,
+        imageCount: images.length + fixCreatives.length,
+        fixedCount: fixCreatives.length,
+        headline,
+        primaryText,
+      });
+    }
+    if (folders.length < 50) break;
+  }
+  return { items, stats, blocked: blockedList, duplicates: dupeList };
+}
+
+function categoryCounts(list) {
+  const c = { none: 0, credit: 0, employment: 0, housing: 0 };
+  for (const x of list) c[x.category || 'none'] = (c[x.category || 'none'] || 0) + 1;
+  return c;
+}
+
+export async function previewBatch(client, params, opts = {}) {
+  const ctx = { launched: opts.launched };
+  if ('scanImage' in opts) ctx.scanImage = opts.scanImage;   // test injection / disable
+  const { items, stats, blocked, duplicates } = await collectTargets(client, params, ctx);
+  const feeds = params.feeds || DEFAULT_FEEDS;
+  const perCampaignDaily = (opts.dailyBudget || 5) * feeds.length;
+  return {
+    items, stats, blocked, duplicates,
+    categoryCounts: categoryCounts(items),
+    perCampaignDaily,
+    totalDailyBudget: perCampaignDaily * items.length,
+  };
+}
+
+/**
+ * Launch the given items (already filtered/edited by the user).
+ * @param {Array} items   from preview (keyword, images, headline, primaryText, geo, category)
+ * @param {Object} opts   { buyer, language, feeds, creativeMode, creatives,
+ *                          presetForCategory:{none,credit,employment,housing}->{presetId,presetData}|null,
+ *                          onLaunched(keyword), throttleMs }
+ */
+export async function runBatch(client, items, opts = {}) {
+  const language = launchLanguage(opts.language);
+  const feeds = opts.feeds || DEFAULT_FEEDS;
+  const presetFor = opts.presetForCategory || {};
+  const results = [];
+
+  for (const item of items || []) {
+    const cat = item.category || 'none';
+    const preset = presetFor[cat];
+    if (!preset) {
+      // ban-safety: never launch a special-category keyword under the wrong preset
+      results.push({ keyword: item.keyword, category: cat, ok: false, skipped: `no ${CATEGORY_LABEL[cat]} preset configured` });
+      continue;
+    }
+    const spec = { keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [], headline: item.headline, primaryText: item.primaryText, countries: item.geo };
+    const body = buildLaunchPayload(spec, {
+      buyer: opts.buyer, language, feeds, notes: opts.notes || undefined,
+      presetId: preset.presetId, presetData: preset.presetData,
+      creativeMode: opts.creativeMode || 'manual', creatives: opts.creatives || [],
+    });
+    try {
+      const r = await client.createAICampaign(body);
+      results.push({ keyword: item.keyword, category: cat, ok: true, processId: r.processId, queued: r.data?.successful ?? null });
+      opts.onLaunched?.(item.keyword);
+    } catch (e) {
+      results.push({ keyword: item.keyword, category: cat, ok: false, error: e.message });
+    }
+    await sleep(opts.throttleMs ?? 1500);
+  }
+
+  const launchedItems = results.filter((r) => r.ok);
+  return { launched: launchedItems.length, total: results.length, results, categoryCounts: categoryCounts(launchedItems) };
+}

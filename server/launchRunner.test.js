@@ -1,0 +1,127 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { previewBatch, runBatch, collectTargets } from './launchRunner.js';
+
+const mkAd = (id, kw, img, geo = 'US, CA') => ({ id, main_keyword: kw, media_url_gcs: `["${img}"]`, page_name: 'P', description: `${kw} H`, texts: `${kw} T`, geo });
+
+function fakeClient({ folders, adsByKeyword, onCreate } = {}) {
+  const calls = { create: [] };
+  return {
+    calls,
+    async adSpyKeywordFolders({ page }) { return page === 1 ? (folders || []) : []; },
+    async adSpyKeywordAds({ keyword }) { return (adsByKeyword && adsByKeyword[keyword]) || []; },
+    async createAICampaign(b) { calls.create.push(b); return onCreate ? onCreate(b) : { processId: 'p', data: { successful: 2 } }; },
+  };
+}
+
+test('preview filters compliance + dedupe, gathers 3 images, counts categories', async () => {
+  const folders = [
+    { main_keyword: 'Free Phones', count: 50 },              // compliance-blocked (free)
+    { main_keyword: 'Police Impound Suvs', count: 40 },      // none
+    { main_keyword: 'Housing Grants For Moms', count: 30 },  // housing
+    { main_keyword: 'Already Launched Kw', count: 20 },      // duplicate
+    { main_keyword: 'Nursing Careers', count: 10 },          // employment
+  ];
+  const adsByKeyword = {
+    'Police Impound Suvs': [mkAd('a1', 'Police Impound Suvs', 'https://g/1.jpg', 'US, GB'), mkAd('a2', 'x', 'https://g/2.jpg'), mkAd('a3', 'x', 'https://g/3.jpg')],
+    'Housing Grants For Moms': [mkAd('b1', 'x', 'https://g/4.jpg')],
+    'Nursing Careers': [mkAd('c1', 'x', 'https://g/5.jpg')],
+  };
+  const client = fakeClient({ folders, adsByKeyword });
+  const r = await previewBatch(client, { quantity: 10, feeds: ['predicto', 'mine'], geoMode: 'competitor' }, { launched: new Set(['already launched kw']), scanImage: null });
+
+  assert.equal(r.stats.avoidedCompliance, 1);
+  assert.equal(r.stats.skippedDuplicate, 1);
+  assert.deepEqual(r.blocked, [{ keyword: 'Free Phones', term: 'free' }]); // deleted list w/ trigger word
+  assert.deepEqual(r.duplicates, ['Already Launched Kw']);
+  assert.equal(r.items.length, 3);
+  assert.equal(r.items[0].images.length, 2);              // default 2 images per campaign
+  assert.deepEqual(r.items[0].geo, ['US', 'GB']);          // competitor geo
+  assert.deepEqual(r.categoryCounts, { none: 1, credit: 0, employment: 1, housing: 1 });
+  assert.equal(r.perCampaignDaily, 10);                    // $5 x 2 feeds
+  assert.equal(r.totalDailyBudget, 30);
+  // manual templated text; headline == primary text
+  for (const it of r.items) {
+    assert.ok(it.primaryText.includes(it.keyword));
+    assert.equal(it.headline, it.primaryText);
+  }
+  // special categories must use structure 1/2 ("Read More About" / "Learn More About")
+  const housing = r.items.find((i) => i.category === 'housing');
+  assert.match(housing.primaryText, /^(Read More About|Learn More About) /);
+});
+
+test('geo template overrides competitor geo', async () => {
+  const folders = [{ main_keyword: 'Police Impound Suvs', count: 40 }];
+  const adsByKeyword = { 'Police Impound Suvs': [mkAd('a1', 'x', 'https://g/1.jpg', 'DE, FR')] };
+  const r = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 1, geoMode: 't1en' }, { scanImage: null });
+  assert.deepEqual(r.items[0].geo, ['US', 'AU', 'CA', 'GB']);
+});
+
+test('vision: flagged images become gpt-image fix-creatives; compliant stay manual', async () => {
+  const folders = [{ main_keyword: 'Rent To Own Cars', count: 30 }];
+  const adsByKeyword = {
+    'Rent To Own Cars': [
+      mkAd('a1', 'x', 'https://g/sexy.jpg'),    // flagged, has text -> fix + intro
+      mkAd('a2', 'x', 'https://g/ok.jpg'),      // compliant -> manual
+      mkAd('a3', 'x', 'https://g/notext.jpg'),  // flagged, no text -> fix, no intro
+    ],
+  };
+  const scanImage = async ({ url }) => {
+    if (url.includes('sexy')) return { compliant: false, hasText: true, reasons: ['cleavage'] };
+    if (url.includes('notext')) return { compliant: false, hasText: false, reasons: ['arrow as CTA'] };
+    return { compliant: true, hasText: false, reasons: [] };
+  };
+  const r = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 5, maxImages: 3 }, { scanImage });
+  assert.equal(r.items.length, 1);
+  const it = r.items[0];
+  assert.equal(it.images.length, 1);              // ok.jpg stays manual
+  assert.equal(it.fixedCount, 2);
+  assert.equal(it.imageCount, 3);                 // 1 manual + 2 fixed
+  assert.equal(r.stats.imageScanned, 3);
+  assert.equal(r.stats.imageFixed, 2);
+  assert.deepEqual(it.imageReview.map((x) => x.status).sort(), ['fix', 'fix', 'ok']); // per-image status for the modal
+  const sexyFix = it.fixCreatives.find((c) => c.referenceFile.url.includes('sexy'));
+  assert.equal(sexyFix.introText, 'Explore more on');         // has text -> intro
+  assert.match(sexyFix.instructions, /Specifically fix: cleavage/);
+  const noTextFix = it.fixCreatives.find((c) => c.referenceFile.url.includes('notext'));
+  assert.equal(noTextFix.introText, '');                       // no text -> no intro
+});
+
+test('vision: scan-error image dropped; all-error campaign blocked', async () => {
+  const folders = [{ main_keyword: 'Dental Implants', count: 20 }];
+  const adsByKeyword = { 'Dental Implants': [mkAd('b1', 'x', 'https://g/e1.jpg'), mkAd('b2', 'x', 'https://g/e2.jpg')] };
+  const scanImage = async () => ({ compliant: false, _error: 'network', reasons: ['scan error: network'] });
+  const r = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 5 }, { scanImage });
+  assert.equal(r.items.length, 0);
+  assert.equal(r.stats.imageRejected, 2);
+  assert.match(r.blocked.find((b) => b.keyword === 'Dental Implants').term, /image:/);
+});
+
+test('runBatch launches per-category preset and records launched', async () => {
+  const items = [
+    { keyword: 'Police Impound Suvs', category: 'none', images: [{ id: 'i', URL: 'u' }], headline: 'H', primaryText: 'T', geo: ['US'] },
+    { keyword: 'Housing Grants', category: 'housing', images: [{ id: 'i', URL: 'u' }], headline: 'H', primaryText: 'T', geo: ['US'] },
+  ];
+  const launched = [];
+  const client = fakeClient({});
+  const presetForCategory = {
+    none: { presetId: 'none-id', presetData: { campaign: { special_ad_categories: [] } } },
+    housing: { presetId: 'house-id', presetData: { campaign: { special_ad_categories: ['HOUSING'] } } },
+    credit: null, employment: null,
+  };
+  const r = await runBatch(client, items, { buyer: 'mat', presetForCategory, throttleMs: 0, onLaunched: (k) => launched.push(k) });
+  assert.equal(r.launched, 2);
+  assert.equal(client.calls.create[1].presetId, 'house-id');
+  assert.deepEqual(r.categoryCounts, { none: 1, credit: 0, employment: 0, housing: 1 });
+  assert.deepEqual(launched, ['Police Impound Suvs', 'Housing Grants']);
+});
+
+test('runBatch SKIPS a special-category keyword with no matching preset (ban safety)', async () => {
+  const items = [{ keyword: 'Personal Loans', category: 'credit', images: [{ id: 'i', URL: 'u' }], headline: 'H', primaryText: 'T', geo: ['US'] }];
+  const client = fakeClient({});
+  const presetForCategory = { none: { presetId: 'n', presetData: {} }, credit: null, employment: null, housing: null };
+  const r = await runBatch(client, items, { buyer: 'mat', presetForCategory, throttleMs: 0 });
+  assert.equal(r.launched, 0);
+  assert.equal(client.calls.create.length, 0);
+  assert.match(r.results[0].skipped, /Credit preset/);
+});

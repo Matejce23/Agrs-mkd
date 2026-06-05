@@ -1,0 +1,8 @@
+node_modules/
+client/node_modules/
+client/dist/
+.env
+config/users.json
+config/state/
+*.log
+.DS_Store

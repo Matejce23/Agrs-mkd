@@ -1,0 +1,115 @@
+// Per-user rules + bot settings + integration settings. File-backed for now
+// (one JSON per user under config/state/). Postgres-ready: swap these functions
+// for DB queries in Phase 2 and nothing else changes.
+
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { DEFAULT_RULES } from './ruleEngine.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+// STATE_DIR should point at a Render persistent disk in production so per-user
+// state (dedupe history, bot mode, audit log, telegram) survives deploys/restarts.
+const STATE_DIR = process.env.STATE_DIR || join(__dirname, '..', 'config', 'state');
+
+const DEFAULT_SETTINGS = {
+  // Shared bot: each buyer connects by pressing Start. We store their chat id +
+  // a unique start code that links the Telegram chat to this website account.
+  telegram: { connected: false, chatId: '', code: '', username: '' },
+  // The bot checks campaigns every hour at these minutes past the hour.
+  // [14] => 09:14, 10:14, 11:14 ... (Europe/Skopje). This is only WHEN it runs;
+  // it always follows the current rules.
+  schedule: { minutes: [14], timezone: 'Europe/Skopje' },
+};
+
+function pathFor(username) { return join(STATE_DIR, `${username}.json`); }
+function ensureDir() { if (!existsSync(STATE_DIR)) mkdirSync(STATE_DIR, { recursive: true }); }
+
+function defaults() {
+  return {
+    rules: JSON.parse(JSON.stringify(DEFAULT_RULES)),
+    bot: { mode: 'off', emergencyStop: false }, // mode: off | test | live
+    settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
+    campaignState: {}, // per-campaign guards, e.g. { [campaignId]: { lastPushDate } }
+    log: [],           // capped optimizer audit log, newest first
+    launchLog: [],     // capped AI-launch batch log, newest first
+    launchedKeywords: {}, // normalized keyword -> last launch ISO date (dedupe)
+  };
+}
+
+function write(username, state) {
+  ensureDir();
+  writeFileSync(pathFor(username), JSON.stringify(state, null, 2));
+  return state;
+}
+
+export function getState(username) {
+  ensureDir();
+  const f = pathFor(username);
+  if (!existsSync(f)) return write(username, defaults());
+  try {
+    const s = JSON.parse(readFileSync(f, 'utf8'));
+    const d = defaults();
+    const bot = { ...d.bot, ...(s.bot || {}) };
+    if (!s.bot?.mode && typeof s.bot?.enabled === 'boolean') bot.mode = s.bot.enabled ? 'live' : 'off'; // migrate
+    delete bot.enabled;
+    return {
+      rules: s.rules || d.rules,
+      bot,
+      settings: {
+        telegram: { ...d.settings.telegram, ...(s.settings?.telegram || {}) },
+        schedule: { ...d.settings.schedule, ...(s.settings?.schedule || {}) },
+      },
+      campaignState: s.campaignState || {},
+      log: Array.isArray(s.log) ? s.log : [],
+      launchLog: Array.isArray(s.launchLog) ? s.launchLog : [],
+      launchedKeywords: s.launchedKeywords || {},
+    };
+  } catch {
+    return defaults();
+  }
+}
+
+export function saveRules(username, rules) {
+  const s = getState(username); s.rules = rules; return write(username, s);
+}
+export function saveBot(username, bot) {
+  const s = getState(username); s.bot = { ...s.bot, ...bot }; return write(username, s);
+}
+export function saveSettings(username, settings) {
+  const s = getState(username);
+  s.settings = {
+    telegram: { ...s.settings.telegram, ...(settings.telegram || {}) },
+    schedule: { ...s.settings.schedule, ...(settings.schedule || {}) },
+  };
+  return write(username, s);
+}
+export function resetRules(username) {
+  return saveRules(username, defaults().rules);
+}
+export function saveCampaignState(username, campaignState) {
+  const s = getState(username); s.campaignState = campaignState; return write(username, s);
+}
+export function appendLog(username, entry) {
+  const s = getState(username);
+  s.log = [entry, ...(s.log || [])].slice(0, 200); // newest first, capped
+  return write(username, s);
+}
+export function getLog(username) { return getState(username).log || []; }
+export function appendLaunchLog(username, entry) {
+  const s = getState(username);
+  s.launchLog = [entry, ...(s.launchLog || [])].slice(0, 100);
+  return write(username, s);
+}
+export function getLaunchLog(username) { return getState(username).launchLog || []; }
+export function recordLaunchedKeywords(username, keywords) {
+  const s = getState(username);
+  const map = s.launchedKeywords || {};
+  const now = new Date().toISOString();
+  for (const k of keywords) { const n = (k || '').trim().toLowerCase(); if (n) map[n] = now; }
+  s.launchedKeywords = map;
+  return write(username, s);
+}
+export function getLaunchedKeywords(username) {
+  return new Set(Object.keys(getState(username).launchedKeywords || {}));
+}

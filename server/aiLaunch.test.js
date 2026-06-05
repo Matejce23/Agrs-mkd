@@ -1,0 +1,71 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative } from './aiLaunch.js';
+
+const mkAd = (id, img) => ({ id, media_url_gcs: `["${img}"]`, page_name: 'Page', description: 'H', texts: 'T', geo: 'US, CA' });
+
+test('imagesFromAds returns up to 3 DISTINCT images', () => {
+  const ads = [mkAd('1', 'https://g/a.jpg'), mkAd('2', 'https://g/a.jpg'), mkAd('3', 'https://g/b.jpg'), mkAd('4', 'https://g/c.jpg'), mkAd('5', 'https://g/d.jpg')];
+  const f = imagesFromAds(ads, 3);
+  assert.equal(f.length, 3);
+  assert.deepEqual(f.map((x) => x.URL), ['https://g/a.jpg', 'https://g/b.jpg', 'https://g/c.jpg']);
+  assert.equal(f[0].source, 'ads-spy');
+});
+
+test('bestImageUrl prefers GCS', () => {
+  assert.equal(bestImageUrl({ media_url_gcs: '["https://g/x.jpg"]', media_url: '["https://h/y.jpg"]' }), 'https://g/x.jpg');
+});
+
+test('buildLaunchPayload (spec) — 3 images, geo, headline/text', () => {
+  const images = imagesFromAds([mkAd('1', 'https://g/a.jpg'), mkAd('2', 'https://g/b.jpg'), mkAd('3', 'https://g/c.jpg')], 3);
+  const spec = { keyword: 'Police Impound Suvs', images, headline: 'Police Impound SUVs- learn more', primaryText: 'Many people…', countries: ['US', 'GR', 'CA'] };
+  const p = buildLaunchPayload(spec, { buyer: 'mat' });
+  assert.equal(p.mainKeyword, 'Police Impound Suvs');
+  assert.equal(p.articleKeyword, 'Police Impound Suvs guide');
+  assert.deepEqual(p.countries, [['US', 'GR', 'CA']]);
+  assert.deepEqual(p.feeds, ['predicto', 'mine']);
+  const g = p.aiGenerationSettings;
+  assert.equal(g.creativeMode, 'manual');
+  assert.equal(g.manualCreativeFiles.length, 3);
+  assert.deepEqual(g.headlines, ['Police Impound SUVs- learn more']);
+  assert.equal(g.creativeSettings.imageModel, 'gpt-image-2-low');
+});
+
+test('AI creative mode: no manual files, creatives passed through', () => {
+  const spec = { keyword: 'X', images: [], headline: 'H', primaryText: 'T', countries: ['US'] };
+  const creatives = [{ id: 'c1', instructions: '...' }];
+  const p = buildLaunchPayload(spec, { buyer: 'mat', creativeMode: 'ai', creatives });
+  assert.equal(p.aiGenerationSettings.creativeMode, 'ai');
+  assert.deepEqual(p.aiGenerationSettings.manualCreativeFiles, []);
+  assert.deepEqual(p.aiGenerationSettings.creativeSettings.creatives, creatives);
+});
+
+test('buildFixCreative + hybrid payload (compliant manual + flagged gpt-image fix)', () => {
+  const img = imagesFromAds([mkAd('1', 'https://g/a.jpg')], 1)[0];
+  const fc = buildFixCreative(img, { reasons: ['remove arrow'], hasText: true }, 0, {});
+  assert.equal(fc.referenceFile.url, 'https://g/a.jpg');
+  assert.equal(fc.introText, 'Explore more on');                  // has text -> intro
+  assert.match(fc.instructions, /Specifically fix: remove arrow/);
+
+  const spec = { keyword: 'X', images: [{ id: 'i', URL: 'u' }], fixCreatives: [fc], headline: 'H', primaryText: 'T', countries: ['US'] };
+  const p = buildLaunchPayload(spec, { buyer: 'mat' });
+  const g = p.aiGenerationSettings;
+  assert.equal(g.creativeMode, 'ai');
+  assert.equal(g.manualCreativeFiles.length, 1);                  // compliant image kept as-is
+  assert.deepEqual(g.creativeSettings.creatives, [fc]);
+  assert.equal(g.creativeSettings.imageModel, 'gpt-image-2-low');
+  assert.equal(g.creativeSettings.number, 1);
+});
+
+test('buildFixCreative without text -> no intro text', () => {
+  const fc = buildFixCreative({ URL: 'https://g/x.jpg' }, { reasons: [], hasText: false }, 1, {});
+  assert.equal(fc.introText, '');
+});
+
+test('uses provided preset data', () => {
+  const spec = { keyword: 'X', images: [], headline: '', primaryText: '', countries: ['US'] };
+  const presetData = { adset: { dailyBudget: 5, special_ad_categories: ['HOUSING'] }, campaign: { special_ad_categories: ['HOUSING'] } };
+  const p = buildLaunchPayload(spec, { buyer: 'mat', presetId: 'house-id', presetData });
+  assert.equal(p.presetId, 'house-id');
+  assert.deepEqual(p.presetData.campaign.special_ad_categories, ['HOUSING']);
+});

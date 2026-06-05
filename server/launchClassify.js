@@ -1,0 +1,80 @@
+// Classification + compliance + geo templates for AI Launch.
+// Rules are the authoritative spec from the "bot ai" guide. Matching is
+// word-boundary (with optional trailing -s) so a banned WORD is caught anywhere
+// in the keyword without firing mid-word (e.g. "now" ≠ "snow", "top" ≠ "laptop").
+
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// \bterm\b  OR  \bterms\b  (whole word, allow simple plural)
+const word = (t) => new RegExp('\\b' + esc(t) + 's?\\b', 'i');
+const anyWord = (text, terms) => terms.some((t) => word(t).test(text));
+// leading-boundary match: \bterm — catches term/terms/terming/termX but not mid-word
+// (e.g. "work" matches work/working/workforce but NOT network/artwork/homework)
+const lead = (t) => new RegExp('\\b' + esc(t), 'i');
+const anyLead = (text, terms) => terms.some((t) => lead(t).test(text));
+
+// ---- GEO templates ----
+export const GEO_TEMPLATES = {
+  competitor: null,
+  t1en: ['US', 'AU', 'CA', 'GB'],
+  t1: ['US', 'AU', 'CA', 'GB', 'IE', 'NZ', 'AT', 'BE', 'CH', 'DE', 'FI', 'DK', 'FR', 'LU', 'NL', 'NO', 'SE'],
+};
+export function resolveGeo(geoMode, competitorGeo) {
+  if (geoMode && GEO_TEMPLATES[geoMode]) return GEO_TEMPLATES[geoMode].slice();
+  return competitorGeo || [];
+}
+
+// ---- Special-ad-category classification (Auto-tROAS) ----
+// Authoritative rules:
+//   • "lawyer" anywhere        -> ALWAYS No Special (overrides everything)
+//   • House/Housing/Home(s)/Apartment(s)/Rent/Rent-To-Own -> Housing
+//       (this also routes "Housing Grants" and "Home Loan" -> Housing as required)
+//   • Grants / Scholarships / Loans -> Credit
+//   • Careers / Jobs / Training / Visa -> Employment
+//   • otherwise -> No Special
+export const HOUSING_TERMS = ['house', 'housing', 'home', 'apartment', 'rent', 'rent to own', 'rent-to-own'];
+export const CREDIT_TERMS = ['grant', 'scholarship', 'loan'];
+export const EMPLOYMENT_TERMS = ['career', 'job', 'training', 'visa'];
+// leading-boundary employment terms: "work" catches work/working/workforce and
+// phrases like "Work In Spain As Construction" (but not network/artwork).
+export const EMPLOYMENT_LEAD = ['work'];
+
+export function classifyCategory(keyword) {
+  const k = (keyword || '').toLowerCase();
+  if (word('lawyer').test(k)) return 'none';        // lawyer override (incl. "housing lawyers")
+  if (anyWord(k, HOUSING_TERMS)) return 'housing';  // housing words first -> handles grants/loan exceptions
+  if (anyWord(k, CREDIT_TERMS)) return 'credit';
+  if (anyWord(k, EMPLOYMENT_TERMS) || anyLead(k, EMPLOYMENT_LEAD)) return 'employment';
+  return 'none';
+}
+
+export const CATEGORY_LABEL = { none: 'No special', credit: 'Credit', employment: 'Employment', housing: 'Housing' };
+export const CATEGORY_PRESET_MATCH = { housing: 'housing', credit: 'credit', employment: 'employment', none: 'no special' };
+
+// ---- Compliance filter (auto-deleted main keywords) ----
+// Exact prohibited list from the guide. "Strictly prohibited, no exceptions."
+export const DISALLOWED_TERMS = [
+  // urgency / scarcity / CTA pressure
+  'now', 'right now', 'today', 'tomorrow', 'immediately', 'instant', 'quick', 'fast', 'only', 'only today',
+  'action', 'action now', 'claim now', 'claim it', 'get yours', 'get now', 'dont miss', 'sign up', 'apply',
+  'register inside', 'start training', 'limited', 'limited offers', 'close', 'near', 'near you', 'near me',
+  'near your', 'near your area', 'in your area', 'in your city', 'in your place', 'in you area',
+  // money / commerce
+  'buy', 'buy now', 'sell', 'shop', 'deals', 'clearance', 'clearence', 'for sale', 'cash', 'money', 'paid',
+  'price', 'pricing', 'cost', 'cheap', 'budget', 'low rent', 'no deposit', 'no down payment',
+  // credit / finance pressure
+  'debt', 'bad credit', 'low credit', 'funded', 'fully funded', 'funding', 'wage', 'wages', 'hours',
+  // employment promo
+  'jobs', 'job', 'roles', 'openings',
+  // claims / superlatives / endorsement
+  'free', 'guarantee', 'guaranteed', 'approved', 'best', 'most', 'top', 'greatest', 'perfect', 'amazing',
+  'enhanced', 'future', 'government', 'covered',
+  // NOTE: retailer/brand names (Costco, Amazon, Apple, etc.) are intentionally
+  // NOT banned — those keywords are allowed to launch.
+];
+export function complianceBlock(keyword) {
+  const k = (keyword || '').toLowerCase();
+  for (const t of DISALLOWED_TERMS) {
+    if (word(t).test(k)) return t;
+  }
+  return null;
+}

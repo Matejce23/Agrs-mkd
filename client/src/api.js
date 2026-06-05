@@ -1,0 +1,53 @@
+// Tiny API client. Stores the website session token in memory + sessionStorage.
+
+const KEY = 'skalio.session';
+
+export function getToken() {
+  return sessionStorage.getItem(KEY);
+}
+function setToken(t) {
+  if (t) sessionStorage.setItem(KEY, t);
+  else sessionStorage.removeItem(KEY);
+}
+
+async function req(path, opts = {}) {
+  const headers = { 'content-type': 'application/json', ...(opts.headers || {}) };
+  const token = getToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  const res = await fetch(path, { ...opts, headers });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Request failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function login(username, password) {
+  const data = await req('/api/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+  setToken(data.token);
+  return data.user;
+}
+
+export function logout() { setToken(null); }
+
+export function getSuggestions() { return req('/api/suggestions'); }
+
+export function getRules() { return req('/api/rules'); }
+export function saveRules(rules) { return req('/api/rules', { method: 'PUT', body: JSON.stringify({ rules }) }); }
+export function resetRules() { return req('/api/rules/reset', { method: 'POST' }); }
+export function saveBotSettings(patch) { return req('/api/bot-settings', { method: 'PUT', body: JSON.stringify(patch) }); }
+export function botTestRun() { return req('/api/bot/test-run', { method: 'POST' }); }
+export function getBotLog() { return req('/api/bot/log'); }
+
+export function getLaunchOptions() { return req('/api/launch/options'); }
+export function getLaunchPresets() { return req('/api/launch/presets'); }
+export function getLaunchCreativePresets() { return req('/api/launch/creative-presets'); }
+export function launchPreview(params) { return req('/api/launch/preview', { method: 'POST', body: JSON.stringify(params) }); }
+export function launchRun(params) { return req('/api/launch/run', { method: 'POST', body: JSON.stringify(params) }); }
+export function getLaunchLog() { return req('/api/launch/log'); }
+
+export function getSettings() { return req('/api/settings'); }
+export function putSettings(settings) { return req('/api/settings', { method: 'PUT', body: JSON.stringify(settings) }); }
+export function telegramConnect(username) { return req('/api/settings/telegram-connect', { method: 'POST', body: JSON.stringify({ username }) }); }
+export function telegramTest() { return req('/api/settings/telegram-test', { method: 'POST' }); }
+export function telegramDisconnect() { return req('/api/settings/telegram-disconnect', { method: 'POST' }); }

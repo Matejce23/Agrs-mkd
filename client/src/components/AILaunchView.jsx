@@ -1,0 +1,259 @@
+import React, { useEffect, useState } from 'react';
+import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, launchRun, getLaunchLog } from '../api.js';
+
+const inp = { padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg)', color: 'var(--text)', fontSize: 14 };
+const sel = { ...inp, background: 'var(--surface)' };
+const lbl = { fontSize: 12, color: 'var(--text-muted)', marginBottom: 5, display: 'block' };
+const field = { display: 'flex', flexDirection: 'column' };
+const CAT = { none: ['No special', 'var(--surface-2)', 'var(--text-muted)'], credit: ['Credit', 'var(--accent-soft)', 'var(--accent)'], employment: ['Employment', 'var(--warning-soft)', 'var(--warning)'], housing: ['Housing', 'var(--success-soft)', 'var(--success)'] };
+
+export default function AILaunchView() {
+  const [opts, setOpts] = useState({ feedProviders: [], languages: [] });
+  const [presets, setPresets] = useState([]);
+  const [creativePresets, setCreativePresets] = useState([]);
+  const [log, setLog] = useState([]);
+  const [p, setP] = useState({ feedProvider: '', keyword: '', notes: 'p-rsc-en-troas100-kw-gpt', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '' });
+  const [items, setItems] = useState(null);
+  const [meta, setMeta] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [result, setResult] = useState(null);
+  const [err, setErr] = useState('');
+  const [showBlocked, setShowBlocked] = useState(false);
+  const [modalItem, setModalItem] = useState(null);
+
+  const set = (k, v) => setP((x) => ({ ...x, [k]: v }));
+  async function loadLog() { try { setLog((await getLaunchLog()).log || []); } catch { /* */ } }
+  useEffect(() => {
+    (async () => {
+      try { const o = await getLaunchOptions(); setOpts(o); } catch (e) { setErr(e.message); }  // default feedProvider '' = All
+      try { setPresets((await getLaunchPresets()).presets || []); } catch { /* */ }
+      try { setCreativePresets((await getLaunchCreativePresets()).presets || []); } catch { /* */ }
+      loadLog();
+    })();
+  }, []);
+
+  const baseParams = () => ({
+    language: p.language, feedProvider: p.feedProvider || undefined, mediaType: p.mediaType === 'both' ? undefined : p.mediaType,
+    mainKeywordContains: p.keyword.trim() || undefined, notes: p.notes.trim() || undefined,
+    lastDays: Number(p.lastDays) || 7, daysActiveMin: p.daysActiveMin || undefined, daysActiveMax: p.daysActiveMax || undefined,
+    quantity: Number(p.quantity) || 1, geoMode: p.geoMode,
+  });
+
+  async function doPreview() {
+    setBusy('preview'); setErr(''); setResult(null); setItems(null); setMeta(null);
+    try { const r = await launchPreview(baseParams()); setItems(r.items); setMeta(r); }
+    catch (e) { setErr(e.message); } finally { setBusy(''); }
+  }
+  function removeItem(i) { setItems((xs) => xs.filter((_, j) => j !== i)); }
+
+  async function doLaunch() {
+    if (!items?.length) return;
+    const cc = items.reduce((a, it) => { a[it.category] = (a[it.category] || 0) + 1; return a; }, {});
+    const budget = (meta?.perCampaignDaily || 0) * items.length;
+    const breakdown = Object.entries(cc).map(([k, v]) => `${CAT[k][0]}: ${v}`).join(', ');
+    if (!window.confirm(`Launch ${items.length} campaign(s) — ~$${budget}/day total.\n${breakdown}\nThis spends real money. Continue?`)) return;
+    setBusy('launch'); setErr('');
+    const presetMode = p.presetSel === 'auto' ? 'auto' : 'static';
+    const presetId = (p.presetSel === 'auto' || p.presetSel === 'default') ? undefined : p.presetSel;
+    try {
+      const r = await launchRun({ ...baseParams(), feeds: ['predicto', 'mine'], items, presetMode, presetId, creativeMode: p.creativeMode, creativePresetId: p.creativePresetId || undefined });
+      setResult(r); setItems(null); setMeta(null); await loadLog();
+    } catch (e) { setErr(e.message); } finally { setBusy(''); }
+  }
+
+  return (
+    <div className="main">
+      <div className="page-head">
+        <div><h1>AI launch</h1><p>Bulk-launch 1:1 from a competitor feed. Auto-tROAS picks the right special-category preset per keyword.</p></div>
+      </div>
+
+      <div className="stat" style={{ marginBottom: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+          <div style={field}><label style={lbl}>Competitor</label>
+            <select style={sel} value={p.feedProvider} onChange={(e) => set('feedProvider', e.target.value)}>
+              <option value="">All competitors</option>
+              {opts.feedProviders.map((f) => <option key={f.name} value={f.name}>{f.name} ({f.count})</option>)}
+            </select></div>
+          <div style={field}><label style={lbl}>Search keyword (contains)</label>
+            <input style={inp} type="text" placeholder="e.g. grants" value={p.keyword} onChange={(e) => set('keyword', e.target.value)} /></div>
+          <div style={field}><label style={lbl}>Language</label>
+            <select style={sel} value={p.language} onChange={(e) => set('language', e.target.value)}>
+              {(opts.languages.length ? opts.languages : [{ name: 'EN' }]).map((l) => <option key={l.name} value={l.name}>{l.name}{l.count ? ` (${l.count})` : ''}</option>)}
+            </select></div>
+          <div style={field}><label style={lbl}>Media type</label>
+            <select style={sel} value={p.mediaType} onChange={(e) => set('mediaType', e.target.value)}><option value="image">Image</option><option value="video">Video</option><option value="both">Both</option></select></div>
+          <div style={field}><label style={lbl}>Geo targeting</label>
+            <select style={sel} value={p.geoMode} onChange={(e) => set('geoMode', e.target.value)}>
+              <option value="competitor">Competitor's countries</option>
+              <option value="ai">AI target (from keyword)</option>
+              <option value="t1en">Tier 1 English (US/AU/CA/GB)</option>
+              <option value="t1">Tier 1 (17 countries)</option>
+            </select></div>
+          <div style={field}><label style={lbl}>Last X days</label><input style={inp} type="number" min="1" value={p.lastDays} onChange={(e) => set('lastDays', e.target.value)} /></div>
+          <div style={field}><label style={lbl}>Days active (min–max)</label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input style={{ ...inp, width: '50%' }} type="number" min="1" placeholder="min" value={p.daysActiveMin} onChange={(e) => set('daysActiveMin', e.target.value)} />
+              <input style={{ ...inp, width: '50%' }} type="number" min="1" placeholder="max" value={p.daysActiveMax} onChange={(e) => set('daysActiveMax', e.target.value)} />
+            </div></div>
+          <div style={field}><label style={lbl}>Number of campaigns</label><input style={inp} type="number" min="1" max="200" value={p.quantity} onChange={(e) => set('quantity', e.target.value)} /></div>
+          <div style={field}><label style={lbl}>Preset</label>
+            <select style={sel} value={p.presetSel} onChange={(e) => set('presetSel', e.target.value)}>
+              <option value="auto">Auto tROAS (by category)</option>
+              <option value="default">Default ($5 No Special)</option>
+              {presets.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
+            </select></div>
+          <div style={field}><label style={lbl}>Creative</label>
+            <select style={sel} value={p.creativeMode} onChange={(e) => set('creativeMode', e.target.value)}><option value="manual">Competitor image (1:1)</option><option value="ai">AI-generated</option></select></div>
+          <div style={field}><label style={lbl}>Campaign note (tracking tag)</label>
+            <input style={inp} type="text" placeholder="p-rsc-en-troas100-kw-gpt" value={p.notes} onChange={(e) => set('notes', e.target.value)} /></div>
+          {p.creativeMode === 'ai' && (
+            <div style={field}><label style={lbl}>Creative preset</label>
+              <select style={sel} value={p.creativePresetId} onChange={(e) => set('creativePresetId', e.target.value)}>
+                <option value="">Select preset…</option>
+                {creativePresets.map((cp) => <option key={cp.id} value={cp.id}>{cp.name}</option>)}
+              </select></div>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
+          <button className="btn" onClick={doPreview} disabled={!!busy}>{busy === 'preview' ? 'Loading…' : 'Preview'}</button>
+          {items && <button className="btn primary" onClick={doLaunch} disabled={!!busy || !items.length}>{busy === 'launch' ? 'Launching…' : `Launch all (${items.length})`}</button>}
+        </div>
+      </div>
+
+      {err && <div className="err" style={{ padding: 12 }}>{err}</div>}
+
+      {meta && items && (
+        <div style={{ marginBottom: 18 }}>
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 4 }}>
+            {items.length} to launch · ${meta.perCampaignDaily}/day each · <strong>${meta.perCampaignDaily * items.length}/day total</strong>
+          </div>
+          <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 12 }}>
+            scanned {meta.stats.scanned} ·{' '}
+            <button
+              type="button"
+              onClick={() => setShowBlocked((v) => !v)}
+              disabled={!meta.blocked?.length}
+              style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', cursor: meta.blocked?.length ? 'pointer' : 'default', color: 'var(--danger)', textDecoration: meta.blocked?.length ? 'underline' : 'none' }}
+            >
+              blocked {meta.blocked?.length || 0}{meta.blocked?.length ? (showBlocked ? ' ▴' : ' ▾') : ''}
+            </button>
+            {' · '}skipped duplicate {meta.stats.skippedDuplicate} · no image {meta.stats.noImage}
+            {meta.stats.imageScanned > 0 ? ` · images ${meta.stats.imageScanned} scanned, ${meta.stats.imageFixed || 0} to fix, ${meta.stats.imageRejected} dropped` : ''}
+            {' · '}{Object.entries(items.reduce((a, it) => { a[it.category] = (a[it.category] || 0) + 1; return a; }, {})).map(([k, v]) => `${CAT[k]?.[0] || k} ${v}`).join(' · ')}
+          </div>
+          {showBlocked && meta.blocked?.length > 0 && (
+            <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', marginBottom: 12, background: 'var(--surface)', maxHeight: 220, overflow: 'auto' }}>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>Auto-deleted keywords (non-compliant) — trigger word in red:</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {meta.blocked.map((b, i) => (
+                  <span key={i} title={`blocked by "${b.term}"`} style={{ fontSize: 11.5, padding: '3px 8px', borderRadius: 999, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                    {b.keyword} <span style={{ color: 'var(--danger)' }}>· {b.term}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(184px, 1fr))', gap: 10 }}>
+            {items.map((it, i) => {
+              const [label, bg, fg] = CAT[it.category] || CAT.none;
+              return (
+                <div key={i} style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', background: 'var(--surface)', position: 'relative' }}>
+                  <button onClick={() => removeItem(i)} aria-label="Remove" style={{ position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.55)', color: '#fff', cursor: 'pointer', fontSize: 13, lineHeight: '22px', padding: 0 }}>×</button>
+                  {it.fixedCount > 0 && <span style={{ position: 'absolute', top: 6, left: 6, fontSize: 10, padding: '2px 7px', borderRadius: 999, background: 'rgba(180,120,0,0.85)', color: '#fff' }}>fixing {it.fixedCount}</span>}
+                  {(it.images?.[0]?.URL || it.fixCreatives?.[0]?.referenceFile?.url)
+                    ? <img src={it.images?.[0]?.URL || it.fixCreatives[0].referenceFile.url} alt="" onClick={() => setModalItem(it)} title="Click to preview all images" style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block', cursor: 'zoom-in' }} />
+                    : <div style={{ width: '100%', height: 120, background: 'var(--surface-2)' }} />}
+                  <div style={{ padding: '8px 10px' }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 500, lineHeight: 1.3, maxHeight: 32, overflow: 'hidden' }}>{it.keyword}</div>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 10.5, padding: '2px 7px', borderRadius: 999, background: bg, color: fg }}>{label}</span>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{it.competitors} ads · {it.imageCount} img{it.fixedCount > 0 ? ` (${it.fixedCount} fix)` : ''}</span>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.geo?.length ? it.geo.slice(0, 6).join(', ') : 'no geo'}</div>
+                    {it.fixedCount > 0 && <div onClick={() => setModalItem(it)} style={{ fontSize: 11, color: '#c98a00', marginTop: 4, cursor: 'pointer', textDecoration: 'underline' }}>⚠ {it.fixedCount} image{it.fixedCount > 1 ? 's' : ''} need fixing</div>}
+                    {it.primaryText && <div title={it.primaryText} style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.3, maxHeight: 28, overflow: 'hidden', borderTop: '1px solid var(--border)', paddingTop: 5 }}>{it.primaryText}</div>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {result && (
+        <div style={{ marginBottom: 18 }}>
+          <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 4 }}>Launched {result.launched}/{result.total}</div>
+          <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 8 }}>{Object.entries(result.categoryCounts || {}).map(([k, v]) => `${CAT[k]?.[0] || k} ${v}`).join(' · ')}</div>
+          <div className="list">
+            {result.results.map((r, i) => (
+              <div className="sug" key={i}>
+                <span className={`pill ${r.ok ? 'success' : 'danger'}`}>{r.ok ? 'Launched' : 'Skipped'}</span>
+                <div className="sug-main"><div className="sug-name">{r.keyword}</div>{!r.ok && <div className="sug-reason">{r.error || r.skipped}</div>}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {log.length > 0 && (
+        <div>
+          <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 10 }}>Recent launches</div>
+          <div className="list">
+            {log.slice(0, 8).map((e, i) => (
+              <div className="sug" key={i} style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+                <div style={{ display: 'flex', gap: 10, width: '100%' }}>
+                  <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{new Date(e.ts).toLocaleString()}</span>
+                  <span style={{ fontSize: 12.5, marginLeft: 'auto' }}>{e.launched}/{e.total} launched</span>
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{e.filters?.feedProvider || 'all'} · {e.filters?.language || 'EN'}{e.categoryCounts ? ` · No special ${e.categoryCounts.none} · Credit ${e.categoryCounts.credit} · Employment ${e.categoryCounts.employment} · Housing ${e.categoryCounts.housing}` : ''}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {modalItem && (
+        <div
+          onClick={() => setModalItem(null)}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20 }}
+        >
+          <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', borderRadius: 12, padding: 18, maxWidth: 760, width: '100%', maxHeight: '85vh', overflow: 'auto', border: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', marginBottom: 14 }}>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 600 }}>{modalItem.keyword}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                  {(modalItem.imageReview?.length || modalItem.images?.length || 0)} images
+                  {modalItem.fixedCount > 0 ? ` · ${modalItem.fixedCount} will be fixed by gpt-image at launch` : ' · all compliant'}
+                </div>
+              </div>
+              <button onClick={() => setModalItem(null)} style={{ marginLeft: 'auto', border: 'none', background: 'var(--surface-2)', borderRadius: 8, width: 30, height: 30, cursor: 'pointer', fontSize: 16 }}>×</button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+              {(modalItem.imageReview && modalItem.imageReview.length
+                ? modalItem.imageReview
+                : (modalItem.images || []).map((im) => ({ url: im.URL, status: 'ok' }))
+              ).map((im, i) => {
+                const tag = im.status === 'fix'
+                  ? { t: `⚠ Will be fixed: ${im.reason || ''}`, c: '#c98a00' }
+                  : im.status === 'dropped'
+                    ? { t: `✕ Dropped: ${im.reason || ''}`, c: 'var(--danger)' }
+                    : { t: '✓ Compliant', c: 'var(--success, #2e9e5b)' };
+                return (
+                  <div key={i} style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
+                    <img src={im.url} alt="" style={{ width: '100%', height: 200, objectFit: 'cover', display: 'block' }} />
+                    <div style={{ padding: '7px 9px', fontSize: 11.5, color: im.c || tag.c }}>{tag.t}</div>
+                  </div>
+                );
+              })}
+            </div>
+            {modalItem.fixedCount > 0 && (
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 12, lineHeight: 1.4 }}>
+                Flagged images shown here are the original references. gpt-image-2-low generates the compliant version at launch; it isn't shown here.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

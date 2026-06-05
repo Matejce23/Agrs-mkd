@@ -1,0 +1,54 @@
+// User store for Phase 1: reads config/users.json (gitignored).
+// Each user maps a website login to a buyer's Skalio token + ad accounts.
+// Phase 2 swaps this for Postgres (same getUser/verify interface).
+
+import { readFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+// USERS_FILE lets Render point at a Secret File / persistent-disk copy.
+const USERS_PATH = process.env.USERS_FILE || join(__dirname, '..', 'config', 'users.json');
+
+let cache = null;
+function load() {
+  if (cache) return cache;
+  if (!existsSync(USERS_PATH)) {
+    console.warn('[store] config/users.json not found — copy config/users.example.json and fill it in.');
+    cache = [];
+    return cache;
+  }
+  cache = JSON.parse(readFileSync(USERS_PATH, 'utf8'));
+  return cache;
+}
+
+export function verifyCredentials(username, password) {
+  const u = load().find((x) => x.username === username);
+  if (!u || u.password !== password) return null;
+  return publicUser(u);
+}
+
+export function getUserByUsername(username) {
+  const u = load().find((x) => x.username === username);
+  return u ? fullUser(u) : null;
+}
+
+export function listUsers() {
+  return load().map((u) => u.username);
+}
+
+// Safe to send to the client.
+function publicUser(u) {
+  return { username: u.username, displayName: u.displayName || u.username, buyerCode: u.buyerCode };
+}
+// Full record (includes token) — server-side only.
+function fullUser(u) {
+  return {
+    username: u.username,
+    displayName: u.displayName || u.username,
+    buyerCode: u.buyerCode,
+    skalioToken: u.skalioToken,
+    skalioUserId: u.skalioUserId || '', // AI-campaign account id (from presets URL) — for preset listing
+    adAccountIds: u.adAccountIds || [],
+  };
+}

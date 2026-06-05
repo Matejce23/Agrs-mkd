@@ -1,0 +1,263 @@
+import 'dotenv/config';
+import express from 'express';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+
+import { verifyCredentials, getUserByUsername } from './store.js';
+import { issueSession, requireAuth } from './auth.js';
+import { RULE_TYPES, METRICS, OPS, ACTIONS } from './ruleEngine.js';
+import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, getLaunchedKeywords } from './rulesStore.js';
+import { botConfigured, deepLink, sendTelegram, findChat } from './telegram.js';
+import { computeSuggestions, buildClient, TIMEZONE } from './optimizer.js';
+import { runForUser, startScheduler } from './botRunner.js';
+import { previewBatch, runBatch } from './launchRunner.js';
+import { DEFAULT_PRESET_DATA, DEFAULT_PRESET_ID } from './launchConfig.js';
+import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL } from './launchClassify.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const app = express();
+app.use(express.json());
+
+// ---- auth ----
+app.post('/api/login', (req, res) => {
+  const { username, password } = req.body || {};
+  const user = verifyCredentials(username, password);
+  if (!user) return res.status(401).json({ error: 'Invalid username or password' });
+  res.json({ token: issueSession(user), user });
+});
+
+app.get('/api/me', requireAuth, (req, res) => {
+  res.json({ username: req.user.sub, displayName: req.user.name });
+});
+
+// ---- suggestions (read-only) ----
+app.get('/api/suggestions', requireAuth, async (req, res) => {
+  try { res.json(await computeSuggestions(req.user.sub)); }
+  catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+// ---- manual test run: dry-run, reports to Telegram, NO API writes ----
+app.post('/api/bot/test-run', requireAuth, async (req, res) => {
+  try {
+    const r = await runForUser(req.user.sub, { modeOverride: 'test', force: true, trigger: 'manual' });
+    res.json({ counts: r.counts, actionable: r.actionable, total: r.total, sentToTelegram: r.sentToTelegram, report: r.report });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+// ---- audit log (recent bot activity) ----
+app.get('/api/bot/log', requireAuth, (req, res) => {
+  res.json({ log: getLog(req.user.sub).slice(0, 30) });
+});
+
+// ---- rules ----
+app.get('/api/rules', requireAuth, (req, res) => {
+  const state = getState(req.user.sub);
+  res.json({ rules: state.rules, bot: state.bot, ruleTypes: RULE_TYPES, vocab: { metrics: METRICS, ops: OPS, actions: ACTIONS } });
+});
+
+app.put('/api/rules', requireAuth, (req, res) => {
+  const rules = req.body?.rules;
+  if (!Array.isArray(rules)) return res.status(400).json({ error: 'rules must be an array' });
+  res.json(saveRules(req.user.sub, rules));
+});
+
+app.post('/api/rules/reset', requireAuth, (req, res) => {
+  res.json(resetRules(req.user.sub));
+});
+
+// ---- bot mode (off | test | live) + emergency stop ----
+app.put('/api/bot-settings', requireAuth, (req, res) => {
+  const { mode, emergencyStop } = req.body || {};
+  const patch = {};
+  if (mode !== undefined) patch.mode = mode;
+  if (emergencyStop !== undefined) patch.emergencyStop = emergencyStop;
+  res.json(saveBot(req.user.sub, patch));
+});
+
+// ---- settings (telegram + check schedule) ----
+app.get('/api/settings', requireAuth, (req, res) => {
+  const state = getState(req.user.sub);
+  let tg = state.settings.telegram;
+  if (!tg.code) {
+    const code = `u${randomBytes(5).toString('hex')}`;
+    tg = saveSettings(req.user.sub, { telegram: { ...tg, code } }).settings.telegram;
+  }
+  res.json({
+    schedule: state.settings.schedule,
+    telegram: {
+      connected: tg.connected, chatId: tg.chatId, username: tg.username || '',
+      botConfigured: botConfigured(),
+      link: botConfigured() ? deepLink(tg.code) : '',
+    },
+  });
+});
+
+app.put('/api/settings', requireAuth, (req, res) => {
+  const saved = saveSettings(req.user.sub, { schedule: (req.body || {}).schedule }).settings;
+  res.json({ schedule: saved.schedule });
+});
+
+app.post('/api/settings/telegram-connect', requireAuth, async (req, res) => {
+  if (!botConfigured()) return res.status(400).json({ error: 'No team bot configured on the server.' });
+  const tg = getState(req.user.sub).settings.telegram;
+  const username = (req.body?.username || tg.username || '').replace(/^@/, '').trim();
+  try {
+    const chatId = await findChat({ code: tg.code, username });
+    if (!chatId) return res.status(404).json({ error: 'No message found yet. In Telegram, open the bot and send /start (or press Start), then click Finish connecting. If you added a username, make sure it matches your Telegram @username.' });
+    saveSettings(req.user.sub, { telegram: { connected: true, chatId, code: tg.code, username } });
+    await sendTelegram(chatId, '✅ Connected to Skalio Optimizer. You will get campaign updates here.');
+    res.json({ connected: true, chatId });
+  } catch (e) {
+    res.status(502).json({ error: e.message });
+  }
+});
+
+app.post('/api/settings/telegram-test', requireAuth, async (req, res) => {
+  const { telegram } = getState(req.user.sub).settings;
+  if (!telegram.connected || !telegram.chatId) return res.status(400).json({ error: 'Connect Telegram first.' });
+  try {
+    await sendTelegram(telegram.chatId, '🔔 Test from Skalio Optimizer — alerts are working.');
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(502).json({ error: e.message });
+  }
+});
+
+app.post('/api/settings/telegram-disconnect', requireAuth, (req, res) => {
+  const { code } = getState(req.user.sub).settings.telegram;
+  saveSettings(req.user.sub, { telegram: { connected: false, chatId: '', code } });
+  res.json({ connected: false });
+});
+
+// ---- AI Launch (bulk from competitor) ----
+// Map each Meta special category -> the buyer's matching $5 Troas100 preset.
+async function buildPresetMap({ client, user, presetMode, presetId }) {
+  const map = { none: null, credit: null, employment: null, housing: null };
+  let presets = [];
+  if (user?.skalioUserId) { try { presets = await client.listPresets(user.skalioUserId, 'ai'); } catch (e) { console.warn('[presets]', e.message); } }
+
+  if (presetMode === 'auto') {
+    for (const cat of Object.keys(map)) {
+      const word = CATEGORY_PRESET_MATCH[cat];
+      const p = presets.find((x) => { const n = (x.name || '').toLowerCase(); return n.includes('troas100') && n.includes(word); });
+      if (p) map[cat] = { presetId: p.id, presetData: p.feeds };
+    }
+    if (!map.none) map.none = { presetId: DEFAULT_PRESET_ID, presetData: DEFAULT_PRESET_DATA };
+    return map;
+  }
+  // static: one preset for every category (the buyer's explicit choice)
+  let chosen = { presetId: DEFAULT_PRESET_ID, presetData: DEFAULT_PRESET_DATA };
+  if (presetId) { const p = presets.find((x) => x.id === presetId); if (p) chosen = { presetId: p.id, presetData: p.feeds }; }
+  for (const cat of Object.keys(map)) map[cat] = chosen;
+  return map;
+}
+
+async function resolveCreatives({ client, user, creativeMode, creativePresetId }) {
+  if (creativeMode !== 'ai' || !creativePresetId || !user?.skalioUserId) return [];
+  try {
+    const presets = await client.listPresets(user.skalioUserId, 'ai-creative');
+    return presets.find((x) => x.id === creativePresetId)?.feeds?.creatives || [];
+  } catch { return []; }
+}
+
+app.get('/api/launch/options', requireAuth, async (req, res) => {
+  try {
+    const client = buildClient(req.user.sub);
+    const end = new Date(); const start = new Date(end.getTime() - 6 * 86400000);
+    const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+    const facets = await client.adSpyFacets({ date: `${ymd(start)},${ymd(end)}` });
+    res.json({
+      feedProviders: (facets.feedProviders?.items || []).map((x) => ({ name: x.name, count: x.count })),
+      languages: (facets.languages?.items || []).map((x) => ({ name: x.name, count: x.count })),
+    });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+app.get('/api/launch/presets', requireAuth, async (req, res) => {
+  const user = getUserByUsername(req.user.sub);
+  if (!user?.skalioUserId) return res.json({ presets: [] });
+  try {
+    const client = buildClient(req.user.sub);
+    const presets = await client.listPresets(user.skalioUserId, 'ai');
+    res.json({ presets: presets.map((p) => ({ id: p.id, name: p.name })) });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+app.get('/api/launch/creative-presets', requireAuth, async (req, res) => {
+  const user = getUserByUsername(req.user.sub);
+  if (!user?.skalioUserId) return res.json({ presets: [] });
+  try {
+    const client = buildClient(req.user.sub);
+    const presets = await client.listPresets(user.skalioUserId, 'ai-creative');
+    res.json({ presets: presets.map((p) => ({ id: p.id, name: p.name })) });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+app.post('/api/launch/preview', requireAuth, async (req, res) => {
+  try {
+    const client = buildClient(req.user.sub);
+    const launched = getLaunchedKeywords(req.user.sub);
+    res.json(await previewBatch(client, req.body || {}, { launched }));
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+app.post('/api/launch/run', requireAuth, async (req, res) => {
+  try {
+    const client = buildClient(req.user.sub);
+    const user = getUserByUsername(req.user.sub);
+    const body = req.body || {};
+    const items = body.items || [];
+    if (!items.length) return res.status(400).json({ error: 'No campaigns to launch.' });
+
+    const presetForCategory = await buildPresetMap({ client, user, presetMode: body.presetMode || 'auto', presetId: body.presetId });
+    const creatives = await resolveCreatives({ client, user, creativeMode: body.creativeMode, creativePresetId: body.creativePresetId });
+
+    const r = await runBatch(client, items, {
+      buyer: user.buyerCode, language: body.language, feeds: body.feeds, notes: body.notes,
+      creativeMode: body.creativeMode || 'manual', creatives, presetForCategory,
+    });
+
+    recordLaunchedKeywords(req.user.sub, r.results.filter((x) => x.ok).map((x) => x.keyword));
+    appendLaunchLog(req.user.sub, {
+      ts: new Date().toISOString(),
+      filters: { feedProvider: body.feedProvider, language: body.language, mediaType: body.mediaType || 'both' },
+      launched: r.launched, total: r.total, categoryCounts: r.categoryCounts,
+      results: r.results.map((x) => ({ keyword: x.keyword, category: x.category, ok: x.ok, error: x.error || x.skipped })),
+    });
+    const tg = getState(req.user.sub).settings.telegram;
+    if (tg.connected && tg.chatId) { try { await sendTelegram(tg.chatId, launchReport(r, body)); } catch (e) { console.warn('[launch tg]', e.message); } }
+    res.json(r);
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+app.get('/api/launch/log', requireAuth, (req, res) => {
+  res.json({ log: getLaunchLog(req.user.sub).slice(0, 20) });
+});
+
+function launchReport(r, body) {
+  const c = r.categoryCounts || { none: 0, credit: 0, employment: 0, housing: 0 };
+  const lines = [
+    '🚀 Skalio AI Launch',
+    new Date().toLocaleString(),
+    `Feed ${body?.feedProvider || 'all'} · ${body?.language || 'EN'} · launched ${r.launched}/${r.total}`,
+    `No special ${c.none} · Credit ${c.credit} · Employment ${c.employment} · Housing ${c.housing}`,
+    '',
+  ];
+  for (const x of r.results.slice(0, 40)) lines.push(`${x.ok ? '✅' : '❌'} [${CATEGORY_LABEL[x.category] || x.category}] ${x.keyword}${x.ok ? '' : ` — ${x.error || x.skipped}`}`);
+  return lines.join('\n');
+}
+
+// ---- serve the built React client (production) ----
+const clientDist = join(__dirname, '..', 'client', 'dist');
+if (existsSync(clientDist)) {
+  app.use(express.static(clientDist));
+  app.get('*', (req, res) => res.sendFile(join(clientDist, 'index.html')));
+}
+
+const PORT = process.env.PORT || 8080;
+app.listen(PORT, () => {
+  console.log(`Skalio Optimizer on :${PORT} (tz ${TIMEZONE})`);
+  startScheduler();
+});
