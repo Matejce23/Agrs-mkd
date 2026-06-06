@@ -83,12 +83,18 @@ export async function collectTargets(client, params, ctx = {}) {
         imageReview = [];
         verdicts.forEach((v, i) => {
           const url = images[i].URL;
-          if (v && v.compliant) { kept.push(images[i]); imageReview.push({ url, status: 'ok' }); return; }
+          // scan error -> drop (never fix blindly)
           if (v && v._error) { stats.imageRejected++; reasons.push(v.reasons?.[0] || 'scan error'); imageReview.push({ url, status: 'dropped', reason: v.reasons?.[0] || 'scan error' }); return; }
+          // compliant AND already has the top intro text -> use as-is
+          if (v && v.compliant && v.hasIntroText) { kept.push(images[i]); imageReview.push({ url, status: 'ok' }); return; }
+          // otherwise needs a fix-creative:
+          //   compliant but no intro text -> intro-only (just overlay intro text)
+          //   non-compliant            -> full fix (instructions + intro text)
+          const introOnly = !!(v && v.compliant);
           stats.imageFixed++;
-          if (v?.reasons?.[0]) reasons.push(v.reasons[0]);
-          fixCreatives.push(buildFixCreative(images[i], v, fixCreatives.length, { introText: params.introText }));
-          imageReview.push({ url, status: 'fix', reason: v.reasons?.[0] || 'non-compliant' });
+          if (!introOnly && v?.reasons?.[0]) reasons.push(v.reasons[0]);
+          fixCreatives.push(buildFixCreative(images[i], v, fixCreatives.length, { introText: params.introText, introOnly }));
+          imageReview.push({ url, status: 'fix', reason: introOnly ? 'add intro text' : (v?.reasons?.[0] || 'non-compliant') });
         });
         if (!kept.length && !fixCreatives.length) {
           blockedList.push({ keyword: kw, term: `image: ${reasons[0] || 'non-compliant'}` });
@@ -171,7 +177,7 @@ export async function runBatch(client, items, opts = {}) {
     }
     const spec = { keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [], headline: item.headline, primaryText: item.primaryText, countries: item.geo };
     const body = buildLaunchPayload(spec, {
-      buyer: opts.buyer, language, feeds, notes: opts.notes || undefined,
+      buyer: opts.buyer, language, feeds, notes: opts.notes,
       presetId: preset.presetId, presetData: preset.presetData,
       creativeMode: opts.creativeMode || 'manual', creatives: opts.creatives || [],
     });

@@ -42,9 +42,10 @@ test('AI creative mode: no manual files, creatives passed through', () => {
 
 test('buildFixCreative + hybrid payload (compliant manual + flagged gpt-image fix)', () => {
   const img = imagesFromAds([mkAd('1', 'https://g/a.jpg')], 1)[0];
-  const fc = buildFixCreative(img, { reasons: ['remove arrow'], hasText: true }, 0, {});
+  const fc = buildFixCreative(img, { reasons: ['remove arrow'] }, 0, {});
   assert.equal(fc.referenceFile.url, 'https://g/a.jpg');
-  assert.equal(fc.introText, 'Explore more on');                  // has text -> intro
+  assert.equal(fc.introText, 'Read more about');                  // intro text always set
+  assert.equal(fc.textStyle, 'intro');
   assert.match(fc.instructions, /Specifically fix: remove arrow/);
 
   const spec = { keyword: 'X', images: [{ id: 'i', URL: 'u' }], fixCreatives: [fc], headline: 'H', primaryText: 'T', countries: ['US'] };
@@ -57,9 +58,11 @@ test('buildFixCreative + hybrid payload (compliant manual + flagged gpt-image fi
   assert.equal(g.creativeSettings.number, 1);
 });
 
-test('buildFixCreative without text -> no intro text', () => {
-  const fc = buildFixCreative({ URL: 'https://g/x.jpg' }, { reasons: [], hasText: false }, 1, {});
-  assert.equal(fc.introText, '');
+test('buildFixCreative introOnly -> no instructions, intro text from opts', () => {
+  const fc = buildFixCreative({ URL: 'https://g/x.jpg' }, { reasons: [] }, 1, { introOnly: true, introText: 'Guide to' });
+  assert.equal(fc.instructions, '');
+  assert.equal(fc.introText, 'Guide to');
+  assert.equal(fc.referenceFile.url, 'https://g/x.jpg');
 });
 
 test('uses provided preset data', () => {

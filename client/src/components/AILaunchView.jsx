@@ -12,7 +12,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', keyword: '', notes: 'p-rsc-en-troas100-kw-gpt', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '' });
+  const [p, setP] = useState({ feedProvider: '', keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '' });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -34,7 +34,8 @@ export default function AILaunchView() {
 
   const baseParams = () => ({
     language: p.language, feedProvider: p.feedProvider || undefined, mediaType: p.mediaType === 'both' ? undefined : p.mediaType,
-    mainKeywordContains: p.keyword.trim() || undefined, notes: p.notes.trim() || undefined,
+    mainKeywordContains: p.keyword.trim() || undefined, notes: p.notes.trim(),
+    introText: p.introText.trim() || undefined,
     lastDays: Number(p.lastDays) || 7, daysActiveMin: p.daysActiveMin || undefined, daysActiveMax: p.daysActiveMax || undefined,
     quantity: Number(p.quantity) || 1, geoMode: p.geoMode,
   });
@@ -105,7 +106,9 @@ export default function AILaunchView() {
           <div style={field}><label style={lbl}>Creative</label>
             <select style={sel} value={p.creativeMode} onChange={(e) => set('creativeMode', e.target.value)}><option value="manual">Competitor image (1:1)</option><option value="ai">AI-generated</option></select></div>
           <div style={field}><label style={lbl}>Campaign note (tracking tag)</label>
-            <input style={inp} type="text" placeholder="p-rsc-en-troas100-kw-gpt" value={p.notes} onChange={(e) => set('notes', e.target.value)} /></div>
+            <input style={inp} type="text" value={p.notes} onChange={(e) => set('notes', e.target.value)} /></div>
+          <div style={field}><label style={lbl}>Intro text (top of image)</label>
+            <input style={inp} type="text" placeholder="Read more about" value={p.introText} onChange={(e) => set('introText', e.target.value)} /></div>
           {p.creativeMode === 'ai' && (
             <div style={field}><label style={lbl}>Creative preset</label>
               <select style={sel} value={p.creativePresetId} onChange={(e) => set('creativePresetId', e.target.value)}>

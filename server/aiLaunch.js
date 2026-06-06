@@ -38,7 +38,7 @@ export function imagesFromAds(ads, max = 3) {
 }
 
 // ---- Image auto-fix (gpt-image-2-low) for Groq-flagged images ----
-export const DEFAULT_INTRO_TEXT = 'Explore more on';
+export const DEFAULT_INTRO_TEXT = 'Read more about';
 export const FIX_BASE_INSTRUCTIONS =
   'Recreate this ad image keeping the same core subject, composition and topic relevance, '
   + 'but make it fully ad-policy compliant. Remove: arrows and pointing-hand graphics; third-party '
@@ -57,16 +57,23 @@ export function buildFixInstructions(reasons = []) {
 }
 
 // A gpt-image-2-low creative that regenerates `image` from its URL as a reference.
-// introText only when the source image has text (verdict.hasText).
+// Two modes:
+//   • full fix (default): real violation — full compliance instructions + intro text.
+//   • introOnly: image is compliant but missing the top intro line — just overlay the
+//     intro text on the reference, NO instructions.
+// The configured intro text is always applied (the brand "eyebrow" line on every ad).
 export function buildFixCreative(image, verdict = {}, idx = 0, opts = {}) {
   const intro = opts.introText || DEFAULT_INTRO_TEXT;
+  const introOnly = !!opts.introOnly;
   return {
     id: `creative-${idx + 1}`,
     person: null, alignment: 'center', colorMode: null, fontStyle: null,
+    introText: intro, textStyle: 'intro',
     aspectRatio: '3:4', backgroundColor: null, graphicType: null,
+    templateMode: null, selectedLayout: null,
     customTemplateId: null, customTemplateName: null, customTemplatePreview: null, designElements: null,
-    instructions: buildFixInstructions(verdict.reasons),
-    introText: verdict.hasText ? intro : '',
+    selectedTextColors: [], selectedBackgroundColors: [],
+    instructions: introOnly ? '' : buildFixInstructions(verdict.reasons),
     referenceFile: { url: image.URL },
   };
 }

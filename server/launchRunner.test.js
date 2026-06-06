@@ -61,15 +61,15 @@ test('vision: flagged images become gpt-image fix-creatives; compliant stay manu
   const folders = [{ main_keyword: 'Rent To Own Cars', count: 30 }];
   const adsByKeyword = {
     'Rent To Own Cars': [
-      mkAd('a1', 'x', 'https://g/sexy.jpg'),    // flagged, has text -> fix + intro
-      mkAd('a2', 'x', 'https://g/ok.jpg'),      // compliant -> manual
-      mkAd('a3', 'x', 'https://g/notext.jpg'),  // flagged, no text -> fix, no intro
+      mkAd('a1', 'x', 'https://g/sexy.jpg'),     // non-compliant -> full fix
+      mkAd('a2', 'x', 'https://g/nointro.jpg'),  // compliant but no intro text -> intro-only fix
+      mkAd('a3', 'x', 'https://g/ok.jpg'),       // compliant + has intro text -> manual
     ],
   };
   const scanImage = async ({ url }) => {
-    if (url.includes('sexy')) return { compliant: false, hasText: true, reasons: ['cleavage'] };
-    if (url.includes('notext')) return { compliant: false, hasText: false, reasons: ['arrow as CTA'] };
-    return { compliant: true, hasText: false, reasons: [] };
+    if (url.includes('sexy')) return { compliant: false, reasons: ['cleavage'] };
+    if (url.includes('nointro')) return { compliant: true, hasIntroText: false, reasons: [] };
+    return { compliant: true, hasIntroText: true, reasons: [] };  // ok.jpg
   };
   const r = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 5, maxImages: 3 }, { scanImage });
   assert.equal(r.items.length, 1);
@@ -79,12 +79,17 @@ test('vision: flagged images become gpt-image fix-creatives; compliant stay manu
   assert.equal(it.imageCount, 3);                 // 1 manual + 2 fixed
   assert.equal(r.stats.imageScanned, 3);
   assert.equal(r.stats.imageFixed, 2);
-  assert.deepEqual(it.imageReview.map((x) => x.status).sort(), ['fix', 'fix', 'ok']); // per-image status for the modal
+  assert.deepEqual(it.imageReview.map((x) => x.status).sort(), ['fix', 'fix', 'ok']);
+  // full fix: real instructions + intro text
   const sexyFix = it.fixCreatives.find((c) => c.referenceFile.url.includes('sexy'));
-  assert.equal(sexyFix.introText, 'Explore more on');         // has text -> intro
   assert.match(sexyFix.instructions, /Specifically fix: cleavage/);
-  const noTextFix = it.fixCreatives.find((c) => c.referenceFile.url.includes('notext'));
-  assert.equal(noTextFix.introText, '');                       // no text -> no intro
+  assert.equal(sexyFix.introText, 'Read more about');
+  assert.equal(sexyFix.textStyle, 'intro');
+  // intro-only fix: NO instructions, just the intro text on the reference
+  const introFix = it.fixCreatives.find((c) => c.referenceFile.url.includes('nointro'));
+  assert.equal(introFix.instructions, '');
+  assert.equal(introFix.introText, 'Read more about');
+  assert.equal(it.imageReview.find((x) => x.url.includes('nointro')).reason, 'add intro text');
 });
 
 test('vision: scan-error image dropped; all-error campaign blocked', async () => {

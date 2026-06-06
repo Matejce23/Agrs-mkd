@@ -62,11 +62,18 @@ DECEPTIVE / FAKE ELEMENTS
 NOT a violation (compliant): a plain product/object photo — a vehicle, tool, instrument,
 appliance, furniture, food, etc. — that has NO text and NO people in it. Do not reject these.
 
+INTRO TEXT (report separately, NOT a compliance violation)
+- intro_text_present = true ONLY if there is a small "eyebrow" intro line near the TOP of
+  the image such as "Read more on", "Read more about", "Explore information on",
+  "Explore more on", "Guide to", "Learn more about", "Learn more on" (or a very close
+  variant). It sits above the main headline, in small text. If there is no such top intro
+  line, set intro_text_present = false.
+
 Also report: whether the image contains ANY visible text/words (text_present), and whether
 it shows any person/people (people_present) — both regardless of compliance.
 
 Respond ONLY with strict JSON:
-{"compliant": boolean, "nudity": boolean, "currency": boolean, "keyword_match": boolean, "text_violation": boolean, "text_present": boolean, "people_present": boolean, "reasons": ["short reason", ...]}
+{"compliant": boolean, "nudity": boolean, "currency": boolean, "keyword_match": boolean, "text_violation": boolean, "text_present": boolean, "people_present": boolean, "intro_text_present": boolean, "reasons": ["short reason", ...]}
 If compliant, reasons = []. Keep each reason under 8 words.`;
 
 function userContent(url, keyword) {
@@ -92,6 +99,7 @@ function parseVerdict(txt) {
     textViolation: !!obj.text_violation,
     hasText: !!obj.text_present,
     hasPeople: !!obj.people_present,
+    hasIntroText: !!obj.intro_text_present,
     reasons: Array.isArray(obj.reasons) ? obj.reasons.slice(0, 5) : [],
   };
 }
@@ -105,17 +113,19 @@ async function loadSharp() {
   try { _sharp = (await import('sharp')).default; } catch { _sharp = null; }
   return _sharp;
 }
+const LOG = process.env.VISION_LOG !== 'off';
 async function prepareImage(url) {
-  if (process.env.VISION_DOWNSCALE === 'off') return url;
+  if (process.env.VISION_DOWNSCALE === 'off') { if (LOG) console.log('[vision] downscale disabled — full-res URL'); return url; }
   const sharp = await loadSharp();
-  if (!sharp) return url;
+  if (!sharp) { if (LOG) console.warn('[vision] sharp NOT available — sending full-res URL (no downscale)'); return url; }
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
-    if (!res.ok) return url;
+    if (!res.ok) { if (LOG) console.warn('[vision] image fetch %s — full-res URL', res.status); return url; }
     const buf = Buffer.from(await res.arrayBuffer());
     const out = await sharp(buf).rotate().resize(512, 512, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer();
+    if (LOG) console.log('[vision] downscaled %dKB -> %dKB (512px)', Math.round(buf.length / 1024), Math.round(out.length / 1024));
     return `data:image/jpeg;base64,${out.toString('base64')}`;
-  } catch { return url; }
+  } catch (e) { if (LOG) console.warn('[vision] downscale failed (%s) — full-res URL', e.message); return url; }
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -153,6 +163,7 @@ async function callGroq(url, keyword, { retries = 3, timeoutMs = 30000 } = {}) {
       }
       if (!res.ok) throw new Error(`Groq ${res.status}`);
       const data = await res.json();
+      if (LOG) console.log('[vision] prompt_tokens=%s completion_tokens=%s', data.usage?.prompt_tokens ?? '?', data.usage?.completion_tokens ?? '?');
       return data.choices?.[0]?.message?.content || '';
     } catch (e) {
       clearTimeout(t);
