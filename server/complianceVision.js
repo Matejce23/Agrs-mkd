@@ -74,7 +74,10 @@ it shows any person/people (people_present) — both regardless of compliance.
 
 Respond ONLY with strict JSON:
 {"compliant": boolean, "nudity": boolean, "currency": boolean, "keyword_match": boolean, "text_violation": boolean, "text_present": boolean, "people_present": boolean, "intro_text_present": boolean, "reasons": ["short reason", ...]}
-If compliant, reasons = []. Keep each reason under 8 words.`;
+If compliant, reasons = []. Each reason must be a short, actionable REMOVAL instruction
+naming the exact thing — e.g. "remove the word government", "remove the word free",
+"remove cleavage", "remove the coins", "remove the arrow", "remove the brand logo".
+Do NOT suggest redesigning or changing the headline. Keep each reason under 8 words.`;
 
 function userContent(url, keyword) {
   return [

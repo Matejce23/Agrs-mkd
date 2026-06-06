@@ -39,37 +39,35 @@ export function imagesFromAds(ads, max = 3) {
 
 // ---- Image auto-fix (gpt-image-2-low) for Groq-flagged images ----
 export const DEFAULT_INTRO_TEXT = 'Read more about';
-export const FIX_BASE_INSTRUCTIONS =
-  'Recreate this ad image keeping the same core subject, composition and topic relevance, '
-  + 'but make it fully ad-policy compliant. Remove: arrows and pointing-hand graphics; third-party '
-  + 'brand logos (Costco, Walmart, Amazon, Apple, Google, Meta, etc.); price tags, "$" amounts, '
-  + '"for sale"/"sold" signs; ANY currency at all (coins, banknotes of any colour, cash stacks, '
-  + 'money piles, currency symbols); fake video play buttons; '
-  + 'fake cursors; fake notifications/popups/UI; red circles or highlight rings; before/after split '
-  + 'frames; exclamation marks; and any promotional or prohibited words (free, guaranteed, government, '
-  + 'medicare, jobs, best/top/cheapest, urgency like "now"/"today"/"limited"). Do NOT depict nudity, '
-  + 'cleavage, lingerie, swimwear, or seductive/provocative posing; use modest, neutral, editorial, '
-  + 'photographic imagery that clearly matches the topic.';
 
+// SURGICAL, reason-driven: keep the competitor image identical and ONLY remove the
+// specific offending element(s) Groq flagged (e.g. the word "government", an arrow,
+// a logo, coins). Crucially: do NOT redesign the image or rewrite the headline —
+// earlier the model was replacing the whole design and using the main keyword as the
+// headline. This keeps the original creative and just strips what's non-compliant.
 export function buildFixInstructions(reasons = []) {
-  const r = (reasons || []).filter(Boolean);
-  return r.length ? `${FIX_BASE_INSTRUCTIONS} Specifically fix: ${r.join('; ')}.` : FIX_BASE_INSTRUCTIONS;
+  const fixes = (reasons || []).filter(Boolean).join('; ') || 'remove anything non-compliant';
+  return 'Edit the reference image in place. Keep it EXACTLY the same — same photo, background, '
+    + 'layout, headline wording, existing text, fonts and colours. Do NOT redesign it, do NOT rewrite '
+    + 'or replace the headline, do NOT add any new or different text. '
+    + `ONLY fix this: ${fixes}. Everything else must stay identical to the reference image.`;
 }
 
-// A gpt-image-2-low creative that regenerates `image` from its URL as a reference.
+// A gpt-image-2-low creative built from the competitor image as the reference.
 // Two modes:
-//   • full fix (default): real violation — full compliance instructions + intro text.
+//   • full fix (default): real violation — surgical removal instructions, NO intro text
+//     added (the original creative keeps its own text/headline).
 //   • introOnly: image is compliant but missing the top intro line — just overlay the
-//     intro text on the reference, NO instructions.
-// The configured intro text is always applied (the brand "eyebrow" line on every ad).
+//     configured intro text on the reference, NO instructions.
 export function buildFixCreative(image, verdict = {}, idx = 0, opts = {}) {
-  const intro = opts.introText || DEFAULT_INTRO_TEXT;
   const introOnly = !!opts.introOnly;
+  const intro = opts.introText || DEFAULT_INTRO_TEXT;
   return {
     id: `creative-${idx + 1}`,
     person: null, alignment: 'center', colorMode: null, fontStyle: null,
-    introText: intro, textStyle: 'intro',
-    aspectRatio: '3:4', backgroundColor: null, graphicType: null,
+    introText: introOnly ? intro : '',          // only intro-only mode adds an intro line
+    textStyle: 'intro',
+    aspectRatio: '1:1', backgroundColor: null, graphicType: null,
     templateMode: null, selectedLayout: null,
     customTemplateId: null, customTemplateName: null, customTemplatePreview: null, designElements: null,
     selectedTextColors: [], selectedBackgroundColors: [],

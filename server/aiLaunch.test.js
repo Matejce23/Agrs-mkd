@@ -42,11 +42,12 @@ test('AI creative mode: no manual files, creatives passed through', () => {
 
 test('buildFixCreative + hybrid payload (compliant manual + flagged gpt-image fix)', () => {
   const img = imagesFromAds([mkAd('1', 'https://g/a.jpg')], 1)[0];
-  const fc = buildFixCreative(img, { reasons: ['remove arrow'] }, 0, {});
+  const fc = buildFixCreative(img, { reasons: ['remove the arrow'] }, 0, {});
   assert.equal(fc.referenceFile.url, 'https://g/a.jpg');
-  assert.equal(fc.introText, 'Read more about');                  // intro text always set
-  assert.equal(fc.textStyle, 'intro');
-  assert.match(fc.instructions, /Specifically fix: remove arrow/);
+  assert.equal(fc.introText, '');                                 // full fix keeps original text, no added intro
+  assert.equal(fc.aspectRatio, '1:1');
+  assert.match(fc.instructions, /ONLY fix this: remove the arrow/);
+  assert.match(fc.instructions, /Keep it EXACTLY the same/);
 
   const spec = { keyword: 'X', images: [{ id: 'i', URL: 'u' }], fixCreatives: [fc], headline: 'H', primaryText: 'T', countries: ['US'] };
   const p = buildLaunchPayload(spec, { buyer: 'mat' });

@@ -80,15 +80,17 @@ test('vision: flagged images become gpt-image fix-creatives; compliant stay manu
   assert.equal(r.stats.imageScanned, 3);
   assert.equal(r.stats.imageFixed, 2);
   assert.deepEqual(it.imageReview.map((x) => x.status).sort(), ['fix', 'fix', 'ok']);
-  // full fix: real instructions + intro text
+  // full fix: surgical removal instructions, NO intro text, 1:1, keeps original design
   const sexyFix = it.fixCreatives.find((c) => c.referenceFile.url.includes('sexy'));
-  assert.match(sexyFix.instructions, /Specifically fix: cleavage/);
-  assert.equal(sexyFix.introText, 'Read more about');
-  assert.equal(sexyFix.textStyle, 'intro');
+  assert.match(sexyFix.instructions, /ONLY fix this: cleavage/);
+  assert.match(sexyFix.instructions, /do NOT rewrite or replace the headline/i);
+  assert.equal(sexyFix.introText, '');
+  assert.equal(sexyFix.aspectRatio, '1:1');
   // intro-only fix: NO instructions, just the intro text on the reference
   const introFix = it.fixCreatives.find((c) => c.referenceFile.url.includes('nointro'));
   assert.equal(introFix.instructions, '');
   assert.equal(introFix.introText, 'Read more about');
+  assert.equal(introFix.aspectRatio, '1:1');
   assert.equal(it.imageReview.find((x) => x.url.includes('nointro')).reason, 'add intro text');
 });
 
