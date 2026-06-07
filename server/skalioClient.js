@@ -139,6 +139,12 @@ export class SkalioClient {
   }
 
   // ---- LAUNCH ----
+  // Available channel count per feed: { predicto, mine, frontstory, ... }
+  async freeChannelsCount() {
+    const json = await this.#req('/api/rsoc/campaign/free-channels-count');
+    return json.data || json || {};
+  }
+
   async listPresets(userId, presetType = 'ai') {
     const qs = buildQuery({ presetType, userId, _t: Date.now() });
     const json = await this.#req(`/api/ai-campaign/presets?${qs}`);

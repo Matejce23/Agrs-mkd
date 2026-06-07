@@ -59,6 +59,13 @@ test('buildFixCreative + hybrid payload (compliant manual + flagged gpt-image fi
   assert.equal(g.creativeSettings.number, 1);
 });
 
+test('feedSetupConfig only includes selected feeds', () => {
+  const spec = { keyword: 'X', images: [{ id: 'i', URL: 'u' }], headline: 'H', primaryText: 'T', countries: ['US'] };
+  const p = buildLaunchPayload(spec, { buyer: 'mat', feeds: ['mine'] });
+  assert.deepEqual(p.feeds, ['mine']);
+  assert.deepEqual(Object.keys(p.feedSetupConfig), ['mine']);   // predicto config dropped
+});
+
 test('buildFixCreative introOnly -> no instructions, intro text from opts', () => {
   const fc = buildFixCreative({ URL: 'https://g/x.jpg' }, { reasons: [] }, 1, { introOnly: true, introText: 'Guide to' });
   assert.equal(fc.instructions, '');

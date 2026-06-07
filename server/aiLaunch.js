@@ -87,6 +87,13 @@ export function buildFixCreative(image, verdict = {}, idx = 0, opts = {}) {
  * fixCreatives exist the campaign runs in 'ai' mode but still carries the
  * untouched compliant images in manualCreativeFiles.
  */
+// Only include feed-setup config for the feeds actually being launched.
+function pickFeedSetup(feeds) {
+  const out = {};
+  for (const f of feeds || []) if (DEFAULT_FEED_SETUP[f]) out[f] = DEFAULT_FEED_SETUP[f];
+  return Object.keys(out).length ? out : DEFAULT_FEED_SETUP;
+}
+
 export function buildLaunchPayload(spec, opts = {}) {
   const language = opts.language || 'English - en';
   const feeds = opts.feeds || DEFAULT_FEEDS;
@@ -115,7 +122,7 @@ export function buildLaunchPayload(spec, opts = {}) {
     campaignsAmount: 1,
     articleId: null,
     articleIds: [],
-    feedSetupConfig: opts.feedSetup || DEFAULT_FEED_SETUP,
+    feedSetupConfig: opts.feedSetup || pickFeedSetup(feeds),
     presetId: opts.presetId || DEFAULT_PRESET_ID,
     presetData: opts.presetData || DEFAULT_PRESET_DATA,
     aiGenerationSettings: {

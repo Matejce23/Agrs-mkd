@@ -8,11 +8,11 @@ const field = { display: 'flex', flexDirection: 'column' };
 const CAT = { none: ['No special', 'var(--surface-2)', 'var(--text-muted)'], credit: ['Credit', 'var(--accent-soft)', 'var(--accent)'], employment: ['Employment', 'var(--warning-soft)', 'var(--warning)'], housing: ['Housing', 'var(--success-soft)', 'var(--success)'] };
 
 export default function AILaunchView() {
-  const [opts, setOpts] = useState({ feedProviders: [], languages: [] });
+  const [opts, setOpts] = useState({ feedProviders: [], languages: [], feeds: [] });
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '' });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '' });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -37,10 +37,11 @@ export default function AILaunchView() {
     mainKeywordContains: p.keyword.trim() || undefined, notes: p.notes.trim(),
     introText: p.introText.trim() || undefined,
     lastDays: Number(p.lastDays) || 7, daysActiveMin: p.daysActiveMin || undefined, daysActiveMax: p.daysActiveMax || undefined,
-    quantity: Number(p.quantity) || 1, geoMode: p.geoMode,
+    quantity: Number(p.quantity) || 1, geoMode: p.geoMode, feeds: p.feeds,
   });
 
   async function doPreview() {
+    if (!p.feeds.length) { setErr('Select at least one feed to publish.'); return; }
     setBusy('preview'); setErr(''); setResult(null); setItems(null); setMeta(null);
     try { const r = await launchPreview(baseParams()); setItems(r.items); setMeta(r); }
     catch (e) { setErr(e.message); } finally { setBusy(''); }
@@ -49,6 +50,7 @@ export default function AILaunchView() {
 
   async function doLaunch() {
     if (!items?.length) return;
+    if (!p.feeds.length) { setErr('Select at least one feed.'); return; }
     const cc = items.reduce((a, it) => { a[it.category] = (a[it.category] || 0) + 1; return a; }, {});
     const budget = (meta?.perCampaignDaily || 0) * items.length;
     const breakdown = Object.entries(cc).map(([k, v]) => `${CAT[k][0]}: ${v}`).join(', ');
@@ -57,7 +59,7 @@ export default function AILaunchView() {
     const presetMode = p.presetSel === 'auto' ? 'auto' : 'static';
     const presetId = (p.presetSel === 'auto' || p.presetSel === 'default') ? undefined : p.presetSel;
     try {
-      const r = await launchRun({ ...baseParams(), feeds: ['predicto', 'mine'], items, presetMode, presetId, creativeMode: p.creativeMode, creativePresetId: p.creativePresetId || undefined });
+      const r = await launchRun({ ...baseParams(), items, presetMode, presetId, creativeMode: p.creativeMode, creativePresetId: p.creativePresetId || undefined });
       setResult(r); setItems(null); setMeta(null); await loadLog();
     } catch (e) { setErr(e.message); } finally { setBusy(''); }
   }
@@ -83,6 +85,25 @@ export default function AILaunchView() {
             </select></div>
           <div style={field}><label style={lbl}>Media type</label>
             <select style={sel} value={p.mediaType} onChange={(e) => set('mediaType', e.target.value)}><option value="image">Image</option><option value="video">Video</option><option value="both">Both</option></select></div>
+          <div style={field}><label style={lbl}>Feeds to publish</label>
+            <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 6px', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', minHeight: 38, background: 'var(--surface)' }}>
+              {p.feeds.map((f) => {
+                const ch = opts.feeds?.find((x) => x.name === f)?.channels;
+                return (
+                  <span key={f} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: 'var(--surface-2)', borderRadius: 999, padding: '2px 4px 2px 9px', fontSize: 12 }}>
+                    {f}{ch != null ? ` · ${ch} ch` : ''}
+                    <button type="button" onClick={() => set('feeds', p.feeds.filter((x) => x !== f))} style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 14, lineHeight: 1, color: 'var(--text-muted)', padding: '0 2px' }}>×</button>
+                  </span>
+                );
+              })}
+              {(opts.feeds || []).some((x) => !p.feeds.includes(x.name)) && (
+                <select value="" onChange={(e) => { if (e.target.value) set('feeds', [...p.feeds, e.target.value]); }} style={{ border: 'none', background: 'none', fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer', outline: 'none' }}>
+                  <option value="">+ add feed</option>
+                  {(opts.feeds || []).filter((x) => !p.feeds.includes(x.name)).map((x) => <option key={x.name} value={x.name}>{x.name} ({x.channels} ch)</option>)}
+                </select>
+              )}
+              {!p.feeds.length && <span style={{ fontSize: 12, color: 'var(--danger)' }}>Select at least one feed</span>}
+            </div></div>
           <div style={field}><label style={lbl}>Geo targeting</label>
             <select style={sel} value={p.geoMode} onChange={(e) => set('geoMode', e.target.value)}>
               <option value="competitor">Competitor's countries</option>

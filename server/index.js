@@ -168,9 +168,13 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
     const end = new Date(); const start = new Date(end.getTime() - 6 * 86400000);
     const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
     const facets = await client.adSpyFacets({ date: `${ymd(start)},${ymd(end)}` });
+    let channels = {};
+    try { channels = await client.freeChannelsCount(); } catch (e) { console.warn('[channels]', e.message); }
+    const LAUNCH_FEEDS = ['predicto', 'mine']; // publishable feeds (for now)
     res.json({
       feedProviders: (facets.feedProviders?.items || []).map((x) => ({ name: x.name, count: x.count })),
       languages: (facets.languages?.items || []).map((x) => ({ name: x.name, count: x.count })),
+      feeds: LAUNCH_FEEDS.map((name) => ({ name, channels: Number(channels?.[name] ?? channels?.data?.[name] ?? 0) })),
     });
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
 });
