@@ -52,7 +52,9 @@ export function buildFixCreative(image, verdict = {}, idx = 0, opts = {}) {
   const intro = opts.introText || DEFAULT_INTRO_TEXT;
   const introOnly = !!opts.introOnly;
   const reasons = introOnly ? [] : (verdict.reasons || []).filter(Boolean);
-  const needsIntro = introOnly || verdict.hasIntroText === false;   // add intro when missing
+  // Add the intro line ONLY when the image actually HAS text but is missing the intro
+  // eyebrow. A no-text object photo (car, tool) gets NO intro.
+  const needsIntro = (introOnly || verdict.hasIntroText === false) && verdict.hasText === true;
   const parts = [
     'Edit the reference image in place. Keep it EXACTLY the same — same photo, background, layout, '
     + 'headline, existing text, fonts and colours. Do NOT redesign it, do NOT rewrite or regenerate the '
@@ -64,9 +66,9 @@ export function buildFixCreative(image, verdict = {}, idx = 0, opts = {}) {
     id: `creative-${idx + 1}`,
     person: null, alignment: 'center', colorMode: null, fontStyle: null,
     introText: needsIntro ? intro : '',
-    textStyle: 'intro',
+    textStyle: needsIntro ? 'intro' : null,
     aspectRatio: '1:1', backgroundColor: null, graphicType: null,
-    templateMode: null, selectedLayout: null,
+    templateMode: 'reference', selectedLayout: null,    // use the image as reference, don't regen from keyword
     customTemplateId: null, customTemplateName: null, customTemplatePreview: null, designElements: null,
     selectedTextColors: [], selectedBackgroundColors: [],
     instructions: parts.join(' '),

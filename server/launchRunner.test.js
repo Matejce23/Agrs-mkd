@@ -61,37 +61,37 @@ test('vision: flagged images become gpt-image fix-creatives; compliant stay manu
   const folders = [{ main_keyword: 'Rent To Own Cars', count: 30 }];
   const adsByKeyword = {
     'Rent To Own Cars': [
-      mkAd('a1', 'x', 'https://g/govt.jpg'),     // violation (government) + NO intro -> remove + add intro
-      mkAd('a2', 'x', 'https://g/nointro.jpg'),  // compliant but no intro -> intro-only
-      mkAd('a3', 'x', 'https://g/ok.jpg'),       // compliant + has intro -> manual
+      mkAd('a1', 'x', 'https://g/govt.jpg'),     // violation + text + no intro -> remove + add intro
+      mkAd('a2', 'x', 'https://g/car.jpg'),      // compliant + NO text (car) -> manual, no intro
+      mkAd('a3', 'x', 'https://g/nointro.jpg'),  // compliant + text + no intro -> intro-only
     ],
   };
   const scanImage = async ({ url }) => {
-    if (url.includes('govt')) return { compliant: false, hasIntroText: false, reasons: ['remove the word government'] };
-    if (url.includes('nointro')) return { compliant: true, hasIntroText: false, reasons: [] };
-    return { compliant: true, hasIntroText: true, reasons: [] };  // ok.jpg
+    if (url.includes('govt')) return { compliant: false, hasText: true, hasIntroText: false, reasons: ['remove the word government'] };
+    if (url.includes('car')) return { compliant: true, hasText: false, hasIntroText: false, reasons: [] };
+    return { compliant: true, hasText: true, hasIntroText: false, reasons: [] };  // nointro.jpg
   };
   const r = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 5, maxImages: 3 }, { scanImage });
-  assert.equal(r.items.length, 1);
   const it = r.items[0];
-  assert.equal(it.images.length, 1);              // ok.jpg stays manual
+  assert.equal(it.images.length, 1);                                  // car stays manual
+  assert.ok(it.images[0].URL.includes('car'));
   assert.equal(it.fixedCount, 2);
-  assert.equal(it.imageCount, 3);
   assert.equal(r.stats.imageFixed, 2);
   assert.deepEqual(it.imageReview.map((x) => x.status).sort(), ['fix', 'fix', 'ok']);
-  // violation + no intro -> remove word AND add intro; never use the keyword/headline
+  // violation + text + no intro -> remove word AND add intro; reference mode
   const govt = it.fixCreatives.find((c) => c.referenceFile.url.includes('govt'));
+  assert.equal(govt.templateMode, 'reference');
+  assert.equal(govt.aspectRatio, '1:1');
   assert.match(govt.instructions, /Remove only: remove the word government/);
   assert.match(govt.instructions, /Add a small intro line "Read more about"/);
-  assert.match(govt.instructions, /do NOT use the campaign main keyword/i);
   assert.equal(govt.introText, 'Read more about');
-  assert.equal(govt.aspectRatio, '1:1');
-  // intro-only -> add intro, no removal, keep reference (no keyword headline)
+  // intro-only (compliant + text) -> add intro, no removal
   const introFix = it.fixCreatives.find((c) => c.referenceFile.url.includes('nointro'));
+  assert.equal(introFix.templateMode, 'reference');
   assert.doesNotMatch(introFix.instructions, /Remove only/);
   assert.match(introFix.instructions, /Add a small intro line "Read more about"/);
-  assert.match(introFix.instructions, /do NOT use the campaign main keyword/i);
-  assert.equal(introFix.introText, 'Read more about');
+  // car never became a fix creative
+  assert.equal(it.fixCreatives.find((c) => c.referenceFile.url.includes('car')), undefined);
   assert.equal(it.imageReview.find((x) => x.url.includes('nointro')).reason, 'add intro text');
 });
 

@@ -85,8 +85,8 @@ export async function collectTargets(client, params, ctx = {}) {
           const url = images[i].URL;
           // scan error -> drop (never fix blindly)
           if (v && v._error) { stats.imageRejected++; reasons.push(v.reasons?.[0] || 'scan error'); imageReview.push({ url, status: 'dropped', reason: v.reasons?.[0] || 'scan error' }); return; }
-          // compliant AND already has the top intro text -> use as-is
-          if (v && v.compliant && v.hasIntroText) { kept.push(images[i]); imageReview.push({ url, status: 'ok' }); return; }
+          // compliant AND (already has intro OR has no text at all, e.g. a car) -> use as-is
+          if (v && v.compliant && (v.hasIntroText || !v.hasText)) { kept.push(images[i]); imageReview.push({ url, status: 'ok' }); return; }
           // otherwise needs a fix-creative:
           //   compliant but no intro text -> intro-only (just overlay intro text)
           //   non-compliant            -> full fix (instructions + intro text)
