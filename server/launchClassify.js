@@ -32,7 +32,7 @@ export function resolveGeo(geoMode, competitorGeo) {
 //   • Careers / Jobs / Training / Visa -> Employment
 //   • otherwise -> No Special
 // Per the bot-ai guide: Housing triggers ONLY on house/apartment words.
-export const HOUSING_TERMS = ['house', 'apartment']; // house(s), apartment(s), studio/backyard apartment
+export const HOUSING_TERMS = ['house', 'apartment', 'housing']; // house(s), apartment(s), housing
 export const CREDIT_TERMS = [
   'scholarship', 'loan', 'mortgage', 'rent to own', 'rent-to-own', 'lease to own', 'lease-to-own',
   'grant', 'pay monthly', 'installment', 'pay', 'funding', 'funded',

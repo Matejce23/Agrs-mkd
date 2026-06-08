@@ -70,11 +70,14 @@ NOT a violation (compliant): a plain product/object photo — a vehicle, tool, i
 appliance, furniture, food, etc. — that has NO text and NO people in it. Do not reject these.
 
 INTRO TEXT (report separately, NOT a compliance violation)
-- intro_text_present = true ONLY if there is a small "eyebrow" intro line near the TOP of
-  the image such as "Read more on", "Read more about", "Explore information on",
-  "Explore more on", "Guide to", "Learn more about", "Learn more on" (or a very close
-  variant). It sits above the main headline, in small text. If there is no such top intro
-  line, set intro_text_present = false.
+- intro_text_present = true if there is ANY short lead-in / "eyebrow" line at or near the
+  TOP of the image, above the main headline (usually smaller or lighter text). Match
+  generously — examples (any of these, with or without a leading "A"): "A Guide To",
+  "Guide To", "Read More About", "Read More On", "Learn More About", "Learn More On",
+  "Discover More About", "Explore More On", "Explore Information On", "A Guide About",
+  "Read Guide", "Read More". If ANY such small top line is present, set
+  intro_text_present = true. Only set false when there is genuinely no lead-in line above
+  the headline.
 
 Also report: whether the image contains ANY visible text/words (text_present), and whether
 it shows any person/people (people_present) — both regardless of compliance.

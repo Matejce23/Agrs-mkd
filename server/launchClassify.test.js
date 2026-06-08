@@ -10,14 +10,15 @@ test('jobs -> careers in main keyword (not deleted)', () => {
   assert.equal(classifyCategory('Construction Careers'), 'employment');
 });
 
-test('classifyCategory — housing (only house/apartment words)', () => {
-  for (const k of ['Rent To Own Houses', 'Studio Apartments', 'Abandoned Houses', 'Backyard Apartments', 'Cheap Apartments'])
+test('classifyCategory — housing (house/apartment/housing words)', () => {
+  for (const k of ['Rent To Own Houses', 'Studio Apartments', 'Abandoned Houses', 'Backyard Apartments',
+    'Cheap Apartments', 'Housing Assistance Grants', 'Housing Grants', 'Affordable Housing Programs'])
     assert.equal(classifyCategory(k), 'housing', k);
 });
 
 test('classifyCategory — credit (scholarship/loan/grant/rent-to-own/lease/pay/funding/trial)', () => {
   for (const k of ['Biology Scholarships', 'Business Grants', 'Personal Loans', 'Rent To Own Furniture',
-    'Lease To Own Cars', 'Clinical Trials', 'Pay Monthly Phones', 'Business Funding', 'Housing Grants',
+    'Lease To Own Cars', 'Clinical Trials', 'Pay Monthly Phones', 'Business Funding',
     'Home Loan Options', 'Reverse Mortgage 2026', 'Mortgage Relief Programs'])
     assert.equal(classifyCategory(k), 'credit', k);
 });
