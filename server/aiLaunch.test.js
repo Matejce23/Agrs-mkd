@@ -42,12 +42,12 @@ test('AI creative mode: no manual files, creatives passed through', () => {
 
 test('buildFixCreative + hybrid payload (compliant manual + flagged gpt-image fix)', () => {
   const img = imagesFromAds([mkAd('1', 'https://g/a.jpg')], 1)[0];
-  const fc = buildFixCreative(img, { reasons: ['remove the arrow'] }, 0, {});
+  const fc = buildFixCreative(img, { reasons: ['remove the arrow'], hasIntroText: false }, 0, {});
   assert.equal(fc.referenceFile.url, 'https://g/a.jpg');
-  assert.equal(fc.introText, '');                                 // full fix keeps original text, no added intro
+  assert.equal(fc.introText, 'Read more about');                  // violation + no intro -> intro added
   assert.equal(fc.aspectRatio, '1:1');
-  assert.match(fc.instructions, /ONLY fix this: remove the arrow/);
-  assert.match(fc.instructions, /Keep it EXACTLY the same/);
+  assert.match(fc.instructions, /Remove only: remove the arrow/);
+  assert.match(fc.instructions, /do NOT use the campaign main keyword/i);
 
   const spec = { keyword: 'X', images: [{ id: 'i', URL: 'u' }], fixCreatives: [fc], headline: 'H', primaryText: 'T', countries: ['US'] };
   const p = buildLaunchPayload(spec, { buyer: 'mat' });
@@ -83,11 +83,19 @@ test('feedSetupConfig only includes selected feeds', () => {
   assert.deepEqual(Object.keys(p.feedSetupConfig), ['mine']);   // predicto config dropped
 });
 
-test('buildFixCreative introOnly -> no instructions, intro text from opts', () => {
+test('buildFixCreative introOnly -> add intro, no removal, custom intro text', () => {
   const fc = buildFixCreative({ URL: 'https://g/x.jpg' }, { reasons: [] }, 1, { introOnly: true, introText: 'Guide to' });
-  assert.equal(fc.instructions, '');
+  assert.doesNotMatch(fc.instructions, /Remove only/);
+  assert.match(fc.instructions, /Add a small intro line "Guide to"/);
   assert.equal(fc.introText, 'Guide to');
   assert.equal(fc.referenceFile.url, 'https://g/x.jpg');
+});
+
+test('buildFixCreative violation WITH existing intro -> remove only, no intro added', () => {
+  const fc = buildFixCreative({ URL: 'u' }, { reasons: ['remove the word free'], hasIntroText: true }, 0, {});
+  assert.match(fc.instructions, /Remove only: remove the word free/);
+  assert.doesNotMatch(fc.instructions, /Add a small intro line/);
+  assert.equal(fc.introText, '');
 });
 
 test('uses provided preset data', () => {

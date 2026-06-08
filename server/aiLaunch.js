@@ -40,38 +40,36 @@ export function imagesFromAds(ads, max = 3) {
 // ---- Image auto-fix (gpt-image-2-low) for Groq-flagged images ----
 export const DEFAULT_INTRO_TEXT = 'Read more about';
 
-// SURGICAL, reason-driven: keep the competitor image identical and ONLY remove the
-// specific offending element(s) Groq flagged (e.g. the word "government", an arrow,
-// a logo, coins). Crucially: do NOT redesign the image or rewrite the headline —
-// earlier the model was replacing the whole design and using the main keyword as the
-// headline. This keeps the original creative and just strips what's non-compliant.
-export function buildFixInstructions(reasons = []) {
-  const fixes = (reasons || []).filter(Boolean).join('; ') || 'remove anything non-compliant';
-  return 'Edit the reference image in place. Keep it EXACTLY the same — same photo, background, '
-    + 'layout, headline wording, existing text, fonts and colours. Do NOT redesign it, do NOT rewrite '
-    + 'or replace the headline, do NOT add any new or different text. '
-    + `ONLY fix this: ${fixes}. Everything else must stay identical to the reference image.`;
-}
-
-// A gpt-image-2-low creative built from the competitor image as the reference.
-// Two modes:
-//   • full fix (default): real violation — surgical removal instructions, NO intro text
-//     added (the original creative keeps its own text/headline).
-//   • introOnly: image is compliant but missing the top intro line — just overlay the
-//     configured intro text on the reference, NO instructions.
+// A gpt-image-2-low fix creative built from the competitor image as the reference.
+// SURGICAL: keep the reference image identical and ONLY (a) remove the specific
+// flagged element(s) and/or (b) add the small intro line if it's missing. The
+// instruction ALWAYS forbids regenerating the headline or using the campaign main
+// keyword — that bug was producing a brand-new headline from the keyword instead of
+// keeping the competitor image.
+//   • introOnly  : compliant image missing the intro line -> just add the intro.
+//   • full fix   : a real violation -> remove it, AND add the intro too if missing.
 export function buildFixCreative(image, verdict = {}, idx = 0, opts = {}) {
-  const introOnly = !!opts.introOnly;
   const intro = opts.introText || DEFAULT_INTRO_TEXT;
+  const introOnly = !!opts.introOnly;
+  const reasons = introOnly ? [] : (verdict.reasons || []).filter(Boolean);
+  const needsIntro = introOnly || verdict.hasIntroText === false;   // add intro when missing
+  const parts = [
+    'Edit the reference image in place. Keep it EXACTLY the same — same photo, background, layout, '
+    + 'headline, existing text, fonts and colours. Do NOT redesign it, do NOT rewrite or regenerate the '
+    + 'headline, do NOT add any new text, and do NOT use the campaign main keyword anywhere.',
+  ];
+  if (reasons.length) parts.push(`Remove only: ${reasons.join('; ')}.`);
+  if (needsIntro) parts.push(`Add a small intro line "${intro}" at the very top; nothing else.`);
   return {
     id: `creative-${idx + 1}`,
     person: null, alignment: 'center', colorMode: null, fontStyle: null,
-    introText: introOnly ? intro : '',          // only intro-only mode adds an intro line
+    introText: needsIntro ? intro : '',
     textStyle: 'intro',
     aspectRatio: '1:1', backgroundColor: null, graphicType: null,
     templateMode: null, selectedLayout: null,
     customTemplateId: null, customTemplateName: null, customTemplatePreview: null, designElements: null,
     selectedTextColors: [], selectedBackgroundColors: [],
-    instructions: introOnly ? '' : buildFixInstructions(verdict.reasons),
+    instructions: parts.join(' '),
     referenceFile: { url: image.URL },
   };
 }
