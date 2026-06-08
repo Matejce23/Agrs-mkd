@@ -161,7 +161,7 @@ export async function previewBatch(client, params, opts = {}) {
  *                          presetForCategory:{none,credit,employment,housing}->{presetId,presetData}|null,
  *                          onLaunched(keyword), throttleMs }
  */
-function launchOne(client, item, ctx) {
+export function launchOne(client, item, ctx) {
   const cat = item.category || 'none';
   const preset = ctx.presetFor[cat];
   // ban-safety: never launch a special-category keyword under the wrong preset

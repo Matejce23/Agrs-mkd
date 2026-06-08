@@ -1,0 +1,95 @@
+// Background AI-launch jobs (in-memory, per user).
+//
+// Why: a launch of 100-300 campaigns takes many minutes; holding one HTTP request
+// open that long hits the proxy timeout (524). Instead the launch endpoint enqueues
+// here and returns instantly; this fires the campaigns in the background with bounded
+// concurrency and tracks progress, which the UI polls.
+//
+// Persistence: in-memory only. It survives tab close / refresh (the server keeps the
+// job), but NOT a server restart (a deploy/crash stops an in-flight job — by design).
+// Merge: a new launch while one is running APPENDS to that job (total grows).
+
+import { launchOne as defaultLaunchOne } from './launchRunner.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CONCURRENCY = Math.max(1, Number(process.env.LAUNCH_CONCURRENCY) || 6);
+const STAGGER = Number(process.env.LAUNCH_THROTTLE_MS ?? 150);          // ms between starts per worker
+const DONE_TTL = Number(process.env.LAUNCH_JOB_TTL_MS) || 300000;       // keep a finished job 5 min for the UI
+
+const jobs = new Map(); // username -> job
+
+const emptyCounts = () => ({ none: 0, credit: 0, employment: 0, housing: 0 });
+
+function publicView(j) {
+  return {
+    id: j.id, status: j.status, total: j.total, launched: j.launched, failed: j.failed,
+    skipped: j.skipped, remaining: j.queue.length, processed: j.launched + j.failed + j.skipped,
+    categoryCounts: j.categoryCounts, startedAt: j.startedAt, finishedAt: j.finishedAt,
+    results: j.results.slice(-60),
+  };
+}
+
+export function getActiveJob(username) {
+  const j = jobs.get(username);
+  return j ? publicView(j) : null;
+}
+
+/**
+ * Enqueue a launch batch. If a job is already running for this user, the items are
+ * appended (merged) into it; otherwise a new job starts.
+ * @param items  array of preview items (keyword, category, images, fixCreatives, geo)
+ * @param ctx    launchOne context: { opts, presetFor, language, feeds }
+ * @param hooks  { onFailed(keyword), onDone(jobView) }
+ * @param runner injectable launcher (defaults to launchOne) — for tests
+ */
+export function enqueueLaunch(username, client, items, ctx, hooks = {}, runner = defaultLaunchOne) {
+  let job = jobs.get(username);
+  if (!job || job.status !== 'running') {
+    job = {
+      id: `job_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, username,
+      status: 'running', total: 0, launched: 0, failed: 0, skipped: 0,
+      results: [], categoryCounts: emptyCounts(),
+      startedAt: new Date().toISOString(), finishedAt: null,
+      queue: [], active: 0, client, hooks, runner,
+    };
+    jobs.set(username, job);
+  }
+  job.client = client; job.hooks = hooks; job.runner = runner;   // refresh (token/hooks may change)
+  for (const item of items) job.queue.push({ item, ctx });
+  job.total += items.length;
+  pump(job);
+  return job.id;
+}
+
+function pump(job) {
+  const want = Math.min(CONCURRENCY, job.queue.length) - job.active;
+  for (let i = 0; i < want; i++) { job.active++; worker(job); }
+}
+
+async function worker(job) {
+  while (job.queue.length) {
+    const { item, ctx } = job.queue.shift();
+    if (STAGGER) await sleep(STAGGER);
+    let res;
+    try { res = await job.runner(job.client, item, ctx); }
+    catch (e) { res = { keyword: item.keyword, category: item.category || 'none', ok: false, error: e.message }; }
+    job.results.push(res);
+    if (res.ok) { const c = res.category || 'none'; job.launched++; job.categoryCounts[c] = (job.categoryCounts[c] || 0) + 1; }
+    else if (res.skipped) job.skipped++;
+    else job.failed++;
+    if (!res.ok && job.hooks?.onFailed) { try { job.hooks.onFailed(item.keyword); } catch { /* */ } }
+  }
+  job.active--;
+  if (job.active === 0 && job.queue.length === 0) finish(job);
+}
+
+function finish(job) {
+  if (job.status !== 'running') return;
+  job.status = 'done';
+  job.finishedAt = new Date().toISOString();
+  if (job.hooks?.onDone) { try { job.hooks.onDone(publicView(job)); } catch { /* */ } }
+  const t = setTimeout(() => { if (jobs.get(job.username) === job) jobs.delete(job.username); }, DONE_TTL);
+  if (t.unref) t.unref();   // don't keep the process alive just for cleanup
+}
+
+export function _clearJobs() { jobs.clear(); }   // tests

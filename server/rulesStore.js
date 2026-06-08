@@ -118,6 +118,15 @@ export function getLaunchedKeywords(username) {
   console.log('[dedupe] %s loaded %d launched keyword(s) for preview', username, set.size);
   return set;
 }
+// Clear ALL launched-keyword history (the "remove duplicates" button) so everything launches again.
+export function clearLaunchedKeywords(username) {
+  const s = getState(username);
+  const n = Object.keys(s.launchedKeywords || {}).length;
+  s.launchedKeywords = {};
+  write(username, s);
+  console.log('[dedupe] %s cleared launched history (%d removed)', username, n);
+  return { cleared: n };
+}
 // Un-record keywords (e.g. campaigns that failed/were skipped) so they can be retried.
 export function removeLaunchedKeywords(username, keywords) {
   const s = getState(username);

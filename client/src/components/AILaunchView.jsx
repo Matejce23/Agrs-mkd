@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, launchRun, getLaunchLog } from '../api.js';
+import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, launchRun, getLaunchLog, getActiveJob, clearDedupe } from '../api.js';
 
 const inp = { padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg)', color: 'var(--text)', fontSize: 14 };
 const sel = { ...inp, background: 'var(--surface)' };
@@ -20,6 +20,16 @@ export default function AILaunchView() {
   const [err, setErr] = useState('');
   const [showBlocked, setShowBlocked] = useState(false);
   const [modalItem, setModalItem] = useState(null);
+  const [job, setJob] = useState(null);
+
+  // Poll the active background launch job every 5s — resumes automatically on refresh.
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => { try { const r = await getActiveJob(); if (alive) setJob(r.job); } catch { /* */ } };
+    tick();
+    const id = setInterval(tick, 5000);
+    return () => { alive = false; clearInterval(id); };
+  }, []);
 
   const set = (k, v) => setP((x) => ({ ...x, [k]: v }));
   async function loadLog() { try { setLog((await getLaunchLog()).log || []); } catch { /* */ } }
@@ -56,14 +66,21 @@ export default function AILaunchView() {
     const cc = items.reduce((a, it) => { a[it.category] = (a[it.category] || 0) + 1; return a; }, {});
     const budget = (meta?.perCampaignDaily || 0) * items.length;
     const breakdown = Object.entries(cc).map(([k, v]) => `${CAT[k][0]}: ${v}`).join(', ');
-    if (!window.confirm(`Launch ${items.length} campaign(s) — ~$${budget}/day total.\n${breakdown}\nThis spends real money. Continue?`)) return;
+    const running = job?.status === 'running';
+    const verb = running ? `Add ${items.length} to the running batch` : `Launch ${items.length} campaign(s)`;
+    if (!window.confirm(`${verb} — ~$${budget}/day total.\n${breakdown}\nThis spends real money. Continue?`)) return;
     setBusy('launch'); setErr('');
     const presetMode = p.presetSel === 'auto' ? 'auto' : 'static';
     const presetId = (p.presetSel === 'auto' || p.presetSel === 'default') ? undefined : p.presetSel;
     try {
       const r = await launchRun({ ...baseParams(), items, presetMode, presetId, creativeMode: p.creativeMode, creativePresetId: p.creativePresetId || undefined });
-      setResult(r); setItems(null); setMeta(null); await loadLog();
+      setJob(r.job || { status: 'running', total: r.total, launched: 0, failed: 0, skipped: 0, processed: 0, remaining: r.total });
+      setItems(null); setMeta(null); setResult(null); await loadLog();
     } catch (e) { setErr(e.message); } finally { setBusy(''); }
+  }
+  async function doClearDedupe() {
+    if (!window.confirm('Clear the launched-keyword history? Campaigns you already launched will be able to launch again (possible duplicates).')) return;
+    try { const r = await clearDedupe(); setErr(''); window.alert(`Cleared ${r.cleared || 0} launched keyword(s).`); } catch (e) { setErr(e.message); }
   }
 
   return (
@@ -165,13 +182,31 @@ export default function AILaunchView() {
             )}
           </div>
         )}
-        <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
+        <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
           <button className="btn" onClick={doPreview} disabled={!!busy}>{busy === 'preview' ? 'Loading…' : 'Preview'}</button>
-          {items && <button className="btn primary" onClick={doLaunch} disabled={!!busy || !items.length}>{busy === 'launch' ? 'Launching…' : `Launch all (${items.length})`}</button>}
+          {items && <button className="btn primary" onClick={doLaunch} disabled={!!busy || !items.length}>{busy === 'launch' ? 'Starting…' : (job?.status === 'running' ? `Add ${items.length} to batch` : `Launch all (${items.length})`)}</button>}
+          <button className="btn" onClick={doClearDedupe} disabled={!!busy} title="Clear launched history so campaigns can be launched again" style={{ marginLeft: 'auto' }}>Remove duplicates</button>
         </div>
       </div>
 
       {err && <div className="err" style={{ padding: 12 }}>{err}</div>}
+
+      {job && (
+        <div className="stat" style={{ marginBottom: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <strong>{job.status === 'running' ? '⏳ Launching…' : '✅ Launch complete'}</strong>
+            <span style={{ fontVariantNumeric: 'tabular-nums' }}>{job.processed ?? (job.launched + job.failed + job.skipped)} / {job.total}</span>
+            <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+              {job.launched} launched{job.skipped ? ` · ${job.skipped} skipped` : ''}{job.failed ? ` · ${job.failed} failed` : ''}
+            </span>
+            {job.status !== 'running' && <button className="btn" onClick={() => setJob(null)} style={{ marginLeft: 'auto', padding: '4px 10px' }}>Dismiss</button>}
+          </div>
+          <div style={{ height: 8, background: 'var(--surface-2)', borderRadius: 999, overflow: 'hidden', marginTop: 10 }}>
+            <div style={{ width: `${job.total ? Math.round(((job.processed ?? (job.launched + job.failed + job.skipped)) / job.total) * 100) : 0}%`, height: '100%', background: job.status === 'running' ? 'var(--accent, #2e5aac)' : 'var(--success, #2e9e5b)', transition: 'width .4s' }} />
+          </div>
+          {job.status === 'running' && <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>Running in the background — safe to close this tab. You can Preview and add more to this batch.</div>}
+        </div>
+      )}
 
       {meta && items && (
         <div style={{ marginBottom: 18 }}>

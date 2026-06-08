@@ -8,12 +8,13 @@ import { randomBytes } from 'node:crypto';
 import { verifyCredentials, getUserByUsername } from './store.js';
 import { issueSession, requireAuth } from './auth.js';
 import { RULE_TYPES, METRICS, OPS, ACTIONS } from './ruleEngine.js';
-import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, getLaunchedKeywords } from './rulesStore.js';
+import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords } from './rulesStore.js';
 import { botConfigured, deepLink, sendTelegram, findChat } from './telegram.js';
 import { computeSuggestions, buildClient, TIMEZONE } from './optimizer.js';
 import { runForUser, startScheduler } from './botRunner.js';
-import { previewBatch, runBatch } from './launchRunner.js';
-import { DEFAULT_PRESET_DATA, DEFAULT_PRESET_ID } from './launchConfig.js';
+import { previewBatch, launchLanguage } from './launchRunner.js';
+import { enqueueLaunch, getActiveJob } from './launchJobs.js';
+import { DEFAULT_PRESET_DATA, DEFAULT_PRESET_ID, DEFAULT_FEEDS } from './launchConfig.js';
 import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL } from './launchClassify.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -239,27 +240,42 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     const creatives = await resolveCreatives({ client, user, creativeMode: body.creativeMode, creativePresetId: body.creativePresetId });
 
     // Record dedupe UPFRONT so a refresh immediately shows different campaigns and a
-    // second batch can't re-launch these. Failed/skipped ones are un-recorded after.
+    // second batch can't re-launch these. Failed/skipped ones are un-recorded as they go.
     recordLaunchedKeywords(req.user.sub, items.map((x) => x.keyword));
 
-    const r = await runBatch(client, items, {
-      buyer: user.buyerCode, language: body.language, feeds: body.feeds, notes: body.notes,
-      keywordProvider: body.keywordProvider, textTemplate: body.textTemplate,
-      creativeMode: body.creativeMode || 'manual', creatives, presetForCategory,
-    });
+    const username = req.user.sub;
+    const ctx = {
+      opts: { buyer: user.buyerCode, notes: body.notes, keywordProvider: body.keywordProvider, textTemplate: body.textTemplate, creativeMode: body.creativeMode || 'manual', creatives },
+      presetFor: presetForCategory, language: launchLanguage(body.language), feeds: body.feeds || DEFAULT_FEEDS,
+    };
+    const hooks = {
+      onFailed: (kw) => { try { removeLaunchedKeywords(username, [kw]); } catch { /* */ } },
+      onDone: (job) => {
+        appendLaunchLog(username, {
+          ts: new Date().toISOString(),
+          filters: { feedProvider: body.feedProvider, language: body.language, mediaType: body.mediaType || 'both' },
+          launched: job.launched, total: job.total, categoryCounts: job.categoryCounts,
+          results: (job.results || []).map((x) => ({ keyword: x.keyword, category: x.category, ok: x.ok, error: x.error || x.skipped })),
+        });
+        const tg = getState(username).settings.telegram;
+        if (tg.connected && tg.chatId) { sendTelegram(tg.chatId, launchReport(job, body)).catch((e) => console.warn('[launch tg]', e.message)); }
+      },
+    };
 
-    // un-record anything that didn't actually launch so it stays retryable
-    removeLaunchedKeywords(req.user.sub, r.results.filter((x) => !x.ok).map((x) => x.keyword));
-    appendLaunchLog(req.user.sub, {
-      ts: new Date().toISOString(),
-      filters: { feedProvider: body.feedProvider, language: body.language, mediaType: body.mediaType || 'both' },
-      launched: r.launched, total: r.total, categoryCounts: r.categoryCounts,
-      results: r.results.map((x) => ({ keyword: x.keyword, category: x.category, ok: x.ok, error: x.error || x.skipped })),
-    });
-    const tg = getState(req.user.sub).settings.telegram;
-    if (tg.connected && tg.chatId) { try { await sendTelegram(tg.chatId, launchReport(r, body)); } catch (e) { console.warn('[launch tg]', e.message); } }
-    res.json(r);
+    // fire-and-return: enqueue runs in the background; UI polls /job/active
+    enqueueLaunch(username, client, items, ctx, hooks);
+    const tg = getState(username).settings.telegram;
+    if (tg.connected && tg.chatId) { sendTelegram(tg.chatId, `🚀 Launch started: ${items.length} campaign(s)…`).catch(() => {}); }
+    res.json({ started: true, total: items.length, job: getActiveJob(username) });
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+app.get('/api/launch/job/active', requireAuth, (req, res) => {
+  res.json({ job: getActiveJob(req.user.sub) });
+});
+
+app.post('/api/launch/dedupe/clear', requireAuth, (req, res) => {
+  res.json(clearLaunchedKeywords(req.user.sub));
 });
 
 app.get('/api/launch/log', requireAuth, (req, res) => {
