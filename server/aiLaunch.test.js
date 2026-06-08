@@ -59,6 +59,23 @@ test('buildFixCreative + hybrid payload (compliant manual + flagged gpt-image fi
   assert.equal(g.creativeSettings.number, 1);
 });
 
+test('keyword provider + text template selection', () => {
+  const spec = { keyword: 'X', images: [{ id: 'i', URL: 'u' }], headline: 'Read More About X', primaryText: 'Read More About X', countries: ['US'] };
+  // Custom (default) -> manual text mode, uses our headlines, provider passthrough
+  const c = buildLaunchPayload(spec, { buyer: 'mat', keywordProvider: 'claude', textTemplate: 'Custom' }).aiGenerationSettings;
+  assert.equal(c.keywordAIProvider, 'claude');
+  assert.equal(c.textsMode, 'manual');
+  assert.deepEqual(c.headlines, ['Read More About X']);
+  assert.equal(c.textTemplate, '');
+  // RSOC Template 6 -> Skalio generates text (no manual headlines), default provider openai
+  const t = buildLaunchPayload(spec, { buyer: 'mat', textTemplate: 'RSOC Template 6' }).aiGenerationSettings;
+  assert.equal(t.keywordAIProvider, 'openai');
+  assert.equal(t.textsMode, 'ai');
+  assert.equal(t.textTemplate, 'RSOC Template 6');
+  assert.deepEqual(t.headlines, []);
+  assert.deepEqual(t.primaryTexts, []);
+});
+
 test('feedSetupConfig only includes selected feeds', () => {
   const spec = { keyword: 'X', images: [{ id: 'i', URL: 'u' }], headline: 'H', primaryText: 'T', countries: ['US'] };
   const p = buildLaunchPayload(spec, { buyer: 'mat', feeds: ['mine'] });

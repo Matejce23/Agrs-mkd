@@ -107,6 +107,16 @@ export function buildLaunchPayload(spec, opts = {}) {
   const creatives = hasFix ? fixCreatives : (opts.creatives || []);
   const aiGen = { ...DEFAULT_AI_GEN, ...(opts.aiGen || {}) };
 
+  // Keyword AI provider: ChatGPT (openai) | gemini | claude.
+  const keywordAIProvider = opts.keywordProvider || aiGen.keywordAIProvider;
+  // Text template: "Custom" = our manual headline/primary text; otherwise an RSOC
+  // template that Skalio generates server-side (so we send no manual texts).
+  const textTemplate = opts.textTemplate || 'Custom';
+  const customText = !textTemplate || /custom/i.test(textTemplate);
+  const textsMode = customText ? 'manual' : 'ai';
+  const headlines = customText && spec.headline ? [spec.headline] : [];
+  const primaryTexts = customText && spec.primaryText ? [spec.primaryText] : [];
+
   return {
     articleKeyword,
     mainKeyword: spec.keyword,
@@ -130,16 +140,16 @@ export function buildLaunchPayload(spec, opts = {}) {
       articleKeyword,
       keywordsMode: aiGen.keywordsMode,
       keywordMethod: aiGen.keywordMethod,
-      keywordAIProvider: aiGen.keywordAIProvider,
+      keywordAIProvider,
       keywordInstructions: aiGen.keywordInstructions,
       keywords: [],
-      textsMode: aiGen.textsMode,
-      textTemplate: aiGen.textTemplate,
+      textsMode,
+      textTemplate: customText ? '' : textTemplate,
       textAmount: aiGen.textAmount,
       textReference: aiGen.textReference,
       textInstructions: aiGen.textInstructions,
-      headlines: spec.headline ? [spec.headline] : [],
-      primaryTexts: spec.primaryText ? [spec.primaryText] : [],
+      headlines,
+      primaryTexts,
       creativeMode,
       manualCreativeFiles: manualFiles,
       creativeSettings: {

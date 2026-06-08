@@ -220,6 +220,7 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
 
     const r = await runBatch(client, items, {
       buyer: user.buyerCode, language: body.language, feeds: body.feeds, notes: body.notes,
+      keywordProvider: body.keywordProvider, textTemplate: body.textTemplate,
       creativeMode: body.creativeMode || 'manual', creatives, presetForCategory,
     });
 

@@ -12,7 +12,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '' });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '', keywordProvider: 'openai', textTemplate: 'Custom' });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -38,6 +38,7 @@ export default function AILaunchView() {
     introText: p.introText.trim() || undefined,
     lastDays: Number(p.lastDays) || 7, daysActiveMin: p.daysActiveMin || undefined, daysActiveMax: p.daysActiveMax || undefined,
     quantity: Number(p.quantity) || 1, geoMode: p.geoMode, feeds: p.feeds,
+    keywordProvider: p.keywordProvider, textTemplate: p.textTemplate,
   });
 
   async function doPreview() {
@@ -126,6 +127,18 @@ export default function AILaunchView() {
             </select></div>
           <div style={field}><label style={lbl}>Creative</label>
             <select style={sel} value={p.creativeMode} onChange={(e) => set('creativeMode', e.target.value)}><option value="manual">Competitor image (1:1)</option><option value="ai">AI-generated</option></select></div>
+          <div style={field}><label style={lbl}>AI keywords</label>
+            <select style={sel} value={p.keywordProvider} onChange={(e) => set('keywordProvider', e.target.value)}>
+              <option value="openai">ChatGPT</option>
+              <option value="gemini">Gemini</option>
+              <option value="claude">Claude</option>
+            </select></div>
+          <div style={field}><label style={lbl}>Text template</label>
+            <select style={sel} value={p.textTemplate} onChange={(e) => set('textTemplate', e.target.value)}>
+              <option value="Custom">Custom (manual text)</option>
+              <option value="RSOC Template 5">RSOC Template 5</option>
+              <option value="RSOC Template 6">RSOC Template 6</option>
+            </select></div>
           <div style={field}><label style={lbl}>Campaign note (tracking tag)</label>
             <input style={inp} type="text" value={p.notes} onChange={(e) => set('notes', e.target.value)} /></div>
           <div style={field}><label style={lbl}>Intro text (top of image)</label>

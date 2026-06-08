@@ -178,6 +178,7 @@ export async function runBatch(client, items, opts = {}) {
     const spec = { keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [], headline: item.headline, primaryText: item.primaryText, countries: item.geo };
     const body = buildLaunchPayload(spec, {
       buyer: opts.buyer, language, feeds, notes: opts.notes,
+      keywordProvider: opts.keywordProvider, textTemplate: opts.textTemplate,
       presetId: preset.presetId, presetData: preset.presetData,
       creativeMode: opts.creativeMode || 'manual', creatives: opts.creatives || [],
     });
