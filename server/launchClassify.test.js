@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyCategory, complianceBlock, resolveGeo } from './launchClassify.js';
+import { classifyCategory, complianceBlock, resolveGeo, normalizeMainKeyword } from './launchClassify.js';
+
+test('jobs -> careers in main keyword (not deleted)', () => {
+  assert.equal(normalizeMainKeyword('Remote Jobs Near You'), 'Remote Careers Near You');
+  assert.equal(normalizeMainKeyword('Nursing Job'), 'Nursing Career');
+  assert.equal(normalizeMainKeyword('Police Impound Suvs'), 'Police Impound Suvs'); // unchanged
+  assert.equal(complianceBlock('Construction Jobs'), null);        // jobs no longer auto-deleted
+  assert.equal(classifyCategory('Construction Careers'), 'employment');
+});
 
 test('classifyCategory — housing (only house/apartment words)', () => {
   for (const k of ['Rent To Own Houses', 'Studio Apartments', 'Abandoned Houses', 'Backyard Apartments', 'Cheap Apartments'])

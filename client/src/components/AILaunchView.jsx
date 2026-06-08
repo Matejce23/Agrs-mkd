@@ -12,7 +12,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '', keywordProvider: 'openai', textTemplate: 'Custom' });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '', keywordProvider: 'openai', textTemplate: 'Custom', scanImages: true });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -38,7 +38,7 @@ export default function AILaunchView() {
     introText: p.introText.trim() || undefined,
     lastDays: Number(p.lastDays) || 7, daysActiveMin: p.daysActiveMin || undefined, daysActiveMax: p.daysActiveMax || undefined,
     quantity: Number(p.quantity) || 1, geoMode: p.geoMode, feeds: p.feeds,
-    keywordProvider: p.keywordProvider, textTemplate: p.textTemplate,
+    keywordProvider: p.keywordProvider, textTemplate: p.textTemplate, scanImages: p.scanImages,
   });
 
   async function doPreview() {
@@ -48,6 +48,7 @@ export default function AILaunchView() {
     catch (e) { setErr(e.message); } finally { setBusy(''); }
   }
   function removeItem(i) { setItems((xs) => xs.filter((_, j) => j !== i)); }
+  function updateItem(i, patch) { setItems((xs) => xs.map((it, j) => (j === i ? { ...it, ...patch } : it))); }
 
   async function doLaunch() {
     if (!items?.length) return;
@@ -139,6 +140,11 @@ export default function AILaunchView() {
               <option value="RSOC Template 5">RSOC Template 5</option>
               <option value="RSOC Template 6">RSOC Template 6</option>
             </select></div>
+          <div style={field}><label style={lbl}>AI creative check (vision)</label>
+            <select style={sel} value={p.scanImages ? 'on' : 'off'} onChange={(e) => set('scanImages', e.target.value === 'on')}>
+              <option value="on">On — scan & fix images</option>
+              <option value="off">Off — skip all image checks</option>
+            </select></div>
           <div style={field}><label style={lbl}>Campaign note (tracking tag)</label>
             <input style={inp} type="text" value={p.notes} onChange={(e) => set('notes', e.target.value)} /></div>
           <div style={field}><label style={lbl}>Intro text (top of image)</label>
@@ -201,9 +207,16 @@ export default function AILaunchView() {
                     ? <img src={it.images?.[0]?.URL || it.fixCreatives[0].referenceFile.url} alt="" onClick={() => setModalItem(it)} title="Click to preview all images" style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block', cursor: 'zoom-in' }} />
                     : <div style={{ width: '100%', height: 120, background: 'var(--surface-2)' }} />}
                   <div style={{ padding: '8px 10px' }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 500, lineHeight: 1.3, maxHeight: 32, overflow: 'hidden' }}>{it.keyword}</div>
+                    <input value={it.keyword} onChange={(e) => updateItem(i, { keyword: e.target.value })} title="Edit main keyword"
+                      style={{ width: '100%', fontSize: 12.5, fontWeight: 500, padding: '3px 5px', border: '1px solid var(--border)', borderRadius: 5, background: 'var(--surface-2)', color: 'inherit', boxSizing: 'border-box' }} />
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 10.5, padding: '2px 7px', borderRadius: 999, background: bg, color: fg }}>{label}</span>
+                      <select value={it.category} onChange={(e) => updateItem(i, { category: e.target.value })} title="Special category"
+                        style={{ fontSize: 10.5, padding: '2px 4px', borderRadius: 6, background: bg, color: fg, border: 'none', cursor: 'pointer' }}>
+                        <option value="none">No special</option>
+                        <option value="credit">Credit</option>
+                        <option value="employment">Employment</option>
+                        <option value="housing">Housing</option>
+                      </select>
                       <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{it.competitors} ads · {it.imageCount} img{it.fixedCount > 0 ? ` (${it.fixedCount} fix)` : ''}</span>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.geo?.length ? it.geo.slice(0, 6).join(', ') : 'no geo'}</div>

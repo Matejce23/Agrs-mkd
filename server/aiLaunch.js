@@ -60,7 +60,7 @@ export function buildFixCreative(image, verdict = {}, idx = 0, opts = {}) {
     + 'headline, existing text, fonts and colours. Do NOT redesign it, do NOT rewrite or regenerate the '
     + 'headline, do NOT add any new text, and do NOT use the campaign main keyword anywhere.',
   ];
-  if (reasons.length) parts.push(`Remove only: ${reasons.join('; ')}.`);
+  if (reasons.length) parts.push(`Fix only: ${reasons.join('; ')}.`);
   if (needsIntro) parts.push(`Add a small intro line "${intro}" at the very top; nothing else.`);
   return {
     id: `creative-${idx + 1}`,

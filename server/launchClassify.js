@@ -43,6 +43,15 @@ export const EMPLOYMENT_TERMS = ['career', 'job', 'training', 'visa'];
 // phrases like "Work In Spain As Construction" (but not network/artwork).
 export const EMPLOYMENT_LEAD = ['work'];
 
+// "job" -> "career", "jobs" -> "careers" in the main keyword (preserve leading case).
+// Prohibited word on-keyword is rewritten rather than deleted.
+export function normalizeMainKeyword(kw) {
+  const cap = (m, word) => (m[0] === m[0].toUpperCase() ? word[0].toUpperCase() + word.slice(1) : word);
+  return (kw || '')
+    .replace(/\bjobs\b/gi, (m) => cap(m, 'careers'))
+    .replace(/\bjob\b/gi, (m) => cap(m, 'career'));
+}
+
 export function classifyCategory(keyword) {
   const k = (keyword || '').toLowerCase();
   if (word('lawyer').test(k)) return 'none';        // lawyer override (incl. "housing lawyers")
@@ -68,8 +77,8 @@ export const DISALLOWED_TERMS = [
   'price', 'pricing', 'cost', 'cheap', 'budget', 'low rent', 'no deposit', 'no down payment',
   // credit / finance pressure
   'debt', 'bad credit', 'low credit', 'funded', 'fully funded', 'funding', 'wage', 'wages', 'hours',
-  // employment promo
-  'jobs', 'job', 'roles', 'openings',
+  // employment promo (NOTE: 'jobs'/'job' are NOT deleted — they're rewritten to careers)
+  'roles', 'openings',
   // claims / superlatives / endorsement
   'free', 'guarantee', 'guaranteed', 'approved', 'best', 'most', 'top', 'greatest', 'perfect', 'amazing',
   'enhanced', 'future', 'government', 'covered',

@@ -4,7 +4,7 @@
 
 import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative } from './aiLaunch.js';
 import { DEFAULT_FEEDS } from './launchConfig.js';
-import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL } from './launchClassify.js';
+import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normalizeMainKeyword } from './launchClassify.js';
 import { buildAdText } from './launchText.js';
 import { scanImage as realScanImage, visionConfigured } from './complianceVision.js';
 import { geoForKeyword, geoAIConfigured } from './geoAI.js';
@@ -59,7 +59,7 @@ export async function collectTargets(client, params, ctx = {}) {
     for (const folder of folders) {
       if (items.length >= quantity) break;
       stats.scanned++;
-      const kw = folder.main_keyword;
+      const kw = normalizeMainKeyword(folder.main_keyword);   // job/jobs -> career/careers
       const term = complianceBlock(kw);
       if (term) { stats.avoidedCompliance++; blockedList.push({ keyword: kw, term }); continue; }
       if (launched.has(normKeyword(kw))) { stats.skippedDuplicate++; dupeList.push(kw); continue; }
@@ -175,7 +175,9 @@ export async function runBatch(client, items, opts = {}) {
       results.push({ keyword: item.keyword, category: cat, ok: false, skipped: `no ${CATEGORY_LABEL[cat]} preset configured` });
       continue;
     }
-    const spec = { keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [], headline: item.headline, primaryText: item.primaryText, countries: item.geo };
+    // re-derive text from the final (possibly user-edited) keyword + category
+    const { primaryText, headline } = buildAdText(item.keyword, cat);
+    const spec = { keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [], headline, primaryText, countries: item.geo };
     const body = buildLaunchPayload(spec, {
       buyer: opts.buyer, language, feeds, notes: opts.notes,
       keywordProvider: opts.keywordProvider, textTemplate: opts.textTemplate,

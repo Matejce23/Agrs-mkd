@@ -46,6 +46,8 @@ ON-IMAGE TEXT (read any text in the image)
   cash/money, "near you"/local targeting, crypto, bad credit/no credit check.
 - Banned symbols/emojis: 🚨 siren, ⏰ alarm clock, 💰 money bag, arrows/pointing-hand used as a CTA.
 - Exclamation marks (!) in image text.
+- SPECIAL CASE — the word "job" or "jobs" in the image text: flag it (text_violation = true), but
+  the reason MUST be exactly: replace 'jobs' with 'careers' (it is REPLACED, not removed).
 - Flag ONLY words/phrases explicitly listed above. Do NOT invent prohibited words. These
   informational/editorial words are ALWAYS ALLOWED and must NEVER be flagged or removed:
   "guide", "guide to", "read guide", "read more", "learn more", "explore", "discover",
