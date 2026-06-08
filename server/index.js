@@ -263,7 +263,7 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     };
 
     // fire-and-return: enqueue runs in the background; UI polls /job/active
-    enqueueLaunch(username, client, items, ctx, hooks);
+    enqueueLaunch(username, client, items, ctx, hooks, undefined, { concurrency: body.concurrency });
     const tg = getState(username).settings.telegram;
     if (tg.connected && tg.chatId) { sendTelegram(tg.chatId, `🚀 Launch started: ${items.length} campaign(s)…`).catch(() => {}); }
     res.json({ started: true, total: items.length, job: getActiveJob(username) });

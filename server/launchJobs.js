@@ -42,7 +42,7 @@ export function getActiveJob(username) {
  * @param hooks  { onFailed(keyword), onDone(jobView) }
  * @param runner injectable launcher (defaults to launchOne) — for tests
  */
-export function enqueueLaunch(username, client, items, ctx, hooks = {}, runner = defaultLaunchOne) {
+export function enqueueLaunch(username, client, items, ctx, hooks = {}, runner = defaultLaunchOne, options = {}) {
   let job = jobs.get(username);
   if (!job || job.status !== 'running') {
     job = {
@@ -50,11 +50,12 @@ export function enqueueLaunch(username, client, items, ctx, hooks = {}, runner =
       status: 'running', total: 0, launched: 0, failed: 0, skipped: 0,
       results: [], categoryCounts: emptyCounts(),
       startedAt: new Date().toISOString(), finishedAt: null,
-      queue: [], active: 0, client, hooks, runner,
+      queue: [], active: 0, client, hooks, runner, concurrency: CONCURRENCY,
     };
     jobs.set(username, job);
   }
   job.client = client; job.hooks = hooks; job.runner = runner;   // refresh (token/hooks may change)
+  if (options.concurrency) job.concurrency = Math.max(1, Math.min(Number(options.concurrency), 20)); // live control
   for (const item of items) job.queue.push({ item, ctx });
   job.total += items.length;
   pump(job);
@@ -62,12 +63,14 @@ export function enqueueLaunch(username, client, items, ctx, hooks = {}, runner =
 }
 
 function pump(job) {
-  const want = Math.min(CONCURRENCY, job.queue.length) - job.active;
+  const cap = job.concurrency || CONCURRENCY;
+  const want = Math.min(cap, job.queue.length) - job.active;
   for (let i = 0; i < want; i++) { job.active++; worker(job); }
 }
 
 async function worker(job) {
   while (job.queue.length) {
+    if (job.active > (job.concurrency || CONCURRENCY)) break; // shed workers if the cap was lowered live
     const { item, ctx } = job.queue.shift();
     if (STAGGER) await sleep(STAGGER);
     let res;

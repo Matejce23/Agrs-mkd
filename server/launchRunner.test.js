@@ -1,6 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { previewBatch, runBatch, collectTargets } from './launchRunner.js';
+import { previewBatch, runBatch, collectTargets, launchOne } from './launchRunner.js';
+
+test('launchOne retries transient "fetch failed" then succeeds', async () => {
+  let calls = 0;
+  const client = { createAICampaign: async () => { calls++; if (calls < 3) throw new Error('fetch failed'); return { processId: 'p' }; } };
+  const ctx = { opts: { retries: 3, retryMs: 0 }, presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['mine'] };
+  const r = await launchOne(client, { keyword: 'X', category: 'none', images: [], geo: ['US'] }, ctx);
+  assert.equal(r.ok, true);
+  assert.equal(r.attempts, 3);
+  assert.equal(calls, 3);
+});
+
+test('launchOne gives up after 3 retries (4 attempts)', async () => {
+  let calls = 0;
+  const client = { createAICampaign: async () => { calls++; throw new Error('fetch failed'); } };
+  const ctx = { opts: { retries: 3, retryMs: 0 }, presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['mine'] };
+  const r = await launchOne(client, { keyword: 'X', category: 'none', images: [], geo: ['US'] }, ctx);
+  assert.equal(r.ok, false);
+  assert.match(r.error, /fetch failed/);
+  assert.equal(calls, 4);
+});
 
 const mkAd = (id, kw, img, geo = 'US, CA') => ({ id, main_keyword: kw, media_url_gcs: `["${img}"]`, page_name: 'P', description: `${kw} H`, texts: `${kw} T`, geo });
 

@@ -161,11 +161,11 @@ export async function previewBatch(client, params, opts = {}) {
  *                          presetForCategory:{none,credit,employment,housing}->{presetId,presetData}|null,
  *                          onLaunched(keyword), throttleMs }
  */
-export function launchOne(client, item, ctx) {
+export async function launchOne(client, item, ctx) {
   const cat = item.category || 'none';
   const preset = ctx.presetFor[cat];
   // ban-safety: never launch a special-category keyword under the wrong preset
-  if (!preset) return Promise.resolve({ keyword: item.keyword, category: cat, ok: false, skipped: `no ${CATEGORY_LABEL[cat]} preset configured` });
+  if (!preset) return { keyword: item.keyword, category: cat, ok: false, skipped: `no ${CATEGORY_LABEL[cat]} preset configured` };
   // re-derive text from the final (possibly user-edited) keyword + category
   const { primaryText, headline } = buildAdText(item.keyword, cat);
   const spec = { keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [], headline, primaryText, countries: item.geo };
@@ -175,9 +175,21 @@ export function launchOne(client, item, ctx) {
     presetId: preset.presetId, presetData: preset.presetData,
     creativeMode: ctx.opts.creativeMode || 'manual', creatives: ctx.opts.creatives || [],
   });
-  return client.createAICampaign(body)
-    .then((r) => { ctx.opts.onLaunched?.(item.keyword); return { keyword: item.keyword, category: cat, ok: true, processId: r.processId, queued: r.data?.successful ?? null }; })
-    .catch((e) => ({ keyword: item.keyword, category: cat, ok: false, error: e.message }));
+  // Skalio drops some connections under load ("fetch failed"); retry transient failures.
+  const retries = Number(ctx.opts.retries ?? process.env.LAUNCH_RETRIES ?? 3);
+  const retryMs = Number(ctx.opts.retryMs ?? process.env.LAUNCH_RETRY_MS ?? 2000);
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const r = await client.createAICampaign(body);
+      ctx.opts.onLaunched?.(item.keyword);
+      return { keyword: item.keyword, category: cat, ok: true, processId: r.processId, queued: r.data?.successful ?? null, attempts: attempt + 1 };
+    } catch (e) {
+      lastErr = e;
+      if (attempt < retries) await sleep(retryMs * (attempt + 1)); // 2s, 4s, 6s backoff
+    }
+  }
+  return { keyword: item.keyword, category: cat, ok: false, error: lastErr?.message || 'failed', attempts: retries + 1 };
 }
 
 // Fire campaigns with bounded concurrency (Skalio generates each campaign synchronously,

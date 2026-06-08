@@ -12,7 +12,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '', keywordProvider: 'openai', textTemplate: 'Custom', scanImages: true });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '', keywordProvider: 'openai', textTemplate: 'Custom', scanImages: true, concurrency: 4 });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -73,7 +73,7 @@ export default function AILaunchView() {
     const presetMode = p.presetSel === 'auto' ? 'auto' : 'static';
     const presetId = (p.presetSel === 'auto' || p.presetSel === 'default') ? undefined : p.presetSel;
     try {
-      const r = await launchRun({ ...baseParams(), items, presetMode, presetId, creativeMode: p.creativeMode, creativePresetId: p.creativePresetId || undefined });
+      const r = await launchRun({ ...baseParams(), items, presetMode, presetId, creativeMode: p.creativeMode, creativePresetId: p.creativePresetId || undefined, concurrency: Number(p.concurrency) || undefined });
       setJob(r.job || { status: 'running', total: r.total, launched: 0, failed: 0, skipped: 0, processed: 0, remaining: r.total });
       setItems(null); setMeta(null); setResult(null); await loadLog();
     } catch (e) { setErr(e.message); } finally { setBusy(''); }
@@ -162,6 +162,8 @@ export default function AILaunchView() {
               <option value="on">On — scan & fix images</option>
               <option value="off">Off — skip all image checks</option>
             </select></div>
+          <div style={field}><label style={lbl}>Launch concurrency (parallel)</label>
+            <input style={inp} type="number" min="1" max="20" value={p.concurrency} onChange={(e) => set('concurrency', e.target.value)} title="How many campaigns to create at once. Lower = fewer Skalio 'fetch failed' errors." /></div>
           <div style={field}><label style={lbl}>Campaign note (tracking tag)</label>
             <input style={inp} type="text" value={p.notes} onChange={(e) => set('notes', e.target.value)} /></div>
           <div style={field}><label style={lbl}>Intro text (top of image)</label>
