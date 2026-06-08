@@ -31,8 +31,13 @@ export function resolveGeo(geoMode, competitorGeo) {
 //   • Grants / Scholarships / Loans -> Credit
 //   • Careers / Jobs / Training / Visa -> Employment
 //   • otherwise -> No Special
-export const HOUSING_TERMS = ['house', 'housing', 'home', 'apartment', 'rent', 'rent to own', 'rent-to-own'];
-export const CREDIT_TERMS = ['grant', 'scholarship', 'loan'];
+// Per the bot-ai guide: Housing triggers ONLY on house/apartment words.
+export const HOUSING_TERMS = ['house', 'apartment']; // house(s), apartment(s), studio/backyard apartment
+export const CREDIT_TERMS = [
+  'scholarship', 'loan', 'mortgage', 'rent to own', 'rent-to-own', 'lease to own', 'lease-to-own',
+  'grant', 'pay monthly', 'installment', 'pay', 'funding', 'funded',
+  'assistance program', 'trial', 'clinical trial',
+];
 export const EMPLOYMENT_TERMS = ['career', 'job', 'training', 'visa'];
 // leading-boundary employment terms: "work" catches work/working/workforce and
 // phrases like "Work In Spain As Construction" (but not network/artwork).

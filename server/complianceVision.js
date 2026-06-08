@@ -46,6 +46,11 @@ ON-IMAGE TEXT (read any text in the image)
   cash/money, "near you"/local targeting, crypto, bad credit/no credit check.
 - Banned symbols/emojis: 🚨 siren, ⏰ alarm clock, 💰 money bag, arrows/pointing-hand used as a CTA.
 - Exclamation marks (!) in image text.
+- Flag ONLY words/phrases explicitly listed above. Do NOT invent prohibited words. These
+  informational/editorial words are ALWAYS ALLOWED and must NEVER be flagged or removed:
+  "guide", "guide to", "read guide", "read more", "learn more", "explore", "discover",
+  "understanding", "info", "informational", "tips", "how to", "about". If the only "issue"
+  would be one of these allowed words, the image is COMPLIANT (text_violation = false).
 
 CURRENCY (any form, anywhere — not just the focal point)
 - ANY money or currency visible at all: coins, banknotes/bills of ANY colour or country,

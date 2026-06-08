@@ -18,13 +18,13 @@ test('preview filters compliance + dedupe, gathers 3 images, counts categories',
   const folders = [
     { main_keyword: 'Free Phones', count: 50 },              // compliance-blocked (free)
     { main_keyword: 'Police Impound Suvs', count: 40 },      // none
-    { main_keyword: 'Housing Grants For Moms', count: 30 },  // housing
+    { main_keyword: 'Rent To Own Houses', count: 30 },       // housing (house)
     { main_keyword: 'Already Launched Kw', count: 20 },      // duplicate
     { main_keyword: 'Nursing Careers', count: 10 },          // employment
   ];
   const adsByKeyword = {
     'Police Impound Suvs': [mkAd('a1', 'Police Impound Suvs', 'https://g/1.jpg', 'US, GB'), mkAd('a2', 'x', 'https://g/2.jpg'), mkAd('a3', 'x', 'https://g/3.jpg')],
-    'Housing Grants For Moms': [mkAd('b1', 'x', 'https://g/4.jpg')],
+    'Rent To Own Houses': [mkAd('b1', 'x', 'https://g/4.jpg')],
     'Nursing Careers': [mkAd('c1', 'x', 'https://g/5.jpg')],
   };
   const client = fakeClient({ folders, adsByKeyword });

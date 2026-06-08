@@ -2,17 +2,27 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyCategory, complianceBlock, resolveGeo } from './launchClassify.js';
 
-test('classifyCategory — housing (house/home/apartment/rent)', () => {
-  for (const k of ['Rent To Own Houses', 'Studio Apartments', 'Abandoned Houses', 'Rent To Own Home', 'Backyard Apartments'])
+test('classifyCategory — housing (only house/apartment words)', () => {
+  for (const k of ['Rent To Own Houses', 'Studio Apartments', 'Abandoned Houses', 'Backyard Apartments', 'Cheap Apartments'])
     assert.equal(classifyCategory(k), 'housing', k);
-  // exceptions: housing grants / home loan route to housing, not credit
-  assert.equal(classifyCategory('Housing Grants'), 'housing');
-  assert.equal(classifyCategory('Home Loan Options'), 'housing');
 });
 
-test('classifyCategory — credit (grants/scholarships/loans)', () => {
-  for (const k of ['Biology Scholarships', 'Business Grants', 'Single Mom Grants', 'Personal Loans', 'Dental Implant Grants'])
+test('classifyCategory — credit (scholarship/loan/grant/rent-to-own/lease/pay/funding/trial)', () => {
+  for (const k of ['Biology Scholarships', 'Business Grants', 'Personal Loans', 'Rent To Own Furniture',
+    'Lease To Own Cars', 'Clinical Trials', 'Pay Monthly Phones', 'Business Funding', 'Housing Grants',
+    'Home Loan Options', 'Reverse Mortgage 2026', 'Mortgage Relief Programs'])
     assert.equal(classifyCategory(k), 'credit', k);
+});
+
+test('housing word beats credit (Rent To Own House -> housing)', () => {
+  assert.equal(classifyCategory('Rent To Own House'), 'housing');     // house wins over "rent to own"
+  assert.equal(classifyCategory('Rent To Own Motorcycle'), 'credit'); // no house -> credit
+});
+
+test('Grants + housing word -> housing (line 5)', () => {
+  assert.equal(classifyCategory('House Grants'), 'housing');
+  assert.equal(classifyCategory('Apartment Renovation Grants'), 'housing');
+  assert.equal(classifyCategory('Business Grants'), 'credit');        // no house word -> credit
 });
 
 test('classifyCategory — employment (careers/jobs/training/visa/work)', () => {
@@ -27,7 +37,7 @@ test('lawyer always overrides to No Special', () => {
 });
 
 test('classifyCategory — none', () => {
-  for (const k of ['2026 Hyundai Porter', 'Police Impound Suvs', 'Dental Implants'])
+  for (const k of ['2026 Hyundai Porter', 'Police Impound Suvs', 'Dental Implants', 'Travel Guide 2026'])
     assert.equal(classifyCategory(k), 'none', k);
 });
 
