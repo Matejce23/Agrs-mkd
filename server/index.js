@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { verifyCredentials, getUserByUsername } from './store.js';
 import { issueSession, requireAuth } from './auth.js';
 import { RULE_TYPES, METRICS, OPS, ACTIONS } from './ruleEngine.js';
-import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, getLaunchedKeywords } from './rulesStore.js';
+import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, getLaunchedKeywords } from './rulesStore.js';
 import { botConfigured, deepLink, sendTelegram, findChat } from './telegram.js';
 import { computeSuggestions, buildClient, TIMEZONE } from './optimizer.js';
 import { runForUser, startScheduler } from './botRunner.js';
@@ -18,7 +18,7 @@ import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL } from './launchClassify.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '25mb' })); // large AI-launch batches (items + fix creatives)
 
 // ---- auth ----
 app.post('/api/login', (req, res) => {
@@ -238,13 +238,18 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     const presetForCategory = await buildPresetMap({ client, user, presetMode: body.presetMode || 'auto', presetId: body.presetId });
     const creatives = await resolveCreatives({ client, user, creativeMode: body.creativeMode, creativePresetId: body.creativePresetId });
 
+    // Record dedupe UPFRONT so a refresh immediately shows different campaigns and a
+    // second batch can't re-launch these. Failed/skipped ones are un-recorded after.
+    recordLaunchedKeywords(req.user.sub, items.map((x) => x.keyword));
+
     const r = await runBatch(client, items, {
       buyer: user.buyerCode, language: body.language, feeds: body.feeds, notes: body.notes,
       keywordProvider: body.keywordProvider, textTemplate: body.textTemplate,
       creativeMode: body.creativeMode || 'manual', creatives, presetForCategory,
     });
 
-    recordLaunchedKeywords(req.user.sub, r.results.filter((x) => x.ok).map((x) => x.keyword));
+    // un-record anything that didn't actually launch so it stays retryable
+    removeLaunchedKeywords(req.user.sub, r.results.filter((x) => !x.ok).map((x) => x.keyword));
     appendLaunchLog(req.user.sub, {
       ts: new Date().toISOString(),
       filters: { feedProvider: body.feedProvider, language: body.language, mediaType: body.mediaType || 'both' },

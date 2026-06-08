@@ -118,3 +118,14 @@ export function getLaunchedKeywords(username) {
   console.log('[dedupe] %s loaded %d launched keyword(s) for preview', username, set.size);
   return set;
 }
+// Un-record keywords (e.g. campaigns that failed/were skipped) so they can be retried.
+export function removeLaunchedKeywords(username, keywords) {
+  const s = getState(username);
+  const map = s.launchedKeywords || {};
+  let removed = 0;
+  for (const k of keywords) { const n = (k || '').trim().toLowerCase(); if (n && map[n]) { delete map[n]; removed++; } }
+  s.launchedKeywords = map;
+  write(username, s);
+  if (removed) console.log('[dedupe] %s un-recorded %d failed keyword(s)', username, removed);
+  return s;
+}

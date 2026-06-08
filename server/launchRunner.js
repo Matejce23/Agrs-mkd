@@ -161,39 +161,43 @@ export async function previewBatch(client, params, opts = {}) {
  *                          presetForCategory:{none,credit,employment,housing}->{presetId,presetData}|null,
  *                          onLaunched(keyword), throttleMs }
  */
+function launchOne(client, item, ctx) {
+  const cat = item.category || 'none';
+  const preset = ctx.presetFor[cat];
+  // ban-safety: never launch a special-category keyword under the wrong preset
+  if (!preset) return Promise.resolve({ keyword: item.keyword, category: cat, ok: false, skipped: `no ${CATEGORY_LABEL[cat]} preset configured` });
+  // re-derive text from the final (possibly user-edited) keyword + category
+  const { primaryText, headline } = buildAdText(item.keyword, cat);
+  const spec = { keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [], headline, primaryText, countries: item.geo };
+  const body = buildLaunchPayload(spec, {
+    buyer: ctx.opts.buyer, language: ctx.language, feeds: ctx.feeds, notes: ctx.opts.notes,
+    keywordProvider: ctx.opts.keywordProvider, textTemplate: ctx.opts.textTemplate,
+    presetId: preset.presetId, presetData: preset.presetData,
+    creativeMode: ctx.opts.creativeMode || 'manual', creatives: ctx.opts.creatives || [],
+  });
+  return client.createAICampaign(body)
+    .then((r) => { ctx.opts.onLaunched?.(item.keyword); return { keyword: item.keyword, category: cat, ok: true, processId: r.processId, queued: r.data?.successful ?? null }; })
+    .catch((e) => ({ keyword: item.keyword, category: cat, ok: false, error: e.message }));
+}
+
+// Fire campaigns with bounded concurrency (Skalio generates each campaign synchronously,
+// so one-at-a-time is very slow). LAUNCH_CONCURRENCY controls how many run at once.
 export async function runBatch(client, items, opts = {}) {
-  const language = launchLanguage(opts.language);
-  const feeds = opts.feeds || DEFAULT_FEEDS;
-  const presetFor = opts.presetForCategory || {};
-  const results = [];
-
-  for (const item of items || []) {
-    const cat = item.category || 'none';
-    const preset = presetFor[cat];
-    if (!preset) {
-      // ban-safety: never launch a special-category keyword under the wrong preset
-      results.push({ keyword: item.keyword, category: cat, ok: false, skipped: `no ${CATEGORY_LABEL[cat]} preset configured` });
-      continue;
+  const ctx = { opts, presetFor: opts.presetForCategory || {}, language: launchLanguage(opts.language), feeds: opts.feeds || DEFAULT_FEEDS };
+  const list = items || [];
+  const results = new Array(list.length);
+  const concurrency = Math.max(1, Number(opts.concurrency || process.env.LAUNCH_CONCURRENCY) || 6);
+  const stagger = opts.throttleMs ?? (Number(process.env.LAUNCH_THROTTLE_MS) || 150); // light spacing between starts
+  let cursor = 0;
+  async function worker() {
+    while (cursor < list.length) {
+      const i = cursor++;
+      if (stagger && i >= concurrency) await sleep(stagger);
+      results[i] = await launchOne(client, list[i], ctx);
     }
-    // re-derive text from the final (possibly user-edited) keyword + category
-    const { primaryText, headline } = buildAdText(item.keyword, cat);
-    const spec = { keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [], headline, primaryText, countries: item.geo };
-    const body = buildLaunchPayload(spec, {
-      buyer: opts.buyer, language, feeds, notes: opts.notes,
-      keywordProvider: opts.keywordProvider, textTemplate: opts.textTemplate,
-      presetId: preset.presetId, presetData: preset.presetData,
-      creativeMode: opts.creativeMode || 'manual', creatives: opts.creatives || [],
-    });
-    try {
-      const r = await client.createAICampaign(body);
-      results.push({ keyword: item.keyword, category: cat, ok: true, processId: r.processId, queued: r.data?.successful ?? null });
-      opts.onLaunched?.(item.keyword);
-    } catch (e) {
-      results.push({ keyword: item.keyword, category: cat, ok: false, error: e.message });
-    }
-    await sleep(opts.throttleMs ?? 1500);
   }
+  await Promise.all(Array.from({ length: Math.min(concurrency, list.length || 1) }, worker));
 
-  const launchedItems = results.filter((r) => r.ok);
+  const launchedItems = results.filter((r) => r && r.ok);
   return { launched: launchedItems.length, total: results.length, results, categoryCounts: categoryCounts(launchedItems) };
 }
