@@ -106,10 +106,15 @@ export function recordLaunchedKeywords(username, keywords) {
   const s = getState(username);
   const map = s.launchedKeywords || {};
   const now = new Date().toISOString();
-  for (const k of keywords) { const n = (k || '').trim().toLowerCase(); if (n) map[n] = now; }
+  const added = [];
+  for (const k of keywords) { const n = (k || '').trim().toLowerCase(); if (n) { map[n] = now; added.push(n); } }
   s.launchedKeywords = map;
-  return write(username, s);
+  write(username, s);
+  console.log('[dedupe] %s recorded %d keyword(s), total now %d. sample:', username, added.length, Object.keys(map).length, added.slice(0, 3));
+  return s;
 }
 export function getLaunchedKeywords(username) {
-  return new Set(Object.keys(getState(username).launchedKeywords || {}));
+  const set = new Set(Object.keys(getState(username).launchedKeywords || {}));
+  console.log('[dedupe] %s loaded %d launched keyword(s) for preview', username, set.size);
+  return set;
 }

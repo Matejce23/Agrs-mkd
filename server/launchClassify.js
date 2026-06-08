@@ -62,7 +62,14 @@ export function classifyCategory(keyword) {
 }
 
 export const CATEGORY_LABEL = { none: 'No special', credit: 'Credit', employment: 'Employment', housing: 'Housing' };
-export const CATEGORY_PRESET_MATCH = { housing: 'housing', credit: 'credit', employment: 'employment', none: 'no special' };
+// Accepted name fragments (any one) for matching a buyer's preset to a category.
+// Matched against the preset name with spaces/dashes removed, lowercased.
+export const CATEGORY_PRESET_MATCH = {
+  housing: ['housing', 'house'],
+  credit: ['credit'],
+  employment: ['employment', 'employ', 'job'],
+  none: ['nospecial', 'none', 'nospecialcategory', 'regular'],
+};
 
 // ---- Compliance filter (auto-deleted main keywords) ----
 // Exact prohibited list from the guide. "Strictly prohibited, no exceptions."

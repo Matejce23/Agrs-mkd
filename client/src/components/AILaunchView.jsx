@@ -157,6 +157,14 @@ export default function AILaunchView() {
               </select></div>
           )}
         </div>
+        {opts.presetCoverage && p.presetSel === 'auto' && (
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
+            Auto-tROAS presets: {['none', 'credit', 'employment', 'housing'].map((c) => `${CAT[c][0]} ${opts.presetCoverage[c] ? '✓' : '✗'}`).join('  ·  ')}
+            {(!opts.presetCoverage.credit || !opts.presetCoverage.employment || !opts.presetCoverage.housing) && (
+              <span style={{ color: 'var(--danger)' }}> — create the missing “$5 Troas100 [category]” presets in Skalio, or those campaigns are skipped.</span>
+            )}
+          </div>
+        )}
         <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
           <button className="btn" onClick={doPreview} disabled={!!busy}>{busy === 'preview' ? 'Loading…' : 'Preview'}</button>
           {items && <button className="btn primary" onClick={doLaunch} disabled={!!busy || !items.length}>{busy === 'launch' ? 'Launching…' : `Launch all (${items.length})`}</button>}

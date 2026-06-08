@@ -132,6 +132,14 @@ app.post('/api/settings/telegram-disconnect', requireAuth, (req, res) => {
 });
 
 // ---- AI Launch (bulk from competitor) ----
+// Match a buyer's preset to a category by name: must contain "troas100" + a category
+// fragment (spaces/dashes ignored). e.g. "$5 Troas 100 - Credit" -> credit.
+const normName = (s) => (s || '').toLowerCase().replace(/[\s\-_.]/g, '');
+function matchPresetForCategory(presets, cat) {
+  const words = (CATEGORY_PRESET_MATCH[cat] || []).map(normName);
+  return presets.find((x) => { const n = normName(x.name); return n.includes('troas100') && words.some((w) => n.includes(w)); }) || null;
+}
+
 // Map each Meta special category -> the buyer's matching $5 Troas100 preset.
 async function buildPresetMap({ client, user, presetMode, presetId }) {
   const map = { none: null, credit: null, employment: null, housing: null };
@@ -140,10 +148,10 @@ async function buildPresetMap({ client, user, presetMode, presetId }) {
 
   if (presetMode === 'auto') {
     for (const cat of Object.keys(map)) {
-      const word = CATEGORY_PRESET_MATCH[cat];
-      const p = presets.find((x) => { const n = (x.name || '').toLowerCase(); return n.includes('troas100') && n.includes(word); });
+      const p = matchPresetForCategory(presets, cat);
       if (p) map[cat] = { presetId: p.id, presetData: p.feeds };
     }
+    // No Special always works (a valid default preset payload); special categories require the buyer's own preset.
     if (!map.none) map.none = { presetId: DEFAULT_PRESET_ID, presetData: DEFAULT_PRESET_DATA };
     return map;
   }
@@ -171,10 +179,22 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
     let channels = {};
     try { channels = await client.freeChannelsCount(); } catch (e) { console.warn('[channels]', e.message); }
     const LAUNCH_FEEDS = ['predicto', 'mine']; // publishable feeds (for now)
+    // which special-category $5 Troas100 presets the buyer has (so the UI can warn if missing)
+    const user = getUserByUsername(req.user.sub);
+    const presetCoverage = { none: true, credit: false, employment: false, housing: false };
+    if (user?.skalioUserId) {
+      try {
+        const presets = await client.listPresets(user.skalioUserId, 'ai');
+        presetCoverage.credit = !!matchPresetForCategory(presets, 'credit');
+        presetCoverage.employment = !!matchPresetForCategory(presets, 'employment');
+        presetCoverage.housing = !!matchPresetForCategory(presets, 'housing');
+      } catch (e) { console.warn('[preset-coverage]', e.message); }
+    }
     res.json({
       feedProviders: (facets.feedProviders?.items || []).map((x) => ({ name: x.name, count: x.count })),
       languages: (facets.languages?.items || []).map((x) => ({ name: x.name, count: x.count })),
       feeds: LAUNCH_FEEDS.map((name) => ({ name, channels: Number(channels?.[name] ?? channels?.data?.[name] ?? 0) })),
+      presetCoverage,
     });
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
 });
