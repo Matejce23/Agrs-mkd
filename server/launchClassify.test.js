@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyCategory, complianceBlock, resolveGeo, normalizeMainKeyword } from './launchClassify.js';
+import { classifyCategory, complianceBlock, resolveGeo, normalizeMainKeyword, cleanMainKeyword } from './launchClassify.js';
 
 test('jobs -> careers in main keyword (not deleted)', () => {
   assert.equal(normalizeMainKeyword('Remote Jobs Near You'), 'Remote Careers Near You');
@@ -67,6 +67,24 @@ test('complianceBlock — no mid-word false positives', () => {
   assert.equal(complianceBlock('Laptop Deals'), 'deals');       // "top" ≠ laptop, but "deals" hits
   assert.equal(complianceBlock('Pineapple Recipes'), null);     // "apple" ≠ pineapple
   assert.equal(complianceBlock('Almost Famous'), null);         // "most" ≠ almost
+});
+
+test('cleanMainKeyword — strips junk tokens (whole word, any case)', () => {
+  assert.equal(cleanMainKeyword('Vev Police Impound Suvs'), 'Police Impound Suvs');
+  assert.equal(cleanMainKeyword('Dental Implants p2c crp'), 'Dental Implants');
+  assert.equal(cleanMainKeyword('Cars ES DE FR'), 'Cars');
+  assert.equal(cleanMainKeyword('Check Cheap Flights en'), 'Cheap Flights');
+  assert.equal(cleanMainKeyword('Apartments blge1315 a29t'), 'Apartments');
+  // junk only as whole words — does not gut real words containing them
+  assert.equal(cleanMainKeyword('Member Services'), 'Member Services');   // 'm' ≠ Member
+  assert.equal(cleanMainKeyword('Engineering Degrees'), 'Engineering Degrees'); // 'en' ≠ Engineering
+});
+
+test('cleanMainKeyword — drops multi-digit numbers except 2026', () => {
+  assert.equal(cleanMainKeyword('Hyundai Porter 012434'), 'Hyundai Porter');
+  assert.equal(cleanMainKeyword('Reverse Mortgage 2025 Rates'), 'Reverse Mortgage Rates');
+  assert.equal(cleanMainKeyword('Travel Guide 2026'), 'Travel Guide 2026');     // 2026 kept
+  assert.equal(cleanMainKeyword('Top 5 Cars 1315'), 'Top 5 Cars');               // single digit kept, 1315 dropped
 });
 
 test('resolveGeo — templates vs competitor', () => {

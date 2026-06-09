@@ -35,22 +35,22 @@ test('$3 modest scale -> $8', () => {
 });
 
 test('KILL: $1 spent with -100% ROI', () => {
-  assert.equal(evaluateCampaign(camp({ budget: 5, targetRoas: 0.5, daysRunning: 1 }), [day(-100, 1.5)], ctx).action, 'close');
+  assert.equal(evaluateCampaign(camp({ budget: 5, targetRoas: 0.5, daysRunning: 1 }), [day(-100, 1.5)], ctx).action, 'kill');
 });
 
 test('KILL: $2+ spent with -50% ROI', () => {
-  assert.equal(evaluateCampaign(camp({ budget: 5, targetRoas: 0.5, daysRunning: 2 }), [day(-60, 2.5), day(-40, 2)], ctx).action, 'close');
+  assert.equal(evaluateCampaign(camp({ budget: 5, targetRoas: 0.5, daysRunning: 2 }), [day(-60, 2.5), day(-40, 2)], ctx).action, 'kill');
 });
 
 test('KILL: 4 days stuck at breakeven (no traction)', () => {
   const s = evaluateCampaign(camp({ budget: 5, targetRoas: 0.5, daysRunning: 4 }), [day(3, 5), day(4, 5), day(2, 5), day(5, 5)], ctx);
-  assert.equal(s.action, 'close');
+  assert.equal(s.action, 'kill');
   assert.match(s.reason, /traction/);
 });
 
 test('REDUCE / CLOSE on consecutive losing days', () => {
   const s = evaluateCampaign(camp({ budget: 20, targetRoas: 1.0, daysRunning: 3 }), [day(-10, 20), day(-15, 20), day(-12, 20)], ctx);
-  assert.ok(['reduce', 'close'].includes(s.action));
+  assert.ok(['reduce', 'kill'].includes(s.action));
 });
 
 test('RAISE_TROAS when spending but profit thin (<10%)', () => {

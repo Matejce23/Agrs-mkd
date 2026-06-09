@@ -47,7 +47,7 @@ test('buildFixCreative + hybrid payload (compliant manual + flagged gpt-image fi
   assert.equal(fc.templateMode, 'reference');
   assert.equal(fc.introText, 'Read more about');                  // has text + no intro -> intro added
   assert.equal(fc.aspectRatio, '1:1');
-  assert.match(fc.instructions, /Remove only: remove the arrow/);
+  assert.match(fc.instructions, /Fix only: remove the arrow/);
 
   const spec = { keyword: 'X', images: [{ id: 'i', URL: 'u' }], fixCreatives: [fc], headline: 'H', primaryText: 'T', countries: ['US'] };
   const p = buildLaunchPayload(spec, { buyer: 'mat' });
@@ -85,7 +85,7 @@ test('feedSetupConfig only includes selected feeds', () => {
 
 test('buildFixCreative introOnly -> add intro, no removal, custom intro text', () => {
   const fc = buildFixCreative({ URL: 'https://g/x.jpg' }, { reasons: [], hasText: true }, 1, { introOnly: true, introText: 'Guide to' });
-  assert.doesNotMatch(fc.instructions, /Remove only/);
+  assert.doesNotMatch(fc.instructions, /Fix only/);
   assert.match(fc.instructions, /Add a small intro line "Guide to"/);
   assert.equal(fc.introText, 'Guide to');
   assert.equal(fc.templateMode, 'reference');
@@ -93,7 +93,7 @@ test('buildFixCreative introOnly -> add intro, no removal, custom intro text', (
 
 test('buildFixCreative no-text image -> NO intro added (car/object)', () => {
   const fc = buildFixCreative({ URL: 'u' }, { reasons: ['remove the coins'], hasText: false, hasIntroText: false }, 0, {});
-  assert.match(fc.instructions, /Remove only: remove the coins/);
+  assert.match(fc.instructions, /Fix only: remove the coins/);
   assert.doesNotMatch(fc.instructions, /Add a small intro line/);
   assert.equal(fc.introText, '');
   assert.equal(fc.textStyle, null);
@@ -101,7 +101,7 @@ test('buildFixCreative no-text image -> NO intro added (car/object)', () => {
 
 test('buildFixCreative violation WITH existing intro -> remove only, no intro added', () => {
   const fc = buildFixCreative({ URL: 'u' }, { reasons: ['remove the word free'], hasIntroText: true }, 0, {});
-  assert.match(fc.instructions, /Remove only: remove the word free/);
+  assert.match(fc.instructions, /Fix only: remove the word free/);
   assert.doesNotMatch(fc.instructions, /Add a small intro line/);
   assert.equal(fc.introText, '');
 });

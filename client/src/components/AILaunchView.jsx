@@ -19,8 +19,9 @@ export default function AILaunchView() {
   const [result, setResult] = useState(null);
   const [err, setErr] = useState('');
   const [showBlocked, setShowBlocked] = useState(false);
-  const [modalItem, setModalItem] = useState(null);
+  const [modalIndex, setModalIndex] = useState(null);
   const [job, setJob] = useState(null);
+  const modalItem = (modalIndex != null && items) ? items[modalIndex] : null;
 
   // Poll the active background launch job every 5s — resumes automatically on refresh.
   useEffect(() => {
@@ -57,8 +58,22 @@ export default function AILaunchView() {
     try { const r = await launchPreview(baseParams()); setItems(r.items); setMeta(r); }
     catch (e) { setErr(e.message); } finally { setBusy(''); }
   }
-  function removeItem(i) { setItems((xs) => xs.filter((_, j) => j !== i)); }
+  function removeItem(i) { setItems((xs) => xs.filter((_, j) => j !== i)); setModalIndex(null); }
   function updateItem(i, patch) { setItems((xs) => xs.map((it, j) => (j === i ? { ...it, ...patch } : it))); }
+  // Remove a single creative from a campaign (so it can launch with just 1 image).
+  function removeCreative(i, kind, idx) {
+    setItems((xs) => xs.map((it, j) => {
+      if (j !== i) return it;
+      const images = it.images || [];
+      const fixCreatives = it.fixCreatives || [];
+      const removedUrl = kind === 'image' ? images[idx]?.URL : fixCreatives[idx]?.referenceFile?.url;
+      const nextImages = kind === 'image' ? images.filter((_, k) => k !== idx) : images;
+      const nextFix = kind === 'fix' ? fixCreatives.filter((_, k) => k !== idx) : fixCreatives;
+      const imageReview = (it.imageReview || []).filter((r) => r.url !== removedUrl);
+      return { ...it, images: nextImages, fixCreatives: nextFix, imageReview,
+        imageCount: nextImages.length + nextFix.length, fixedCount: nextFix.length };
+    }));
+  }
 
   async function doLaunch() {
     if (!items?.length) return;
@@ -225,7 +240,7 @@ export default function AILaunchView() {
             >
               blocked {meta.blocked?.length || 0}{meta.blocked?.length ? (showBlocked ? ' ▴' : ' ▾') : ''}
             </button>
-            {' · '}skipped duplicate {meta.stats.skippedDuplicate} · no image {meta.stats.noImage}
+            {' · '}skipped duplicate {meta.stats.skippedDuplicate} · no image {meta.stats.noImage}{meta.stats.oneWord ? ` · 1-word kws ${meta.stats.oneWord}` : ''}
             {meta.stats.imageScanned > 0 ? ` · images ${meta.stats.imageScanned} scanned, ${meta.stats.imageFixed || 0} to fix, ${meta.stats.imageRejected} dropped` : ''}
             {' · '}{Object.entries(items.reduce((a, it) => { a[it.category] = (a[it.category] || 0) + 1; return a; }, {})).map(([k, v]) => `${CAT[k]?.[0] || k} ${v}`).join(' · ')}
           </div>
@@ -249,11 +264,11 @@ export default function AILaunchView() {
                   <button onClick={() => removeItem(i)} aria-label="Remove" style={{ position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.55)', color: '#fff', cursor: 'pointer', fontSize: 13, lineHeight: '22px', padding: 0 }}>×</button>
                   {it.fixedCount > 0 && <span style={{ position: 'absolute', top: 6, left: 6, fontSize: 10, padding: '2px 7px', borderRadius: 999, background: 'rgba(180,120,0,0.85)', color: '#fff' }}>fixing {it.fixedCount}</span>}
                   {(it.images?.[0]?.URL || it.fixCreatives?.[0]?.referenceFile?.url)
-                    ? <img src={it.images?.[0]?.URL || it.fixCreatives[0].referenceFile.url} alt="" onClick={() => setModalItem(it)} title="Click to preview all images" style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block', cursor: 'zoom-in' }} />
+                    ? <img src={it.images?.[0]?.URL || it.fixCreatives[0].referenceFile.url} alt="" onClick={() => setModalIndex(i)} title="Click to preview all images" style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block', cursor: 'zoom-in' }} />
                     : <div style={{ width: '100%', height: 120, background: 'var(--surface-2)' }} />}
                   <div style={{ padding: '8px 10px' }}>
-                    <input value={it.keyword} onChange={(e) => updateItem(i, { keyword: e.target.value })} title="Edit main keyword"
-                      style={{ width: '100%', fontSize: 12.5, fontWeight: 500, padding: '3px 5px', border: '1px solid var(--border)', borderRadius: 5, background: 'var(--surface-2)', color: 'inherit', boxSizing: 'border-box' }} />
+                    <textarea value={it.keyword} onChange={(e) => updateItem(i, { keyword: e.target.value })} title="Edit main keyword" rows={2}
+                      style={{ width: '100%', fontSize: 12.5, fontWeight: 500, padding: '5px 7px', border: '1px solid var(--border)', borderRadius: 5, background: 'var(--surface-2)', color: 'inherit', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.35 }} />
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
                       <select value={it.category} onChange={(e) => updateItem(i, { category: e.target.value })} title="Special category"
                         style={{ fontSize: 10.5, padding: '2px 4px', borderRadius: 6, background: bg, color: fg, border: 'none', cursor: 'pointer' }}>
@@ -265,8 +280,7 @@ export default function AILaunchView() {
                       <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{it.competitors} ads · {it.imageCount} img{it.fixedCount > 0 ? ` (${it.fixedCount} fix)` : ''}</span>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.geo?.length ? it.geo.slice(0, 6).join(', ') : 'no geo'}</div>
-                    {it.fixedCount > 0 && <div onClick={() => setModalItem(it)} style={{ fontSize: 11, color: '#c98a00', marginTop: 4, cursor: 'pointer', textDecoration: 'underline' }}>⚠ {it.fixedCount} image{it.fixedCount > 1 ? 's' : ''} need fixing</div>}
-                    {it.primaryText && <div title={it.primaryText} style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.3, maxHeight: 28, overflow: 'hidden', borderTop: '1px solid var(--border)', paddingTop: 5 }}>{it.primaryText}</div>}
+                    {it.fixedCount > 0 && <div onClick={() => setModalIndex(i)} style={{ fontSize: 11, color: '#c98a00', marginTop: 4, cursor: 'pointer', textDecoration: 'underline' }}>⚠ {it.fixedCount} image{it.fixedCount > 1 ? 's' : ''} need fixing</div>}
                   </div>
                 </div>
               );
@@ -307,48 +321,70 @@ export default function AILaunchView() {
         </div>
       )}
 
-      {modalItem && (
+      {modalItem && (() => {
+        // Build the live creative list (the images that will actually launch), each
+        // tagged with its source array + index so the X button can remove just that one.
+        const reviewFor = (url) => (modalItem.imageReview || []).find((r) => r.url === url);
+        const creatives = [
+          ...(modalItem.images || []).map((im, idx) => ({ url: im.URL, kind: 'image', idx, status: 'ok', reason: '' })),
+          ...(modalItem.fixCreatives || []).map((fc, idx) => {
+            const r = reviewFor(fc.referenceFile?.url);
+            return { url: fc.referenceFile?.url, kind: 'fix', idx, status: 'fix', reason: r?.reason || 'non-compliant' };
+          }),
+        ];
+        const dropped = (modalItem.imageReview || []).filter((r) => r.status === 'dropped');
+        const total = creatives.length;
+        return (
         <div
-          onClick={() => setModalItem(null)}
+          onClick={() => setModalIndex(null)}
           style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20 }}
         >
-          <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', borderRadius: 12, padding: 18, maxWidth: 760, width: '100%', maxHeight: '85vh', overflow: 'auto', border: '1px solid var(--border)' }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', borderRadius: 12, padding: 18, maxWidth: 900, width: '100%', maxHeight: '90vh', overflow: 'auto', border: '1px solid var(--border)' }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 14 }}>
               <div>
                 <div style={{ fontSize: 15, fontWeight: 600 }}>{modalItem.keyword}</div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                  {(modalItem.imageReview?.length || modalItem.images?.length || 0)} images
-                  {modalItem.fixedCount > 0 ? ` · ${modalItem.fixedCount} will be fixed by gpt-image at launch` : ' · all compliant'}
+                  {total} image{total !== 1 ? 's' : ''} will launch
+                  {modalItem.fixedCount > 0 ? ` · ${modalItem.fixedCount} fixed by gpt-image at launch` : ' · all compliant'}
+                  {' · '}click ✕ on an image to drop it
                 </div>
               </div>
-              <button onClick={() => setModalItem(null)} style={{ marginLeft: 'auto', border: 'none', background: 'var(--surface-2)', borderRadius: 8, width: 30, height: 30, cursor: 'pointer', fontSize: 16 }}>×</button>
+              <button onClick={() => setModalIndex(null)} style={{ marginLeft: 'auto', border: 'none', background: 'var(--surface-2)', borderRadius: 8, width: 30, height: 30, cursor: 'pointer', fontSize: 16 }}>×</button>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
-              {(modalItem.imageReview && modalItem.imageReview.length
-                ? modalItem.imageReview
-                : (modalItem.images || []).map((im) => ({ url: im.URL, status: 'ok' }))
-              ).map((im, i) => {
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
+              {creatives.map((im, i) => {
                 const tag = im.status === 'fix'
                   ? { t: `⚠ Will be fixed: ${im.reason || ''}`, c: '#c98a00' }
-                  : im.status === 'dropped'
-                    ? { t: `✕ Dropped: ${im.reason || ''}`, c: 'var(--danger)' }
-                    : { t: '✓ Compliant', c: 'var(--success, #2e9e5b)' };
+                  : { t: '✓ Compliant', c: 'var(--success, #2e9e5b)' };
                 return (
-                  <div key={i} style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
-                    <img src={im.url} alt="" style={{ width: '100%', height: 200, objectFit: 'cover', display: 'block' }} />
-                    <div style={{ padding: '7px 9px', fontSize: 11.5, color: im.c || tag.c }}>{tag.t}</div>
+                  <div key={`${im.kind}-${im.idx}`} style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', position: 'relative' }}>
+                    {total > 1 && (
+                      <button onClick={() => removeCreative(modalIndex, im.kind, im.idx)} aria-label="Drop this image"
+                        title="Drop this image — campaign launches without it"
+                        style={{ position: 'absolute', top: 8, right: 8, width: 26, height: 26, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.6)', color: '#fff', cursor: 'pointer', fontSize: 15, lineHeight: '26px', padding: 0, zIndex: 2 }}>×</button>
+                    )}
+                    <img src={im.url} alt="" style={{ width: '100%', height: 'auto', display: 'block', background: 'var(--surface-2)' }} />
+                    <div style={{ padding: '7px 9px', fontSize: 11.5, color: tag.c }}>{tag.t}</div>
                   </div>
                 );
               })}
+              {dropped.map((im, i) => (
+                <div key={`drop-${i}`} style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', opacity: 0.5 }}>
+                  <img src={im.url} alt="" style={{ width: '100%', height: 'auto', display: 'block', background: 'var(--surface-2)', filter: 'grayscale(1)' }} />
+                  <div style={{ padding: '7px 9px', fontSize: 11.5, color: 'var(--danger)' }}>✕ Dropped: {im.reason || ''}</div>
+                </div>
+              ))}
             </div>
+            {total === 0 && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 12 }}>No images left — this campaign can’t launch. Remove the card or re-preview.</div>}
             {modalItem.fixedCount > 0 && (
               <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 12, lineHeight: 1.4 }}>
-                Flagged images shown here are the original references. gpt-image-2-low generates the compliant version at launch; it isn't shown here.
+                Flagged images shown here are the original references. gpt-image-2-low generates the compliant version at launch; it isn’t shown here.
               </div>
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

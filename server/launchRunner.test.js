@@ -48,12 +48,13 @@ test('preview filters compliance + dedupe, gathers 3 images, counts categories',
     'Nursing Careers': [mkAd('c1', 'x', 'https://g/5.jpg')],
   };
   const client = fakeClient({ folders, adsByKeyword });
-  const r = await previewBatch(client, { quantity: 10, feeds: ['predicto', 'mine'], geoMode: 'competitor' }, { launched: new Set(['already launched kw']), scanImage: null });
+  // launched-set stores the padded campaign keyword ("Already Launched Kw" -> +Guide 2026)
+  const r = await previewBatch(client, { quantity: 10, feeds: ['predicto', 'mine'], geoMode: 'competitor' }, { launched: new Set(['already launched kw guide 2026']), scanImage: null });
 
   assert.equal(r.stats.avoidedCompliance, 1);
   assert.equal(r.stats.skippedDuplicate, 1);
-  assert.deepEqual(r.blocked, [{ keyword: 'Free Phones', term: 'free' }]); // deleted list w/ trigger word
-  assert.deepEqual(r.duplicates, ['Already Launched Kw']);
+  assert.deepEqual(r.blocked, [{ keyword: 'Free Phones', term: 'free' }]); // deleted list w/ trigger word (cleaned, pre-padding)
+  assert.deepEqual(r.duplicates, ['Already Launched Kw Guide 2026']);
   assert.equal(r.items.length, 3);
   assert.equal(r.items[0].images.length, 2);              // default 2 images per campaign
   assert.deepEqual(r.items[0].geo, ['US', 'GB']);          // competitor geo
@@ -68,6 +69,25 @@ test('preview filters compliance + dedupe, gathers 3 images, counts categories',
   // special categories must use structure 1/2 ("Read More About" / "Learn More About")
   const housing = r.items.find((i) => i.category === 'housing');
   assert.match(housing.primaryText, /^(Read More About|Learn More About) /);
+});
+
+test('keyword hygiene: skip 1-word, clean junk, pad 2-3 words with Guide 2026', async () => {
+  const folders = [
+    { main_keyword: 'Cars', count: 50 },                          // 1 word -> skipped
+    { main_keyword: 'Vev Police Suvs', count: 40 },               // junk stripped -> "Police Suvs" (2) -> + Guide 2026
+    { main_keyword: 'Reliable Family Sedan Models', count: 30 },  // 4 words -> unchanged
+  ];
+  // ads are fetched with the UNPADDED competitor keyword (searchKw)
+  const adsByKeyword = {
+    'Police Suvs': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')],
+    'Reliable Family Sedan Models': [mkAd('b1', 'x', 'https://g/2.jpg', 'US')],
+  };
+  const r = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 10, geoMode: 'competitor' }, { scanImage: null });
+  assert.equal(r.stats.oneWord, 1);                            // "Cars" filtered
+  const kws = r.items.map((i) => i.keyword);
+  assert.ok(kws.includes('Police Suvs Guide 2026'));          // 2-word padded to 4
+  assert.ok(kws.includes('Reliable Family Sedan Models'));    // 4-word untouched
+  assert.equal(kws.includes('Cars'), false);
 });
 
 test('geo template overrides competitor geo', async () => {
@@ -122,7 +142,7 @@ test('vision: scan-error image dropped; all-error campaign blocked', async () =>
   const r = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 5 }, { scanImage });
   assert.equal(r.items.length, 0);
   assert.equal(r.stats.imageRejected, 2);
-  assert.match(r.blocked.find((b) => b.keyword === 'Dental Implants').term, /image:/);
+  assert.match(r.blocked.find((b) => b.keyword.startsWith('Dental Implants')).term, /image:/);
 });
 
 test('runBatch launches per-category preset and records launched', async () => {

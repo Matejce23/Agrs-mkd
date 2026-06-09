@@ -43,6 +43,16 @@ export const EMPLOYMENT_TERMS = ['career', 'job', 'training', 'visa'];
 // phrases like "Work In Spain As Construction" (but not network/artwork).
 export const EMPLOYMENT_LEAD = ['work'];
 
+// Competitor tracking junk to strip from the main keyword (whole word, any case).
+export const JUNK_WORDS = ['vev', 'p2c', 'blge1315', 'arz', 'crp', 'en', 'a29t', 'es', 'm', 'de', 'fr', 'nl', 'pt', 'check'];
+// Remove junk tokens + any multi-digit number (except 2026). Collapse whitespace.
+export function cleanMainKeyword(kw) {
+  let s = kw || '';
+  for (const w of JUNK_WORDS) s = s.replace(new RegExp(`\\b${w}\\b`, 'gi'), ' ');
+  s = s.replace(/\b\d{2,}\b/g, (m) => (m === '2026' ? m : ' '));   // drop 012434, 1315, 2025 … keep 2026
+  return s.replace(/\s+/g, ' ').trim();
+}
+
 // "job" -> "career", "jobs" -> "careers" in the main keyword (preserve leading case).
 // Prohibited word on-keyword is rewritten rather than deleted.
 export function normalizeMainKeyword(kw) {

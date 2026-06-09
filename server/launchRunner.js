@@ -4,7 +4,7 @@
 
 import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative } from './aiLaunch.js';
 import { DEFAULT_FEEDS } from './launchConfig.js';
-import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normalizeMainKeyword } from './launchClassify.js';
+import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normalizeMainKeyword, cleanMainKeyword } from './launchClassify.js';
 import { buildAdText } from './launchText.js';
 import { scanImage as realScanImage, visionConfigured } from './complianceVision.js';
 import { geoForKeyword, geoAIConfigured } from './geoAI.js';
@@ -43,7 +43,7 @@ export async function collectTargets(client, params, ctx = {}) {
   const f = filtersFor(params);
   const quantity = Math.max(1, Math.min(Number(params.quantity) || 1, 200));
   const maxImages = Math.max(1, Math.min(Number(params.maxImages) || 2, 3));   // default 2 per campaign
-  const stats = { scanned: 0, avoidedCompliance: 0, skippedDuplicate: 0, noImage: 0, imageScanned: 0, imageFixed: 0, imageRejected: 0 };
+  const stats = { scanned: 0, avoidedCompliance: 0, skippedDuplicate: 0, noImage: 0, oneWord: 0, imageScanned: 0, imageFixed: 0, imageRejected: 0 };
   const items = [];
   const blockedList = [];   // {keyword, term} — the auto-deleted keywords + trigger word
   const dupeList = [];       // keywords skipped because already launched
@@ -59,13 +59,21 @@ export async function collectTargets(client, params, ctx = {}) {
     for (const folder of folders) {
       if (items.length >= quantity) break;
       stats.scanned++;
-      const kw = normalizeMainKeyword(folder.main_keyword);   // job/jobs -> career/careers
-      const term = complianceBlock(kw);
-      if (term) { stats.avoidedCompliance++; blockedList.push({ keyword: kw, term }); continue; }
+      // clean junk tokens/numbers, then jobs->careers
+      const cleaned = cleanMainKeyword(normalizeMainKeyword(folder.main_keyword));
+      const words = cleaned.split(/\s+/).filter(Boolean);
+      if (words.length < 2) { stats.oneWord++; continue; }     // skip 1-word keywords
+      // article needs >=4 words: pad 2-3 word keywords with "Guide 2026".
+      // kw = the campaign/article main keyword (padded); searchKw = the real
+      // competitor keyword used to find ads (must NOT carry the padding).
+      const searchKw = cleaned;
+      const term = complianceBlock(cleaned);
+      if (term) { stats.avoidedCompliance++; blockedList.push({ keyword: cleaned, term }); continue; }
+      const kw = words.length <= 3 ? `${cleaned} Guide 2026` : cleaned;
       if (launched.has(normKeyword(kw))) { stats.skippedDuplicate++; dupeList.push(kw); continue; }
 
       let ads = [];
-      try { ads = await client.adSpyKeywordAds({ keyword: kw, ...f }); } catch { /* */ }
+      try { ads = await client.adSpyKeywordAds({ keyword: searchKw, ...f }); } catch { /* */ }
       let images = imagesFromAds(ads, maxImages);
       if (!images.length) { stats.noImage++; continue; }
       const primary = ads.find((a) => bestImageUrl(a) && parseGeo(a.geo).length) || ads.find((a) => bestImageUrl(a)) || ads[0];

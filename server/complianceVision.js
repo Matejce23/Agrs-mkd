@@ -59,12 +59,19 @@ CURRENCY (any form, anywhere — not just the focal point)
   cash stacks, money piles, wallets of cash, gold coins, dollar/euro/pound/cent symbols.
   Even small or background coins count — reject if any currency is visible.
 
+ARROWS & LOGOS — CHECK EVERY IMAGE CAREFULLY (these are commonly missed):
+- ARROWS of ANY kind, ANYWHERE in the image: drawn or graphic arrows, → ← ↑ ↓, curved or
+  hand-drawn arrows, chevrons (» >>), pointing-hand emojis or graphics, arrows on/beside/below
+  a button, or any shape that points the eye toward a CTA. Flag EVERY arrow you see.
+- LOGOS of ANY brand / company / retailer / app / bank / government — Costco, Walmart, Amazon,
+  Apple, Meta, Facebook, Instagram, Google, government seals/eagles, bank logos, etc. — appearing
+  anywhere as a graphic or icon, even small, in a corner, or on a building/sign. Flag EVERY logo.
+
 DECEPTIVE / FAKE ELEMENTS
 - Fake video play buttons or "Watch Now" overlays, fake cursors/pointers over buttons,
   fake notifications/popups/chat bubbles, fake input fields/dropdowns, red circles/highlights.
 - Price/"For Sale"/"Sold" stickers.
 - Before/after comparisons in one frame.
-- Third-party brand LOGOS (Costco, Walmart, Amazon, Apple, Meta, Google, etc.) shown as a graphic.
 
 NOT a violation (compliant): a plain product/object photo — a vehicle, tool, instrument,
 appliance, furniture, food, etc. — that has NO text and NO people in it. Do not reject these.
@@ -84,10 +91,13 @@ it shows any person/people (people_present) — both regardless of compliance.
 
 Respond ONLY with strict JSON:
 {"compliant": boolean, "nudity": boolean, "currency": boolean, "keyword_match": boolean, "text_violation": boolean, "text_present": boolean, "people_present": boolean, "intro_text_present": boolean, "reasons": ["short reason", ...]}
-If compliant, reasons = []. Each reason must be a short, actionable REMOVAL instruction
-naming the exact thing — e.g. "remove the word government", "remove the word free",
-"remove cleavage", "remove the coins", "remove the arrow", "remove the brand logo".
-Do NOT suggest redesigning or changing the headline. Keep each reason under 8 words.`;
+If compliant, reasons = []. Otherwise list EVERY problem you find as its OWN separate entry
+in reasons — do NOT stop at the first. If the image has two arrows and a logo, return three
+reasons. Each reason must be a short, actionable REMOVAL instruction naming the exact thing —
+e.g. "remove the word government", "remove the word free", "remove cleavage", "remove the coins",
+"remove the arrow", "remove the brand logo". When there are several of the same thing, say
+"remove all arrows" / "remove all logos". Do NOT suggest redesigning or changing the headline.
+Keep each reason under 8 words.`;
 
 function userContent(url, keyword) {
   return [
