@@ -188,7 +188,7 @@ test('General AI mode: dashboard AI-reference shape (manualCreativeFiles + top-l
     assert.equal(c.instructions, 'change colors');
     assert.equal(c.introText, 'Read more about');
   }
-  assert.deepEqual(g.creativeSettings.creatives.map((c) => c.referenceFile.url), ['https://g/1.jpg', 'https://g/2.jpg']);
+  assert.deepEqual(g.creativeSettings.creatives.map((c) => c.referenceFile), [null, null]);   // per-creative null; ref only at top-level
 });
 
 test('uses provided preset data', () => {

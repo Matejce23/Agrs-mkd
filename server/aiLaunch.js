@@ -173,9 +173,8 @@ export function buildLaunchPayload(spec, opts = {}) {
     creativeMode = 'ai';
     const imgs = spec.images || [];
     creatives = imgs.map((img, i) => buildAiCreative(img, i, { instructions: opts.creativeInstructions, introText: opts.introText }));
-    // 1 image  -> the lone creative uses the top-level referenceFile (per-creative null).
-    // 2+ images -> each creative carries its own full reference so they map 1 image -> 1 creative.
-    if (creatives.length > 1) creatives.forEach((c, i) => { c.referenceFile = topReference(imgs[i]); });
+    // EVERY creative's referenceFile stays null; the reference lives ONLY in the top-level
+    // creativeSettings.referenceFile (full object below).
     manualFiles = imgs.map((img) => ({ id: img.id }));   // dashboard sends ONLY {id}; Skalio resolves the scraper image from its DB
     topReferenceFile = topReference(imgs[0]);             // top-level reference carries the full {url,fileId,name,type,size}
     textSource = 'reference';                             // ONLY at creativeSettings level (matches the working payload)
