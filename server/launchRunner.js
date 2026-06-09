@@ -168,6 +168,10 @@ export async function collectTargets(client, params, ctx = {}) {
         fixedCount: fixCreatives.length,
         headline,
         primaryText,
+        // competitor ad copy straight from ad-spy (description = headline, texts = primary text)
+        // -> used to populate aiGenerationSettings.headlines / primaryTexts
+        adHeadline: (primary && primary.description) || '',
+        adPrimaryText: (primary && primary.texts) || '',
         articleByFeed,   // { predicto: {articleId, articleName}|null, mine: {...} } or null
       });
     }
@@ -211,9 +215,14 @@ export async function launchOne(client, item, ctx) {
   if (!preset) return { keyword: item.keyword, category: cat, ok: false, skipped: `no ${CATEGORY_LABEL[cat]} preset configured` };
   // re-derive text from the final (possibly user-edited) keyword + category
   const { primaryText, headline } = buildAdText(item.keyword, cat);
-  // Reference images go straight from the ad-spy scraper (source "ads-spy", adheart URL,
-  // scrapper id) exactly like the Skalio dashboard — no file-manager upload needed.
-  const spec = { keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [], headline, primaryText, countries: item.geo, articleByFeed: item.articleByFeed };
+  // headlines/primaryTexts come from the competitor ad-spy copy when available
+  // (falling back to our generated text); reference images go straight from the scraper.
+  const spec = {
+    keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [],
+    headline: item.adHeadline || headline,
+    primaryText: item.adPrimaryText || primaryText,
+    countries: item.geo, articleByFeed: item.articleByFeed,
+  };
   const body = buildLaunchPayload(spec, {
     buyer: ctx.opts.buyer, language: ctx.language, feeds: ctx.feeds, notes: ctx.opts.notes,
     keywordProvider: ctx.opts.keywordProvider, textTemplate: ctx.opts.textTemplate,

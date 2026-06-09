@@ -72,8 +72,8 @@ test('keyword provider + text template selection', () => {
   assert.equal(t.keywordAIProvider, 'openai');
   assert.equal(t.textsMode, 'ai');
   assert.equal(t.textTemplate, 'RSOC Template 6');
-  assert.deepEqual(t.headlines, []);
-  assert.deepEqual(t.primaryTexts, []);
+  assert.deepEqual(t.headlines, ['Read More About X']);       // headlines/primaryTexts always populated now
+  assert.deepEqual(t.primaryTexts, ['Read More About X']);
 });
 
 test('manual article: per-feed articleIds (AGRSAID) + articleMode manual, no guide suffix', () => {
@@ -171,7 +171,7 @@ test('General AI mode: dashboard AI-reference shape (manualCreativeFiles + top-l
   assert.equal(g.creativeMode, 'ai');
   // reference image(s) live in manualCreativeFiles (NOT empty in AI-reference mode)
   assert.equal(g.manualCreativeFiles.length, 2);
-  assert.deepEqual(g.manualCreativeFiles, [{ id: 'i1' }, { id: 'i2' }]);   // only {id} — Skalio resolves the scraper image
+  assert.deepEqual(g.manualCreativeFiles.map((f) => f.URL), ['https://g/1.jpg', 'https://g/2.jpg']);   // full objects
   assert.equal(g.creativeSettings.languages, undefined);                    // not part of the dashboard reference shape
   assert.equal(g.creativeSettings.number, undefined);
   // ...and at the top-level creativeSettings.referenceFile (first image)
@@ -188,7 +188,7 @@ test('General AI mode: dashboard AI-reference shape (manualCreativeFiles + top-l
     assert.equal(c.instructions, 'change colors');
     assert.equal(c.introText, 'Read more about');
   }
-  assert.deepEqual(g.creativeSettings.creatives.map((c) => c.referenceFile), [null, null]);   // per-creative null; ref only at top-level
+  assert.deepEqual(g.creativeSettings.creatives.map((c) => c.referenceFile.url), ['https://g/1.jpg', 'https://g/2.jpg']);   // each creative carries its full ref
 });
 
 test('uses provided preset data', () => {

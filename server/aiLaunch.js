@@ -173,11 +173,10 @@ export function buildLaunchPayload(spec, opts = {}) {
     creativeMode = 'ai';
     const imgs = spec.images || [];
     creatives = imgs.map((img, i) => buildAiCreative(img, i, { instructions: opts.creativeInstructions, introText: opts.introText }));
-    // EVERY creative's referenceFile stays null; the reference lives ONLY in the top-level
-    // creativeSettings.referenceFile (full object below).
-    manualFiles = imgs.map((img) => ({ id: img.id }));   // dashboard sends ONLY {id}; Skalio resolves the scraper image from its DB
-    topReferenceFile = topReference(imgs[0]);             // top-level reference carries the full {url,fileId,name,type,size}
-    textSource = 'reference';                             // ONLY at creativeSettings level (matches the working payload)
+    creatives.forEach((c, i) => { c.referenceFile = topReference(imgs[i]); });   // each creative carries the FULL reference object
+    manualFiles = imgs;                                  // full ad-spy objects {id, URL, name, type, source}
+    topReferenceFile = topReference(imgs[0]);            // top-level reference (full object too)
+    textSource = 'reference';                            // always, at creativeSettings level
     // imageModel stays gpt-image-2-low (our fixed default) — unchanged.
   } else if (hasFix) {
     creativeMode = 'ai';
@@ -197,8 +196,10 @@ export function buildLaunchPayload(spec, opts = {}) {
   const textTemplate = opts.textTemplate || 'Custom';
   const customText = !textTemplate || /custom/i.test(textTemplate);
   const textsMode = customText ? 'manual' : 'ai';
-  const headlines = customText && spec.headline ? [spec.headline] : [];
-  const primaryTexts = customText && spec.primaryText ? [spec.primaryText] : [];
+  // Always send headline + primary text (populated from the competitor ad-spy copy upstream),
+  // like the dashboard does — even under an RSOC template.
+  const headlines = spec.headline ? [spec.headline] : [];
+  const primaryTexts = spec.primaryText ? [spec.primaryText] : [];
 
   return {
     articleKeyword,

@@ -34,11 +34,12 @@ test('General AI launch sends the raw ads-spy reference straight through (no fil
   const r = await launchOne(client, item, ctx);
   assert.equal(r.ok, true);
   const g = body.aiGenerationSettings;
-  assert.deepEqual(g.manualCreativeFiles[0], { id: 'scrapper-ai-1-0' });          // only {id} — Skalio resolves the scraper image
+  assert.equal(g.manualCreativeFiles[0].URL, 'https://ms-6.adheart.me/a.jpg');    // full ad-spy object
+  assert.equal(g.manualCreativeFiles[0].source, 'ads-spy');
   assert.equal(g.creativeSettings.referenceFile.url, 'https://ms-6.adheart.me/a.jpg');
   assert.equal(g.creativeSettings.referenceFile.fileId, 'scrapper-ai-1-0');       // the scrapper id
   assert.equal(g.creativeSettings.referenceFile.size, 0);
-  assert.equal(g.creativeSettings.creatives[0].referenceFile, null);             // single image -> per-creative null
+  assert.equal(g.creativeSettings.creatives[0].referenceFile.fileId, 'scrapper-ai-1-0');   // per-creative full ref too
 });
 
 const mkAd = (id, kw, img, geo = 'US, CA') => ({ id, main_keyword: kw, media_url_gcs: `["${img}"]`, page_name: 'P', description: `${kw} H`, texts: `${kw} T`, geo });
