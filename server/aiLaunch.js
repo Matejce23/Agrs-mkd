@@ -37,6 +37,19 @@ export function imagesFromAds(ads, max = 3) {
   return out;
 }
 
+// Top-level creativeSettings.referenceFile shape {url, fileId, name, type, size}.
+// Built from one of our image objects ({id, URL, name, type, size?}).
+export function topReference(img) {
+  if (!img) return null;
+  return {
+    url: img.URL,
+    fileId: img.id || null,
+    name: img.name || '',
+    type: img.type || 'image',
+    size: img.size || null,
+  };
+}
+
 // ---- Image auto-fix (gpt-image-2-low) for Groq-flagged images ----
 export const DEFAULT_INTRO_TEXT = 'Read more about';
 
@@ -132,16 +145,27 @@ export function buildLaunchPayload(spec, opts = {}) {
     : [];
   const articleSuffix = opts.articleSuffix ?? DEFAULT_ARTICLE_SUFFIX;
   const articleKeyword = manualArticle ? spec.keyword : `${spec.keyword}${articleSuffix}`;
-  // "General" AI-creative template: ALL competitor images become gpt-image-2-low
-  // reference creatives under the saved instructions + intro text (no 1:1, no manual files).
+  const aiGen = { ...DEFAULT_AI_GEN, ...(opts.aiGen || {}) };
+  // "General" AI-creative template: the competitor image(s) become AI-reference
+  // creatives under the saved instructions + intro text. Match the dashboard's working
+  // AI-reference shape exactly: the reference image(s) live in BOTH manualCreativeFiles
+  // and the top-level creativeSettings.referenceFile, and textSource is 'reference'
+  // (NOT 'keyword') so the image keeps the reference content instead of regenerating
+  // the picture from the campaign main keyword.
   const generalAi = opts.creativeMode === 'ai' && opts.creativePreset === 'general';
   const fixCreatives = spec.fixCreatives || [];
   const hasFix = fixCreatives.length > 0;
   let creativeMode, manualFiles, creatives;
+  let topReferenceFile = null;          // creativeSettings.referenceFile (top-level)
+  let textSource = 'keyword';
+  let imageModel = aiGen.imageModel;
   if (generalAi) {
     creativeMode = 'ai';
     creatives = (spec.images || []).map((img, i) => buildAiCreative(img, i, { instructions: opts.creativeInstructions, introText: opts.introText, aspectRatio: opts.aspectRatio }));
-    manualFiles = [];
+    manualFiles = spec.images || [];                      // reference image(s) — NOT empty in AI-reference mode
+    topReferenceFile = topReference((spec.images || [])[0]);
+    textSource = 'reference';                             // keep the reference image's content (stops main-keyword fallback)
+    // imageModel stays gpt-image-2-low (our fixed default) — unchanged.
   } else if (hasFix) {
     creativeMode = 'ai';
     creatives = fixCreatives;
@@ -152,7 +176,6 @@ export function buildLaunchPayload(spec, opts = {}) {
     creatives = opts.creatives || [];
   }
   const aiCreativeCount = (generalAi || hasFix) ? (creatives.length || 1) : 1;
-  const aiGen = { ...DEFAULT_AI_GEN, ...(opts.aiGen || {}) };
 
   // Keyword AI provider: ChatGPT (openai) | gemini | claude.
   const keywordAIProvider = opts.keywordProvider || aiGen.keywordAIProvider;
@@ -200,10 +223,10 @@ export function buildLaunchPayload(spec, opts = {}) {
       creativeMode,
       manualCreativeFiles: manualFiles,
       creativeSettings: {
-        headline: '', cta: '', textSource: 'keyword', referenceFile: null,
+        headline: '', cta: '', textSource, referenceFile: topReferenceFile,
         creatives,
         languages: [language],
-        imageModel: aiGen.imageModel,
+        imageModel,
         number: aiCreativeCount,
       },
     },

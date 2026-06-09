@@ -154,18 +154,23 @@ test('buildAiCreative: empty instructions -> falls back to default block', () =>
   assert.equal(fc.introText, '');
 });
 
-test('General AI mode: both images become reference creatives, no manual files', () => {
+test('General AI mode: dashboard AI-reference shape (manualCreativeFiles + top-level referenceFile + textSource reference + gemini)', () => {
   const spec = {
     keyword: 'Police Impound Suvs', countries: ['US'], headline: 'H', primaryText: 'T',
-    images: [{ id: 'i1', URL: 'https://g/1.jpg' }, { id: 'i2', URL: 'https://g/2.jpg' }],
+    images: [{ id: 'i1', URL: 'https://g/1.jpg', name: 'one', type: 'image' }, { id: 'i2', URL: 'https://g/2.jpg', name: 'two', type: 'image' }],
   };
   const p = buildLaunchPayload(spec, { buyer: 'mat', creativeMode: 'ai', creativePreset: 'general', creativeInstructions: 'change colors', introText: 'Read more about', aspectRatio: '9:16' });
   const g = p.aiGenerationSettings;
   assert.equal(g.creativeMode, 'ai');
-  assert.deepEqual(g.manualCreativeFiles, []);                 // no 1:1 images
-  assert.equal(g.creativeSettings.creatives.length, 2);        // both images -> creatives
+  // reference image(s) live in manualCreativeFiles (NOT empty in AI-reference mode)
+  assert.equal(g.manualCreativeFiles.length, 2);
+  assert.deepEqual(g.manualCreativeFiles.map((f) => f.URL), ['https://g/1.jpg', 'https://g/2.jpg']);
+  // ...and at the top-level creativeSettings.referenceFile (first image)
+  assert.deepEqual(g.creativeSettings.referenceFile, { url: 'https://g/1.jpg', fileId: 'i1', name: 'one', type: 'image', size: null });
+  assert.equal(g.creativeSettings.textSource, 'reference');       // not 'keyword' -> stops main-keyword fallback
+  assert.equal(g.creativeSettings.imageModel, 'gpt-image-2-low'); // our fixed model — unchanged
+  assert.equal(g.creativeSettings.creatives.length, 2);
   assert.equal(g.creativeSettings.number, 2);
-  assert.equal(g.creativeSettings.imageModel, 'gpt-image-2-low');
   for (const c of g.creativeSettings.creatives) {
     assert.equal(c.templateMode, 'reference');
     assert.equal(c.instructions, 'change colors');
