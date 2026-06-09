@@ -120,6 +120,9 @@ export async function collectTargets(client, params, ctx = {}) {
       if (params.geoMode === 'ai') {
         const ai = await geoForKeyword(kw);            // AI picks sensible countries from the keyword
         geo = ai.length ? ai : competitorGeo;          // fall back to competitor geo
+      } else if (params.geoMode === 'custom') {
+        const custom = [...new Set(params.customGeo || [])];  // user-built country list, deduped
+        geo = custom.length ? custom : competitorGeo;         // fall back if somehow empty
       } else {
         geo = resolveGeo(params.geoMode, competitorGeo);
       }

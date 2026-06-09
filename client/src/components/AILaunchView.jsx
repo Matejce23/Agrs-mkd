@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, launchRun, getLaunchLog, getActiveJob, clearDedupe } from '../api.js';
+import { countryName, GEO_TEMPLATE_LABELS } from '../countries.js';
 
 const inp = { padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg)', color: 'var(--text)', fontSize: 14 };
 const sel = { ...inp, background: 'var(--surface)' };
@@ -12,7 +13,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '', keywordProvider: 'openai', textTemplate: 'Custom', scanImages: true, concurrency: 4 });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: true, concurrency: 4 });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -22,6 +23,10 @@ export default function AILaunchView() {
   const [modalIndex, setModalIndex] = useState(null);
   const [job, setJob] = useState(null);
   const modalItem = (modalIndex != null && items) ? items[modalIndex] : null;
+  // Custom geo builder
+  const [customGeo, setCustomGeo] = useState([]);      // array of country codes
+  const [geoOpen, setGeoOpen] = useState(false);       // popup visible
+  const [geoSearch, setGeoSearch] = useState('');
 
   // Poll the active background launch job every 5s — resumes automatically on refresh.
   useEffect(() => {
@@ -49,8 +54,26 @@ export default function AILaunchView() {
     introText: p.introText.trim() || undefined,
     lastDays: Number(p.lastDays) || 7, daysActiveMin: p.daysActiveMin || undefined, daysActiveMax: p.daysActiveMax || undefined,
     quantity: Number(p.quantity) || 1, geoMode: p.geoMode, feeds: p.feeds,
+    customGeo: p.geoMode === 'custom' ? customGeo : undefined,
     keywordProvider: p.keywordProvider, textTemplate: p.textTemplate, scanImages: p.scanImages,
   });
+
+  // ---- Custom geo builder helpers ----
+  const geoTemplates = opts.geoTemplates || {};
+  // every country that appears across the fixed templates (the selectable universe)
+  const geoUniverse = useMemo(() => {
+    const set = new Set();
+    for (const codes of Object.values(geoTemplates)) for (const c of codes) set.add(c);
+    return [...set].map((code) => ({ code, name: countryName(code) })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [geoTemplates]);
+  const addCountry = (code) => setCustomGeo((xs) => (xs.includes(code) ? xs : [...xs, code]));
+  const removeCountry = (code) => setCustomGeo((xs) => xs.filter((c) => c !== code));
+  const addTemplate = (key) => setCustomGeo((xs) => [...new Set([...xs, ...(geoTemplates[key] || [])])]); // dedupe
+  const geoMatches = geoSearch.trim()
+    ? geoUniverse.filter((c) => !customGeo.includes(c.code)
+        && (c.name.toLowerCase().includes(geoSearch.trim().toLowerCase()) || c.code.toLowerCase() === geoSearch.trim().toLowerCase()))
+    : [];
+  function onGeoModeChange(v) { set('geoMode', v); if (v === 'custom') { setGeoOpen(true); } }
 
   async function doPreview() {
     if (!p.feeds.length) { setErr('Select at least one feed to publish.'); return; }
@@ -139,12 +162,27 @@ export default function AILaunchView() {
               {!p.feeds.length && <span style={{ fontSize: 12, color: 'var(--danger)' }}>Select at least one feed</span>}
             </div></div>
           <div style={field}><label style={lbl}>Geo targeting</label>
-            <select style={sel} value={p.geoMode} onChange={(e) => set('geoMode', e.target.value)}>
+            <select style={sel} value={p.geoMode} onChange={(e) => onGeoModeChange(e.target.value)}>
               <option value="competitor">Competitor's countries</option>
               <option value="ai">AI target (from keyword)</option>
               <option value="t1en">Tier 1 English (US/AU/CA/GB)</option>
               <option value="t1">Tier 1 (17 countries)</option>
-            </select></div>
+              <option value="t1t2eu">Tier 1 + Tier 2 + Europe</option>
+              <option value="t2">Tier 2</option>
+              <option value="europe">Europe</option>
+              <option value="t1fr">Tier 1 (French)</option>
+              <option value="t1de">Tier 1 (German)</option>
+              <option value="t1nl">Tier 1 (Dutch)</option>
+              <option value="latam">LATAM</option>
+              <option value="worldwide">Worldwide</option>
+              <option value="worldwideEs">Worldwide (Spanish)</option>
+              <option value="custom">Custom…</option>
+            </select>
+            {p.geoMode === 'custom' && (
+              <button type="button" onClick={() => setGeoOpen(true)} style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left', color: customGeo.length ? 'var(--text)' : 'var(--danger)' }}>
+                {customGeo.length ? `${customGeo.length} countries — edit` : 'No countries — click to build'}
+              </button>
+            )}
           <div style={field}><label style={lbl}>Last X days</label><input style={inp} type="number" min="1" value={p.lastDays} onChange={(e) => set('lastDays', e.target.value)} /></div>
           <div style={field}><label style={lbl}>Days active (min–max)</label>
             <div style={{ display: 'flex', gap: 6 }}>
@@ -386,6 +424,76 @@ export default function AILaunchView() {
         </div>
         );
       })()}
+
+      {geoOpen && (
+        <div onClick={() => setGeoOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', borderRadius: 12, padding: 20, maxWidth: 760, width: '100%', maxHeight: '88vh', overflow: 'auto', border: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', marginBottom: 14 }}>
+              <div>
+                <div style={{ fontSize: 16, fontWeight: 600 }}>Custom geo targeting</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{customGeo.length} countr{customGeo.length === 1 ? 'y' : 'ies'} selected · search to add, or add whole templates below</div>
+              </div>
+              <button onClick={() => setGeoOpen(false)} style={{ marginLeft: 'auto', border: 'none', background: 'var(--surface-2)', borderRadius: 8, width: 32, height: 32, cursor: 'pointer', fontSize: 17 }}>×</button>
+            </div>
+
+            {/* search to add a single country */}
+            <div style={{ position: 'relative', marginBottom: 10 }}>
+              <input autoFocus value={geoSearch} onChange={(e) => setGeoSearch(e.target.value)} placeholder="Search a country to add (e.g. Germany or DE)…"
+                style={{ ...inp, width: '100%', boxSizing: 'border-box' }} />
+              {geoMatches.length > 0 && (
+                <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 5, marginTop: 4, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, maxHeight: 220, overflow: 'auto', boxShadow: '0 6px 20px rgba(0,0,0,0.18)' }}>
+                  {geoMatches.slice(0, 30).map((c) => (
+                    <div key={c.code} onClick={() => { addCountry(c.code); setGeoSearch(''); }}
+                      style={{ padding: '8px 11px', cursor: 'pointer', fontSize: 13.5, display: 'flex', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid var(--border)' }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--surface-2)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}>
+                      <span>{c.name}</span><span style={{ color: 'var(--text-muted)' }}>{c.code}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* selected countries — the "textarea" of chips */}
+            <div style={{ border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface-2)', minHeight: 140, maxHeight: 280, overflow: 'auto', padding: 10, display: 'flex', flexWrap: 'wrap', gap: 7, alignContent: 'flex-start' }}>
+              {customGeo.length === 0 && <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>No countries yet — search above or add a template below.</span>}
+              {customGeo.map((code) => (
+                <span key={code} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 6px 4px 10px', fontSize: 13 }}>
+                  {countryName(code)} <span style={{ color: 'var(--text-muted)' }}>- {code}</span>
+                  <button onClick={() => removeCountry(code)} aria-label={`Remove ${code}`} style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 15, lineHeight: 1, color: 'var(--danger)', padding: '0 2px' }}>×</button>
+                </span>
+              ))}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', marginTop: 8 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{customGeo.length} selected (duplicates auto-filtered)</span>
+              {customGeo.length > 0 && <button onClick={() => setCustomGeo([])} style={{ marginLeft: 'auto', border: 'none', background: 'none', color: 'var(--danger)', cursor: 'pointer', fontSize: 12.5, textDecoration: 'underline' }}>Clear all</button>}
+            </div>
+
+            {/* add whole templates */}
+            <div style={{ marginTop: 16 }}>
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 8 }}>Add a whole template (only new countries are added):</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
+                {Object.entries(geoTemplates).map(([key, codes]) => {
+                  const uniq = [...new Set(codes)];
+                  const have = uniq.filter((c) => customGeo.includes(c)).length;
+                  const allIn = have === uniq.length;
+                  return (
+                    <button key={key} onClick={() => addTemplate(key)} disabled={allIn}
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '9px 11px', borderRadius: 9, border: '1px solid var(--border)', background: allIn ? 'var(--surface-2)' : 'var(--surface)', color: allIn ? 'var(--text-muted)' : 'var(--text)', cursor: allIn ? 'default' : 'pointer', fontSize: 13, textAlign: 'left' }}>
+                      <span>{GEO_TEMPLATE_LABELS[key] || key}</span>
+                      <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{allIn ? '✓ all added' : `+ ${uniq.length - have}/${uniq.length}`}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
+              <button className="btn primary" onClick={() => setGeoOpen(false)} style={{ marginLeft: 'auto' }}>Done ({customGeo.length})</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -15,7 +15,7 @@ import { runForUser, startScheduler } from './botRunner.js';
 import { previewBatch, launchLanguage } from './launchRunner.js';
 import { enqueueLaunch, getActiveJob } from './launchJobs.js';
 import { DEFAULT_PRESET_DATA, DEFAULT_PRESET_ID, DEFAULT_FEEDS } from './launchConfig.js';
-import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL } from './launchClassify.js';
+import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL, GEO_TEMPLATES } from './launchClassify.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -196,6 +196,8 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
       languages: (facets.languages?.items || []).map((x) => ({ name: x.name, count: x.count })),
       feeds: LAUNCH_FEEDS.map((name) => ({ name, channels: Number(channels?.[name] ?? channels?.data?.[name] ?? 0) })),
       presetCoverage,
+      // fixed geo templates (country-code lists) so the Custom geo builder can offer them
+      geoTemplates: Object.fromEntries(Object.entries(GEO_TEMPLATES).filter(([, v]) => Array.isArray(v))),
     });
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
 });

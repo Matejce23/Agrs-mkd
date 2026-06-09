@@ -17,10 +17,23 @@ export const GEO_TEMPLATES = {
   competitor: null,
   t1en: ['US', 'AU', 'CA', 'GB'],
   t1: ['US', 'AU', 'CA', 'GB', 'IE', 'NZ', 'AT', 'BE', 'CH', 'DE', 'FI', 'DK', 'FR', 'LU', 'NL', 'NO', 'SE'],
+  // Added from "Countries Target" list — stored 1:1 (exact). resolveGeo() dedupes
+  // at selection time, so any internal overlap never sends duplicate codes.
+  t1t2eu: ['AT', 'AU', 'BE', 'CA', 'CH', 'DE', 'DK', 'FI', 'FR', 'GB', 'IE', 'JP', 'LU', 'NL', 'NO', 'NZ', 'SE', 'US', 'AE', 'BG', 'BR', 'CL', 'CO', 'CZ', 'EE', 'GR', 'HR', 'HU', 'LT', 'LV', 'MX', 'MY', 'PL', 'RO', 'SK', 'TR', 'ZA', 'AT', 'BE', 'CH', 'DE', 'DK', 'ES', 'FI', 'FR', 'GB', 'IE', 'LU', 'NL', 'NO', 'PT', 'SE'],
+  worldwide: ['AD', 'AE', 'AL', 'AM', 'AO', 'AR', 'AT', 'AU', 'AW', 'AZ', 'BA', 'BB', 'BD', 'BE', 'BG', 'BH', 'BI', 'BJ', 'BN', 'BO', 'BR', 'BS', 'BW', 'CA', 'CD', 'CF', 'CG', 'CH', 'CI', 'CL', 'CM', 'CO', 'CR', 'CW', 'CY', 'CZ', 'DE', 'DJ', 'DK', 'DO', 'DZ', 'EC', 'EE', 'EG', 'ER', 'ES', 'ET', 'FI', 'FJ', 'FR', 'GA', 'GB', 'GE', 'GH', 'GM', 'GN', 'GQ', 'GR', 'GT', 'GY', 'HK', 'HN', 'HR', 'HT', 'HU', 'IE', 'IL', 'IN', 'IQ', 'IS', 'IT', 'JM', 'JO', 'JP', 'KE', 'KG', 'KH', 'KW', 'KZ', 'LA', 'LB', 'LI', 'LK', 'LR', 'LS', 'LT', 'LU', 'LV', 'LY', 'MA', 'MC', 'MD', 'ME', 'MG', 'MK', 'ML', 'MM', 'MN', 'MR', 'MT', 'MU', 'MV', 'MW', 'MX', 'MY', 'MZ', 'NA', 'NE', 'NG', 'NI', 'NL', 'NO', 'NP', 'NZ', 'OM', 'PA', 'PE', 'PG', 'PH', 'PK', 'PL', 'PR', 'PT', 'PY', 'QA', 'RO', 'RS', 'RW', 'SA', 'SE', 'SI', 'SK', 'SL', 'SN', 'SR', 'SV', 'TD', 'TG', 'TJ', 'TM', 'TN', 'TR', 'TT', 'TZ', 'UA', 'UG', 'US', 'UY', 'UZ', 'VE', 'VN', 'ZA', 'ZM', 'ZW'],
+  worldwideEs: ['AR', 'BO', 'BR', 'CL', 'CO', 'CR', 'DO', 'EC', 'ES', 'GT', 'HN', 'MX', 'NI', 'PA', 'PE', 'PY', 'SV', 'UY', 'VE'],
+  t2: ['AE', 'BG', 'BR', 'CL', 'CO', 'CZ', 'EE', 'GR', 'HR', 'HU', 'LT', 'LV', 'MX', 'MY', 'PL', 'RO', 'SK', 'TR', 'ZA'],
+  europe: ['AT', 'BE', 'CH', 'DE', 'DK', 'ES', 'FI', 'FR', 'GB', 'IE', 'LU', 'NL', 'NO', 'PT', 'SE'],
+  t1fr: ['BE', 'CA', 'CH', 'FR'],
+  t1de: ['AT', 'CH', 'DE', 'LI', 'LU'],
+  t1nl: ['BE', 'NL'],
+  latam: ['AR', 'BO', 'BR', 'CL', 'CO', 'CR', 'DO', 'EC', 'GT', 'HN', 'MX', 'NI', 'PA', 'PE', 'PY', 'SV', 'UY'],
 };
 export function resolveGeo(geoMode, competitorGeo) {
-  if (geoMode && GEO_TEMPLATES[geoMode]) return GEO_TEMPLATES[geoMode].slice();
-  return competitorGeo || [];
+  // Templates are stored 1:1 from the source file; dedupe only here, when one is
+  // actually chosen, so a single launch never carries duplicate country codes.
+  if (geoMode && GEO_TEMPLATES[geoMode]) return [...new Set(GEO_TEMPLATES[geoMode])];
+  return [...new Set(competitorGeo || [])];
 }
 
 // ---- Special-ad-category classification (Auto-tROAS) ----
