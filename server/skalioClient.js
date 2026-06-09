@@ -174,6 +174,10 @@ export class SkalioClient {
   }
 
   async createAICampaign(body) {
+    // Full payload review log. ON by default; set LOG_AI_PAYLOAD=off to silence.
+    if (process.env.LOG_AI_PAYLOAD !== 'off') {
+      console.log(`\n===== createAIcampaign payload [${body?.mainKeyword || ''}] =====\n${JSON.stringify(body, null, 2)}\n===== end payload =====\n`);
+    }
     return this.#req('/api/ai-campaign/createAIcampaign', { method: 'POST', body, category: 'ai' });
   }
 
