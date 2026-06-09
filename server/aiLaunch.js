@@ -110,7 +110,7 @@ export function buildAiCreative(image, idx = 0, opts = {}) {
     id: `creative-${idx + 1}`,
     person: null, alignment: null, colorMode: null, fontStyle: null,
     introText: intro || null,
-    textStyle: intro ? 'intro' : null,
+    textStyle: null,
     aspectRatio: null, backgroundColor: null, graphicType: null,
     templateMode: 'reference', selectedLayout: null,
     customTemplateId: null, customTemplateName: null, customTemplatePreview: null, designElements: null,
