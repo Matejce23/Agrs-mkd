@@ -173,7 +173,7 @@ test('General AI mode: dashboard AI-reference shape (manualCreativeFiles + top-l
   assert.equal(g.manualCreativeFiles.length, 2);
   assert.deepEqual(g.manualCreativeFiles.map((f) => f.URL), ['https://g/1.jpg', 'https://g/2.jpg']);
   // ...and at the top-level creativeSettings.referenceFile (first image)
-  assert.deepEqual(g.creativeSettings.referenceFile, { url: 'https://g/1.jpg', fileId: 'i1', name: 'one', type: 'image', size: null });
+  assert.deepEqual(g.creativeSettings.referenceFile, { url: 'https://g/1.jpg', fileId: 'i1', name: 'one', type: 'image', size: 0 });
   assert.equal(g.creativeSettings.textSource, 'reference');       // not 'keyword' -> stops main-keyword fallback
   assert.equal(g.creativeSettings.imageModel, 'gpt-image-2-low'); // our fixed model — unchanged
   assert.equal(g.creativeSettings.creatives.length, 2);

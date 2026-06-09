@@ -43,10 +43,10 @@ export function topReference(img) {
   if (!img) return null;
   return {
     url: img.URL,
-    fileId: img.id || null,
+    fileId: img.id || null,        // ads-spy scrapper id (e.g. "scrapper-ai-8742222-0")
     name: img.name || '',
     type: img.type || 'image',
-    size: img.size || null,
+    size: img.size || 0,           // ads-spy images carry no byte size -> 0 (matches dashboard)
   };
 }
 
