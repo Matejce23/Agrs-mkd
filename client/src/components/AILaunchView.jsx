@@ -183,6 +183,7 @@ export default function AILaunchView() {
                 {customGeo.length ? `${customGeo.length} countries — edit` : 'No countries — click to build'}
               </button>
             )}
+          </div>
           <div style={field}><label style={lbl}>Last X days</label><input style={inp} type="number" min="1" value={p.lastDays} onChange={(e) => set('lastDays', e.target.value)} /></div>
           <div style={field}><label style={lbl}>Days active (min–max)</label>
             <div style={{ display: 'flex', gap: 6 }}>
