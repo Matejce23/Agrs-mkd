@@ -95,26 +95,28 @@ export function buildFixCreative(image, verdict = {}, idx = 0, opts = {}) {
 // introText key is filled from the UI Intro text field, every image pass).
 export function buildAiCreative(image, idx = 0, opts = {}) {
   const intro = opts.introText || '';
-  const instructions = (opts.instructions && opts.instructions.trim()) || DEFAULT_AI_CREATIVE_INSTRUCTIONS;
+  // Respect an EXPLICITLY empty instructions string (user cleared the popup) — only fall
+  // back to the default block when no value was supplied at all. The UI/route already
+  // hands the user the default text, so blanking it here means "send no instructions".
+  const instructions = (opts.instructions != null) ? opts.instructions : DEFAULT_AI_CREATIVE_INSTRUCTIONS;
+  // Shape matched 1:1 to the dashboard's WORKING AI-reference creative:
+  //  - NO per-creative textSource (it lives only at creativeSettings level)
+  //  - referenceFile is null inside the creative (the reference lives in the top-level
+  //    creativeSettings.referenceFile); the launch branch fills per-creative refs only
+  //    when there are MULTIPLE images, to map 1 image -> 1 creative.
+  //  - alignment / aspectRatio / textStyle are all null.
+  // Only introText + instructions carry our content.
   return {
     id: `creative-${idx + 1}`,
-    person: null, alignment: 'center', colorMode: null, fontStyle: null,
-    introText: intro,
-    textStyle: intro ? 'intro' : null,
-    aspectRatio: opts.aspectRatio || '1:1', backgroundColor: null, graphicType: null,
+    person: null, alignment: null, colorMode: null, fontStyle: null,
+    introText: intro || null,
+    textStyle: null,
+    aspectRatio: null, backgroundColor: null, graphicType: null,
     templateMode: 'reference', selectedLayout: null,
-    // Per the API docs, a variation (this creative) OVERRIDES the parent's textSource,
-    // and the field default is "keyword" — so without this the image regenerates text
-    // from the main keyword. Set it on EVERY creative next to templateMode.
-    textSource: 'reference',
     customTemplateId: null, customTemplateName: null, customTemplatePreview: null, designElements: null,
     selectedTextColors: [], selectedBackgroundColors: [],
     instructions,
-    // Full file object (NOT a bare {url}) so the engine resolves the reference and
-    // doesn't fall back to the main keyword. Matches the dashboard's working payload:
-    // top-level creativeSettings.referenceFile is the primary; each creative carries
-    // its own full object so multi-image launches map 1 image -> 1 reference.
-    referenceFile: topReference(image),
+    referenceFile: null,
   };
 }
 
@@ -169,10 +171,14 @@ export function buildLaunchPayload(spec, opts = {}) {
   let imageModel = aiGen.imageModel;
   if (generalAi) {
     creativeMode = 'ai';
-    creatives = (spec.images || []).map((img, i) => buildAiCreative(img, i, { instructions: opts.creativeInstructions, introText: opts.introText, aspectRatio: opts.aspectRatio }));
-    manualFiles = spec.images || [];                      // reference image(s) — NOT empty in AI-reference mode
-    topReferenceFile = topReference((spec.images || [])[0]);
-    textSource = 'reference';                             // keep the reference image's content (stops main-keyword fallback)
+    const imgs = spec.images || [];
+    creatives = imgs.map((img, i) => buildAiCreative(img, i, { instructions: opts.creativeInstructions, introText: opts.introText }));
+    // 1 image  -> the lone creative uses the top-level referenceFile (per-creative null).
+    // 2+ images -> each creative carries its own full reference so they map 1 image -> 1 creative.
+    if (creatives.length > 1) creatives.forEach((c, i) => { c.referenceFile = topReference(imgs[i]); });
+    manualFiles = imgs;                                   // reference image(s)
+    topReferenceFile = topReference(imgs[0]);             // top-level reference (primary)
+    textSource = 'reference';                             // ONLY at creativeSettings level (matches the working payload)
     // imageModel stays gpt-image-2-low (our fixed default) — unchanged.
   } else if (hasFix) {
     creativeMode = 'ai';

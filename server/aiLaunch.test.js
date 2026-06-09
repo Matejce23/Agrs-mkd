@@ -138,20 +138,27 @@ test('buildFixCreative violation WITH existing intro -> remove only, no intro ad
   assert.equal(fc.introText, '');
 });
 
-test('buildAiCreative: reference mode, custom instructions, intro always applied', () => {
+test('buildAiCreative: reference mode (1:1 with working payload) — null ref/aspect/textStyle, keeps instructions+intro', () => {
   const fc = buildAiCreative({ URL: 'https://g/a.jpg' }, 0, { instructions: 'recolor it', introText: 'Read more about' });
   assert.equal(fc.templateMode, 'reference');
-  assert.equal(fc.referenceFile.url, 'https://g/a.jpg');
+  assert.equal(fc.referenceFile, null);          // reference lives at top-level creativeSettings.referenceFile
+  assert.equal(fc.textSource, undefined);        // no per-creative textSource
   assert.equal(fc.instructions, 'recolor it');
   assert.equal(fc.introText, 'Read more about');
-  assert.equal(fc.textStyle, 'intro');
-  assert.equal(fc.aspectRatio, '1:1');
+  assert.equal(fc.textStyle, null);
+  assert.equal(fc.aspectRatio, null);
+  assert.equal(fc.alignment, null);
 });
 
-test('buildAiCreative: empty instructions -> falls back to default block', () => {
-  const fc = buildAiCreative({ URL: 'u' }, 1, { instructions: '   ', introText: '' });
-  assert.match(fc.instructions, /Strictly Prohibited no exceptions/);   // default block
-  assert.equal(fc.introText, '');
+test('buildAiCreative: no instructions supplied -> default block; explicit empty -> empty; empty intro -> null', () => {
+  // nothing supplied -> default block still applied (route/UI also provide it)
+  const def = buildAiCreative({ URL: 'u' }, 1, {});
+  assert.match(def.instructions, /Strictly Prohibited no exceptions/);
+  // explicitly cleared by the user -> sent as empty (no forced default), intro null
+  const empty = buildAiCreative({ URL: 'u' }, 1, { instructions: '', introText: '' });
+  assert.equal(empty.instructions, '');
+  assert.equal(empty.introText, null);
+  assert.equal(empty.textStyle, null);
 });
 
 test('General AI mode: dashboard AI-reference shape (manualCreativeFiles + top-level referenceFile + textSource reference + gemini)', () => {
@@ -173,10 +180,12 @@ test('General AI mode: dashboard AI-reference shape (manualCreativeFiles + top-l
   assert.equal(g.creativeSettings.number, 2);
   for (const c of g.creativeSettings.creatives) {
     assert.equal(c.templateMode, 'reference');
-    assert.equal(c.textSource, 'reference');   // per-creative override (variation defaults to "keyword" otherwise)
+    assert.equal(c.textSource, undefined);     // NO per-creative textSource (matches working payload)
+    assert.equal(c.aspectRatio, null);
+    assert.equal(c.alignment, null);
+    assert.equal(c.textStyle, null);
     assert.equal(c.instructions, 'change colors');
     assert.equal(c.introText, 'Read more about');
-    assert.equal(c.aspectRatio, '9:16');
   }
   assert.deepEqual(g.creativeSettings.creatives.map((c) => c.referenceFile.url), ['https://g/1.jpg', 'https://g/2.jpg']);
 });
