@@ -16,6 +16,7 @@ import { previewBatch, launchLanguage } from './launchRunner.js';
 import { enqueueLaunch, getActiveJob } from './launchJobs.js';
 import { DEFAULT_PRESET_DATA, DEFAULT_PRESET_ID, DEFAULT_FEEDS } from './launchConfig.js';
 import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL, GEO_TEMPLATES } from './launchClassify.js';
+import { DEFAULT_AI_CREATIVE_INSTRUCTIONS } from './launchConfig.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -164,7 +165,9 @@ async function buildPresetMap({ client, user, presetMode, presetId }) {
 }
 
 async function resolveCreatives({ client, user, creativeMode, creativePresetId }) {
-  if (creativeMode !== 'ai' || !creativePresetId || !user?.skalioUserId) return [];
+  // 'general' is our synthetic reference-template option; its creatives are built
+  // per-item from the campaign images, not from a Skalio preset.
+  if (creativeMode !== 'ai' || !creativePresetId || creativePresetId === 'general' || !user?.skalioUserId) return [];
   try {
     const presets = await client.listPresets(user.skalioUserId, 'ai-creative');
     return presets.find((x) => x.id === creativePresetId)?.feeds?.creatives || [];
@@ -247,7 +250,12 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
 
     const username = req.user.sub;
     const ctx = {
-      opts: { buyer: user.buyerCode, notes: body.notes, keywordProvider: body.keywordProvider, textTemplate: body.textTemplate, creativeMode: body.creativeMode || 'manual', creatives, articleMode: body.articleMode || 'ai' },
+      opts: {
+        buyer: user.buyerCode, notes: body.notes, keywordProvider: body.keywordProvider, textTemplate: body.textTemplate,
+        creativeMode: body.creativeMode || 'manual', creatives, articleMode: body.articleMode || 'ai',
+        creativePreset: body.creativePreset, introText: body.introText, aspectRatio: body.aspectRatio,
+        creativeInstructions: body.creativeInstructions || getState(req.user.sub).settings.aiCreativeInstructions || '',
+      },
       presetFor: presetForCategory, language: launchLanguage(body.language), feeds: body.feeds || DEFAULT_FEEDS,
     };
     const hooks = {
@@ -270,6 +278,18 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     if (tg.connected && tg.chatId) { sendTelegram(tg.chatId, `🚀 Launch started: ${items.length} campaign(s)…`).catch(() => {}); }
     res.json({ started: true, total: items.length, job: getActiveJob(username) });
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+// Saved "General" AI-creative instructions, per buyer (server-side so they follow the
+// login across machines). Empty stored value -> the code default.
+app.get('/api/launch/ai-instructions', requireAuth, (req, res) => {
+  const saved = getState(req.user.sub).settings.aiCreativeInstructions;
+  res.json({ instructions: saved || DEFAULT_AI_CREATIVE_INSTRUCTIONS, isDefault: !saved });
+});
+app.put('/api/launch/ai-instructions', requireAuth, (req, res) => {
+  const instructions = typeof req.body?.instructions === 'string' ? req.body.instructions : '';
+  saveSettings(req.user.sub, { aiCreativeInstructions: instructions });
+  res.json({ ok: true });
 });
 
 // Manual article search for the per-feed card fields. Full results (no tight limit)
@@ -318,5 +338,9 @@ if (existsSync(clientDist)) {
 const PORT = process.env.PORT || 8080;
 app.listen(PORT, () => {
   console.log(`Skalio Optimizer on :${PORT} (tz ${TIMEZONE})`);
-  startScheduler();
+  // Optimizer bot disabled: this dashboard is launch-only now. The hourly scheduler
+  // no longer runs (no automatic budget/tROAS/kill writes). Set BOT_SCHEDULER=on to
+  // re-enable. The manual /api/bot/test-run endpoint still works if ever needed.
+  if (process.env.BOT_SCHEDULER === 'on') startScheduler();
+  else console.log('Optimizer bot scheduler is OFF (launch-only mode)');
 });

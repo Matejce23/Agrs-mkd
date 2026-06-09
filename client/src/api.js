@@ -51,6 +51,8 @@ export function searchArticles({ feed, search, language }) {
   const qs = new URLSearchParams({ feed, search: search || '', language: language || 'English' });
   return req(`/api/launch/articles/search?${qs.toString()}`);
 }
+export function getAiInstructions() { return req('/api/launch/ai-instructions'); }
+export function saveAiInstructions(instructions) { return req('/api/launch/ai-instructions', { method: 'PUT', body: JSON.stringify({ instructions }) }); }
 
 export function getSettings() { return req('/api/settings'); }
 export function putSettings(settings) { return req('/api/settings', { method: 'PUT', body: JSON.stringify(settings) }); }

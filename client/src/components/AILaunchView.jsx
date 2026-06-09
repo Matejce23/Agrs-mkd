@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, launchRun, getLaunchLog, getActiveJob, clearDedupe, searchArticles } from '../api.js';
+import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, launchRun, getLaunchLog, getActiveJob, clearDedupe, searchArticles, getAiInstructions, saveAiInstructions } from '../api.js';
 import { countryName, GEO_TEMPLATE_LABELS } from '../countries.js';
 
 const FEED_LABEL = { predicto: 'Predicto', mine: 'Mine', frontstory: 'FrontStory', mobitech: 'Mobitech', singular: 'Singular', tonic: 'Tonic' };
@@ -59,7 +59,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: true, concurrency: 4, articleMode: 'ai' });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: 'general', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: true, concurrency: 4, articleMode: 'ai', aspectRatio: '1:1' });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -73,6 +73,10 @@ export default function AILaunchView() {
   const [customGeo, setCustomGeo] = useState([]);      // array of country codes
   const [geoOpen, setGeoOpen] = useState(false);       // popup visible
   const [geoSearch, setGeoSearch] = useState('');
+  // General AI-creative instructions (server-side per buyer)
+  const [aiInstr, setAiInstr] = useState('');
+  const [aiInstrOpen, setAiInstrOpen] = useState(false);
+  const [aiInstrSaving, setAiInstrSaving] = useState(false);
 
   // Poll the active background launch job every 5s — resumes automatically on refresh.
   useEffect(() => {
@@ -90,6 +94,7 @@ export default function AILaunchView() {
       try { const o = await getLaunchOptions(); setOpts(o); } catch (e) { setErr(e.message); }  // default feedProvider '' = All
       try { setPresets((await getLaunchPresets()).presets || []); } catch { /* */ }
       try { setCreativePresets((await getLaunchCreativePresets()).presets || []); } catch { /* */ }
+      try { setAiInstr((await getAiInstructions()).instructions || ''); } catch { /* */ }
       loadLog();
     })();
   }, []);
@@ -103,6 +108,10 @@ export default function AILaunchView() {
     customGeo: p.geoMode === 'custom' ? customGeo : undefined,
     keywordProvider: p.keywordProvider, textTemplate: p.textTemplate, scanImages: p.scanImages,
     articleMode: p.articleMode,
+    creativeMode: p.creativeMode,
+    creativePreset: p.creativeMode === 'ai' ? p.creativePresetId : undefined,
+    creativeInstructions: (p.creativeMode === 'ai' && p.creativePresetId === 'general') ? aiInstr : undefined,
+    aspectRatio: p.aspectRatio,
   });
 
   // ---- Custom geo builder helpers ----
@@ -249,6 +258,15 @@ export default function AILaunchView() {
             </select></div>
           <div style={field}><label style={lbl}>Creative</label>
             <select style={sel} value={p.creativeMode} onChange={(e) => set('creativeMode', e.target.value)}><option value="manual">Competitor image (1:1)</option><option value="ai">AI-generated</option></select></div>
+          <div style={field}><label style={lbl}>Aspect ratio (AI image)</label>
+            <select style={sel} value={p.aspectRatio} onChange={(e) => set('aspectRatio', e.target.value)} title="Aspect ratio for gpt-image creatives (AI / fixed images)">
+              <option value="1:1">1:1 (square)</option>
+              <option value="2:3">2:3</option>
+              <option value="9:16">9:16</option>
+              <option value="16:9">16:9</option>
+              <option value="3:4">3:4</option>
+              <option value="4:3">4:3</option>
+            </select></div>
           <div style={field}><label style={lbl}>AI keywords</label>
             <select style={sel} value={p.keywordProvider} onChange={(e) => set('keywordProvider', e.target.value)}>
               <option value="openai">ChatGPT</option>
@@ -280,9 +298,14 @@ export default function AILaunchView() {
           {p.creativeMode === 'ai' && (
             <div style={field}><label style={lbl}>Creative preset</label>
               <select style={sel} value={p.creativePresetId} onChange={(e) => set('creativePresetId', e.target.value)}>
-                <option value="">Select preset…</option>
+                <option value="general">General (reference + instructions)</option>
                 {creativePresets.map((cp) => <option key={cp.id} value={cp.id}>{cp.name}</option>)}
-              </select></div>
+              </select>
+              {p.creativePresetId === 'general' && (
+                <button type="button" onClick={() => setAiInstrOpen(true)} title="Edit the gpt-image instructions sent with every creative"
+                  style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left' }}>Instructions — edit</button>
+              )}
+            </div>
           )}
         </div>
         {opts.presetCoverage && p.presetSel === 'auto' && (
@@ -550,6 +573,27 @@ export default function AILaunchView() {
 
             <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
               <button className="btn primary" onClick={() => setGeoOpen(false)} style={{ marginLeft: 'auto' }}>Done ({customGeo.length})</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {aiInstrOpen && (
+        <div onClick={() => setAiInstrOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', borderRadius: 12, padding: 20, maxWidth: 820, width: '100%', maxHeight: '90vh', overflow: 'auto', border: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
+              <div>
+                <div style={{ fontSize: 16, fontWeight: 600 }}>AI creative instructions (General)</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>Sent in the gpt-image instructions key with every reference creative. Saved to your account.</div>
+              </div>
+              <button onClick={() => setAiInstrOpen(false)} style={{ marginLeft: 'auto', border: 'none', background: 'var(--surface-2)', borderRadius: 8, width: 32, height: 32, cursor: 'pointer', fontSize: 17 }}>×</button>
+            </div>
+            <textarea value={aiInstr} onChange={(e) => setAiInstr(e.target.value)} rows={20}
+              style={{ width: '100%', boxSizing: 'border-box', fontSize: 13, lineHeight: 1.5, padding: '12px 14px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-2)', color: 'inherit', fontFamily: 'inherit', resize: 'vertical' }} />
+            <div style={{ display: 'flex', gap: 10, marginTop: 14, alignItems: 'center' }}>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{aiInstr.length} chars</span>
+              <button className="btn primary" disabled={aiInstrSaving} onClick={async () => { setAiInstrSaving(true); try { await saveAiInstructions(aiInstr); setAiInstrOpen(false); } catch (e) { setErr(e.message); } finally { setAiInstrSaving(false); } }}
+                style={{ marginLeft: 'auto' }}>{aiInstrSaving ? 'Saving…' : 'Save'}</button>
             </div>
           </div>
         </div>

@@ -1,15 +1,8 @@
 import React from 'react';
 
 const NAV = [
-  { id: 'suggestions', label: 'Suggestions', ico: '💡' },
-  {
-    id: 'bot', label: 'Optimization bot', ico: '🤖', defaultChild: 'bot-rules',
-    children: [
-      { id: 'bot-rules', label: 'Rules' },
-      { id: 'bot-settings', label: 'Settings' },
-    ],
-  },
   { id: 'launch', label: 'AI launch', ico: '🚀' },
+  { id: 'bot-settings', label: 'Settings', ico: '⚙️' },
 ];
 
 export default function Sidebar({ page, setPage, user, theme, toggleTheme, onLogout }) {

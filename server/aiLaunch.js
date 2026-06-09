@@ -4,7 +4,7 @@
 
 import {
   DEFAULT_FEEDS, DEFAULT_FEED_SETUP, DEFAULT_PRESET_ID, DEFAULT_PRESET_DATA,
-  DEFAULT_AI_GEN, DEFAULT_NOTES, DEFAULT_ARTICLE_SUFFIX,
+  DEFAULT_AI_GEN, DEFAULT_NOTES, DEFAULT_ARTICLE_SUFFIX, DEFAULT_AI_CREATIVE_INSTRUCTIONS,
 } from './launchConfig.js';
 
 export function parseGeo(geo) {
@@ -67,11 +67,32 @@ export function buildFixCreative(image, verdict = {}, idx = 0, opts = {}) {
     person: null, alignment: 'center', colorMode: null, fontStyle: null,
     introText: needsIntro ? intro : '',
     textStyle: needsIntro ? 'intro' : null,
-    aspectRatio: '1:1', backgroundColor: null, graphicType: null,
+    aspectRatio: opts.aspectRatio || '1:1', backgroundColor: null, graphicType: null,
     templateMode: 'reference', selectedLayout: null,    // use the image as reference, don't regen from keyword
     customTemplateId: null, customTemplateName: null, customTemplatePreview: null, designElements: null,
     selectedTextColors: [], selectedBackgroundColors: [],
     instructions: parts.join(' '),
+    referenceFile: { url: image.URL },
+  };
+}
+
+// "General" AI-creative: the competitor image is the REFERENCE, gpt-image-2-low
+// regenerates it under the user's saved instructions (recolor, strip logos/arrows,
+// fix compliance words, no nudity, etc.). The intro line is ALWAYS applied (the
+// introText key is filled from the UI Intro text field, every image pass).
+export function buildAiCreative(image, idx = 0, opts = {}) {
+  const intro = opts.introText || '';
+  const instructions = (opts.instructions && opts.instructions.trim()) || DEFAULT_AI_CREATIVE_INSTRUCTIONS;
+  return {
+    id: `creative-${idx + 1}`,
+    person: null, alignment: 'center', colorMode: null, fontStyle: null,
+    introText: intro,
+    textStyle: intro ? 'intro' : null,
+    aspectRatio: opts.aspectRatio || '1:1', backgroundColor: null, graphicType: null,
+    templateMode: 'reference', selectedLayout: null,
+    customTemplateId: null, customTemplateName: null, customTemplatePreview: null, designElements: null,
+    selectedTextColors: [], selectedBackgroundColors: [],
+    instructions,
     referenceFile: { url: image.URL },
   };
 }
@@ -111,12 +132,26 @@ export function buildLaunchPayload(spec, opts = {}) {
     : [];
   const articleSuffix = opts.articleSuffix ?? DEFAULT_ARTICLE_SUFFIX;
   const articleKeyword = manualArticle ? spec.keyword : `${spec.keyword}${articleSuffix}`;
+  // "General" AI-creative template: ALL competitor images become gpt-image-2-low
+  // reference creatives under the saved instructions + intro text (no 1:1, no manual files).
+  const generalAi = opts.creativeMode === 'ai' && opts.creativePreset === 'general';
   const fixCreatives = spec.fixCreatives || [];
   const hasFix = fixCreatives.length > 0;
-  const creativeMode = hasFix ? 'ai' : (opts.creativeMode || 'manual');
-  // compliant images stay as manual files in both 'manual' mode and the hybrid fix mode
-  const manualFiles = (creativeMode === 'manual' || hasFix) ? (spec.images || []) : [];
-  const creatives = hasFix ? fixCreatives : (opts.creatives || []);
+  let creativeMode, manualFiles, creatives;
+  if (generalAi) {
+    creativeMode = 'ai';
+    creatives = (spec.images || []).map((img, i) => buildAiCreative(img, i, { instructions: opts.creativeInstructions, introText: opts.introText, aspectRatio: opts.aspectRatio }));
+    manualFiles = [];
+  } else if (hasFix) {
+    creativeMode = 'ai';
+    creatives = fixCreatives;
+    manualFiles = spec.images || [];   // compliant images stay as-is alongside the fixes
+  } else {
+    creativeMode = opts.creativeMode || 'manual';
+    manualFiles = creativeMode === 'manual' ? (spec.images || []) : [];
+    creatives = opts.creatives || [];
+  }
+  const aiCreativeCount = (generalAi || hasFix) ? (creatives.length || 1) : 1;
   const aiGen = { ...DEFAULT_AI_GEN, ...(opts.aiGen || {}) };
 
   // Keyword AI provider: ChatGPT (openai) | gemini | claude.
@@ -169,7 +204,7 @@ export function buildLaunchPayload(spec, opts = {}) {
         creatives,
         languages: [language],
         imageModel: aiGen.imageModel,
-        number: hasFix ? fixCreatives.length : 1,
+        number: aiCreativeCount,
       },
     },
   };

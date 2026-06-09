@@ -3,7 +3,10 @@
 // Budgets in the Skalio API are in CENTS (1300 = $13, 500 = $5). This client converts:
 // reads return dollars; writes accept dollars and send cents.
 
+import { acquireRate } from './rateLimiter.js';
+
 const BASE = process.env.SKALIO_BASE_URL || 'https://skalio-487118111089.europe-west1.run.app';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const METRICS = [
   'budget', 'bid_strategy', 'cost', 'revenue', 'net_profit', 'roi', 'rpc', 'cpa',
@@ -28,17 +31,32 @@ export class SkalioClient {
     };
   }
 
-  async #req(path, { method = 'GET', body } = {}) {
-    const res = await fetch(`${BASE}${path}`, {
-      method,
-      headers: this.headers(),
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`Skalio ${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
+  // category: 'read' (120/min) | 'write' (20/min) | 'ai' (3/min). We self-throttle
+  // per the token's bucket BEFORE sending, and still honor a server 429 + Retry-After
+  // as a safety net (waits the header delay and retries, up to a few times).
+  async #req(path, { method = 'GET', body, category = 'read' } = {}) {
+    await acquireRate(this.token, category);
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(`${BASE}${path}`, {
+        method,
+        headers: this.headers(),
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (res.status === 429 && attempt < 5) {
+        const ra = Number(res.headers.get('retry-after'));
+        const waitMs = (Number.isFinite(ra) && ra > 0 ? ra : Math.min(60, 2 ** attempt)) * 1000;
+        await sleep(waitMs);
+        continue;
+      }
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        const err = new Error(`Skalio ${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
+        err.status = res.status;
+        err.rateLimited = res.status === 429;
+        throw err;
+      }
+      return res.json();
     }
-    return res.json();
   }
 
   // Validate/decode the stored token. Returns { Username, Email, exp, ... }.
@@ -89,14 +107,14 @@ export class SkalioClient {
   // ---- WRITES (used in Phase 2) ----
   async updateBudget({ adSetId, budgetDollars }) {
     return this.#req('/api/facebook/adSet/update', {
-      method: 'PUT',
+      method: 'PUT', category: 'write',
       body: { adSetId, daily_budget: Math.round(budgetDollars * 100), Draft: false, publish: true },
     });
   }
 
   async updateTargetRoas({ adSetId, targetRoas }) {
     return this.#req('/api/facebook/adSet/update', {
-      method: 'PUT',
+      method: 'PUT', category: 'write',
       body: {
         adSetId, bidStrategy: 'LOWEST_COST_WITH_MIN_ROAS',
         targetRoas, optimizationGoal: 'VALUE', Draft: false, publish: true,
@@ -106,7 +124,7 @@ export class SkalioClient {
 
   async setCampaignStatus({ campaignId, status }) {
     return this.#req('/api/facebook/campaign/update', {
-      method: 'PUT',
+      method: 'PUT', category: 'write',
       body: { campaignId, status, Draft: false, publish: true },
     });
   }
@@ -152,7 +170,7 @@ export class SkalioClient {
   }
 
   async createAICampaign(body) {
-    return this.#req('/api/ai-campaign/createAIcampaign', { method: 'POST', body });
+    return this.#req('/api/ai-campaign/createAIcampaign', { method: 'POST', body, category: 'ai' });
   }
 
   // ---- MANUAL ARTICLE LOOKUP ----

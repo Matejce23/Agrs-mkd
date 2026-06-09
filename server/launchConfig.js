@@ -48,6 +48,23 @@ export const DEFAULT_AI_GEN = {
   imageModel: 'gpt-image-2-low',
 };
 
+// Default instructions for the "General" AI-creative template (reference image +
+// gpt-image-2-low). Editable + saved per buyer; this is the fallback when none saved.
+export const DEFAULT_AI_CREATIVE_INSTRUCTIONS = `change colors, fonts and make sure there is no brand logos,arrows,any kind of signs, also if you see: jobs word change it to careers and job -> career.
+
+Filter For No Compliance words This Are Strictly Restricted no matter in which context used.Here is The list:
+funded,fully funded,instant,pricing,apporoved,now,right now, government,covered,buy,sell,shop,deals,cash,money,,instant,free,paid,budget,cheap,today,now,near you,near your area,in your city,in your area,in your place,bad credit,low credit,guarantee,immediately,action now,action,future,fully funded,funded,funding,best,most,top,greatest,perfect,amazing,claim now,only today,close,near,no deposit,no down payment,limited offers,get yours,register inside,claim it,dont miss,start training,apply,get now,sign up,buy now,debt,jobs,job,wages,wage,hours,openings,for sale,Money,Cash,Best,Free,Quick,Today,Fast,Only,Paid,Limited,Enhanced,Guaranteed,Tomorrow,Near Me,Near Your,In you Area,Deals,Clearence,Top,Immediately,Price,Cost,Amazon,Apple,Google,Microsoft,Macy's,Gucci,Rolex,Low Rent.These are not allowed by them or in sentence in no shape or form.Strictly Prohibited no exceptions.
+
+AVOID: Nudity, naked bodies, exposed skin, bare chest, bare back, bare shoulders,
+exposed legs, lingerie, underwear, bikini, swimwear, suggestive poses, implied nudity,
+silhouettes suggesting nakedness, sexual organs, genitalia, breasts, buttocks,
+cleavage, sexualization of body parts, fetish wear, wet skin implying nudity,
+translucent clothing on bare skin, anatomical overlays on sexual organs,
+erotic lighting on skin, intimate body zones, groin area, pelvic region.
+ENFORCE: Fully clothed models, professional attire, medical/cleanroom clothing,
+long sleeves, high necklines, full coverage clothing,family-friendly G-rated content,
+Facebook ad policy compliance,focus on product packaging rather than body application.`;
+
 // Strategy tag baked into the campaign name (notes).
 export const DEFAULT_NOTES = 'p-rsc-en-troas100-kw-gpt';
 // Suffix appended to the harvested keyword for the article keyword (UI appended " guide").

@@ -1,0 +1,64 @@
+// Per-token Skalio rate limiter. The API caps requests PER TOKEN per minute:
+//   reads 120/min, writes 20/min, AI (createAIcampaign) 3/min.
+// We keep one token-bucket per (token, category) so each buyer's own limits are
+// tracked independently. Buckets allow a burst up to the per-minute limit, then
+// refill steadily — so a preview can fire its reads quickly until the cap, and AI
+// launches are paced to ~1 every 20s. Limits are env-overridable for tuning/tests.
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export const RATE_LIMITS = {
+  read: Number(process.env.SKALIO_READ_PER_MIN || 120),
+  write: Number(process.env.SKALIO_WRITE_PER_MIN || 20),
+  ai: Number(process.env.SKALIO_AI_PER_MIN || 3),
+};
+
+// Token bucket. capacity = burst (the per-minute limit); refills at limit/windowMs.
+// Acquisitions are serialized through a promise chain so the token math never races
+// under concurrency (the launch pool fires many at once).
+class Bucket {
+  constructor(limit, windowMs = 60000) {
+    this.capacity = Math.max(1, limit);
+    this.ratePerMs = this.capacity / windowMs;   // tokens regained per ms
+    this.tokens = this.capacity;
+    this.last = Date.now();
+    this.chain = Promise.resolve();
+  }
+
+  acquire() {
+    // serialize so concurrent callers don't double-spend the same token
+    const next = this.chain.then(() => this.#take());
+    this.chain = next.catch(() => {});
+    return next;
+  }
+
+  async #take() {
+    for (;;) {
+      const now = Date.now();
+      this.tokens = Math.min(this.capacity, this.tokens + (now - this.last) * this.ratePerMs);
+      this.last = now;
+      if (this.tokens >= 1) { this.tokens -= 1; return; }
+      const waitMs = Math.ceil((1 - this.tokens) / this.ratePerMs);
+      await sleep(waitMs);
+    }
+  }
+}
+
+const buckets = new Map();   // `${token}:${category}` -> Bucket
+
+function bucketFor(token, category) {
+  const cat = RATE_LIMITS[category] != null ? category : 'read';
+  const key = `${token || 'anon'}:${cat}`;
+  let b = buckets.get(key);
+  if (!b) { b = new Bucket(RATE_LIMITS[cat]); buckets.set(key, b); }
+  return b;
+}
+
+// Block until a slot is free for this token + category ('read' | 'write' | 'ai').
+export function acquireRate(token, category = 'read') {
+  return bucketFor(token, category).acquire();
+}
+
+// Test helpers
+export function _resetBuckets() { buckets.clear(); }
+export const _Bucket = Bucket;

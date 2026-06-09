@@ -129,7 +129,7 @@ export async function collectTargets(client, params, ctx = {}) {
           const introOnly = !!(v && v.compliant);
           stats.imageFixed++;
           if (!introOnly && v?.reasons?.[0]) reasons.push(v.reasons[0]);
-          fixCreatives.push(buildFixCreative(images[i], v, fixCreatives.length, { introText: params.introText, introOnly }));
+          fixCreatives.push(buildFixCreative(images[i], v, fixCreatives.length, { introText: params.introText, introOnly, aspectRatio: params.aspectRatio }));
           imageReview.push({ url, status: 'fix', reason: introOnly ? 'add intro text' : (v?.reasons?.[0] || 'non-compliant') });
         });
         if (!kept.length && !fixCreatives.length) {
@@ -217,6 +217,8 @@ export async function launchOne(client, item, ctx) {
     keywordProvider: ctx.opts.keywordProvider, textTemplate: ctx.opts.textTemplate,
     presetId: preset.presetId, presetData: preset.presetData,
     creativeMode: ctx.opts.creativeMode || 'manual', creatives: ctx.opts.creatives || [],
+    creativePreset: ctx.opts.creativePreset, creativeInstructions: ctx.opts.creativeInstructions, introText: ctx.opts.introText,
+    aspectRatio: ctx.opts.aspectRatio,
     articleMode: ctx.opts.articleMode || 'ai',
   });
   // Skalio drops some connections under load ("fetch failed"); retry transient failures.

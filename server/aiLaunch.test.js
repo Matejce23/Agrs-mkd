@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative } from './aiLaunch.js';
+import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative, buildAiCreative } from './aiLaunch.js';
 
 const mkAd = (id, img) => ({ id, media_url_gcs: `["${img}"]`, page_name: 'Page', description: 'H', texts: 'T', geo: 'US, CA' });
 
@@ -136,6 +136,43 @@ test('buildFixCreative violation WITH existing intro -> remove only, no intro ad
   assert.match(fc.instructions, /Fix only: remove the word free/);
   assert.doesNotMatch(fc.instructions, /Add a small intro line/);
   assert.equal(fc.introText, '');
+});
+
+test('buildAiCreative: reference mode, custom instructions, intro always applied', () => {
+  const fc = buildAiCreative({ URL: 'https://g/a.jpg' }, 0, { instructions: 'recolor it', introText: 'Read more about' });
+  assert.equal(fc.templateMode, 'reference');
+  assert.equal(fc.referenceFile.url, 'https://g/a.jpg');
+  assert.equal(fc.instructions, 'recolor it');
+  assert.equal(fc.introText, 'Read more about');
+  assert.equal(fc.textStyle, 'intro');
+  assert.equal(fc.aspectRatio, '1:1');
+});
+
+test('buildAiCreative: empty instructions -> falls back to default block', () => {
+  const fc = buildAiCreative({ URL: 'u' }, 1, { instructions: '   ', introText: '' });
+  assert.match(fc.instructions, /Strictly Prohibited no exceptions/);   // default block
+  assert.equal(fc.introText, '');
+});
+
+test('General AI mode: both images become reference creatives, no manual files', () => {
+  const spec = {
+    keyword: 'Police Impound Suvs', countries: ['US'], headline: 'H', primaryText: 'T',
+    images: [{ id: 'i1', URL: 'https://g/1.jpg' }, { id: 'i2', URL: 'https://g/2.jpg' }],
+  };
+  const p = buildLaunchPayload(spec, { buyer: 'mat', creativeMode: 'ai', creativePreset: 'general', creativeInstructions: 'change colors', introText: 'Read more about', aspectRatio: '9:16' });
+  const g = p.aiGenerationSettings;
+  assert.equal(g.creativeMode, 'ai');
+  assert.deepEqual(g.manualCreativeFiles, []);                 // no 1:1 images
+  assert.equal(g.creativeSettings.creatives.length, 2);        // both images -> creatives
+  assert.equal(g.creativeSettings.number, 2);
+  assert.equal(g.creativeSettings.imageModel, 'gpt-image-2-low');
+  for (const c of g.creativeSettings.creatives) {
+    assert.equal(c.templateMode, 'reference');
+    assert.equal(c.instructions, 'change colors');
+    assert.equal(c.introText, 'Read more about');
+    assert.equal(c.aspectRatio, '9:16');
+  }
+  assert.deepEqual(g.creativeSettings.creatives.map((c) => c.referenceFile.url), ['https://g/1.jpg', 'https://g/2.jpg']);
 });
 
 test('uses provided preset data', () => {

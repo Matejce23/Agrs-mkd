@@ -20,6 +20,9 @@ const DEFAULT_SETTINGS = {
   // [14] => 09:14, 10:14, 11:14 ... (Europe/Skopje). This is only WHEN it runs;
   // it always follows the current rules.
   schedule: { minutes: [14], timezone: 'Europe/Skopje' },
+  // Saved instructions for the "General" AI-creative template (per buyer). '' = use
+  // the code default (DEFAULT_AI_CREATIVE_INSTRUCTIONS).
+  aiCreativeInstructions: '',
 };
 
 function pathFor(username) { return join(STATE_DIR, `${username}.json`); }
@@ -59,6 +62,7 @@ export function getState(username) {
       settings: {
         telegram: { ...d.settings.telegram, ...(s.settings?.telegram || {}) },
         schedule: { ...d.settings.schedule, ...(s.settings?.schedule || {}) },
+        aiCreativeInstructions: s.settings?.aiCreativeInstructions ?? d.settings.aiCreativeInstructions,
       },
       campaignState: s.campaignState || {},
       log: Array.isArray(s.log) ? s.log : [],
@@ -81,6 +85,7 @@ export function saveSettings(username, settings) {
   s.settings = {
     telegram: { ...s.settings.telegram, ...(settings.telegram || {}) },
     schedule: { ...s.settings.schedule, ...(settings.schedule || {}) },
+    aiCreativeInstructions: settings.aiCreativeInstructions ?? s.settings.aiCreativeInstructions,
   };
   return write(username, s);
 }
