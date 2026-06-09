@@ -256,31 +256,32 @@ export default function AILaunchView() {
               </div>
             </div>
           )}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(184px, 1fr))', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(276px, 1fr))', gap: 15 }}>
             {items.map((it, i) => {
               const [label, bg, fg] = CAT[it.category] || CAT.none;
               return (
-                <div key={i} style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', background: 'var(--surface)', position: 'relative' }}>
-                  <button onClick={() => removeItem(i)} aria-label="Remove" style={{ position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.55)', color: '#fff', cursor: 'pointer', fontSize: 13, lineHeight: '22px', padding: 0 }}>×</button>
-                  {it.fixedCount > 0 && <span style={{ position: 'absolute', top: 6, left: 6, fontSize: 10, padding: '2px 7px', borderRadius: 999, background: 'rgba(180,120,0,0.85)', color: '#fff' }}>fixing {it.fixedCount}</span>}
+                <div key={i} style={{ border: '1px solid var(--border)', borderRadius: 14, overflow: 'hidden', background: 'var(--surface)', position: 'relative' }}>
+                  <button onClick={() => removeItem(i)} aria-label="Remove" style={{ position: 'absolute', top: 9, right: 9, width: 30, height: 30, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.55)', color: '#fff', cursor: 'pointer', fontSize: 17, lineHeight: '30px', padding: 0 }}>×</button>
+                  {it.fixedCount > 0 && <span style={{ position: 'absolute', top: 9, left: 9, fontSize: 12, padding: '3px 10px', borderRadius: 999, background: 'rgba(180,120,0,0.85)', color: '#fff' }}>fixing {it.fixedCount}</span>}
                   {(it.images?.[0]?.URL || it.fixCreatives?.[0]?.referenceFile?.url)
-                    ? <img src={it.images?.[0]?.URL || it.fixCreatives[0].referenceFile.url} alt="" onClick={() => setModalIndex(i)} title="Click to preview all images" style={{ width: '100%', height: 120, objectFit: 'cover', display: 'block', cursor: 'zoom-in' }} />
-                    : <div style={{ width: '100%', height: 120, background: 'var(--surface-2)' }} />}
-                  <div style={{ padding: '8px 10px' }}>
+                    ? <img src={it.images?.[0]?.URL || it.fixCreatives[0].referenceFile.url} alt="" onClick={() => setModalIndex(i)} title="Click to preview all images" style={{ width: '100%', height: 180, objectFit: 'cover', display: 'block', cursor: 'zoom-in' }} />
+                    : <div style={{ width: '100%', height: 180, background: 'var(--surface-2)' }} />}
+                  <div style={{ padding: '12px 14px' }}>
+                    <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Main keyword</label>
                     <textarea value={it.keyword} onChange={(e) => updateItem(i, { keyword: e.target.value })} title="Edit main keyword" rows={2}
-                      style={{ width: '100%', fontSize: 12.5, fontWeight: 500, padding: '5px 7px', border: '1px solid var(--border)', borderRadius: 5, background: 'var(--surface-2)', color: 'inherit', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.35 }} />
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+                      style={{ width: '100%', fontSize: 15, fontWeight: 500, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 7, background: 'var(--surface-2)', color: 'inherit', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.4 }} />
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 9, flexWrap: 'wrap' }}>
                       <select value={it.category} onChange={(e) => updateItem(i, { category: e.target.value })} title="Special category"
-                        style={{ fontSize: 10.5, padding: '2px 4px', borderRadius: 6, background: bg, color: fg, border: 'none', cursor: 'pointer' }}>
+                        style={{ fontSize: 12.5, padding: '4px 7px', borderRadius: 7, background: bg, color: fg, border: 'none', cursor: 'pointer' }}>
                         <option value="none">No special</option>
                         <option value="credit">Credit</option>
                         <option value="employment">Employment</option>
                         <option value="housing">Housing</option>
                       </select>
-                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{it.competitors} ads · {it.imageCount} img{it.fixedCount > 0 ? ` (${it.fixedCount} fix)` : ''}</span>
+                      <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{it.competitors} ads · {it.imageCount} img{it.fixedCount > 0 ? ` (${it.fixedCount} fix)` : ''}</span>
                     </div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.geo?.length ? it.geo.slice(0, 6).join(', ') : 'no geo'}</div>
-                    {it.fixedCount > 0 && <div onClick={() => setModalIndex(i)} style={{ fontSize: 11, color: '#c98a00', marginTop: 4, cursor: 'pointer', textDecoration: 'underline' }}>⚠ {it.fixedCount} image{it.fixedCount > 1 ? 's' : ''} need fixing</div>}
+                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 7, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.geo?.length ? it.geo.slice(0, 6).join(', ') : 'no geo'}</div>
+                    {it.fixedCount > 0 && <div onClick={() => setModalIndex(i)} style={{ fontSize: 12.5, color: '#c98a00', marginTop: 7, cursor: 'pointer', textDecoration: 'underline' }}>⚠ {it.fixedCount} image{it.fixedCount > 1 ? 's' : ''} need fixing</div>}
                   </div>
                 </div>
               );
