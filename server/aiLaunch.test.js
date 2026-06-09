@@ -173,6 +173,7 @@ test('General AI mode: dashboard AI-reference shape (manualCreativeFiles + top-l
   assert.equal(g.creativeSettings.number, 2);
   for (const c of g.creativeSettings.creatives) {
     assert.equal(c.templateMode, 'reference');
+    assert.equal(c.textSource, 'reference');   // per-creative override (variation defaults to "keyword" otherwise)
     assert.equal(c.instructions, 'change colors');
     assert.equal(c.introText, 'Read more about');
     assert.equal(c.aspectRatio, '9:16');

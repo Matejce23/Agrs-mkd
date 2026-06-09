@@ -6,6 +6,9 @@
 import { acquireRate } from './rateLimiter.js';
 
 const BASE = process.env.SKALIO_BASE_URL || 'https://skalio-487118111089.europe-west1.run.app';
+// Public API (separate base + skl_live_ token) — used ONLY to upload reference images
+// to the file-manager so AI-creative reference launches have a real file-manager URL.
+const PUBLIC_BASE = process.env.SKALIO_PUBLIC_BASE_URL || 'https://www.skalio.io';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const METRICS = [
@@ -17,8 +20,9 @@ const METRICS = [
 ];
 
 export class SkalioClient {
-  constructor({ token, buyerCode, adAccountIds }) {
+  constructor({ token, publicToken, buyerCode, adAccountIds }) {
     this.token = token;
+    this.publicToken = publicToken || '';
     this.buyerCode = buyerCode;
     this.adAccountIds = adAccountIds || [];
   }
@@ -188,6 +192,51 @@ export class SkalioClient {
       mainKeyword: a.mainKeyword || '',
       feed: a.feed,
     }));
+  }
+
+  // ---- FILE-MANAGER UPLOAD (public API) ----
+  // Download an external image (e.g. an ads-spy competitor creative) and upload it to
+  // the Skalio file-manager via the PUBLIC API, returning a real file-manager file the
+  // AI-creative endpoint accepts as a reference. Uses the buyer's skl_live_ public token.
+  // Returns { id, URL, name, type, size }.
+  async uploadReferenceImage({ url, vertical = 'general', language = 'en', filename } = {}) {
+    if (!this.publicToken || this.publicToken.startsWith('PASTE_')) {
+      const e = new Error('No Skalio public (skl_live_) token configured — needed to upload reference images.');
+      e.status = 400; throw e;
+    }
+    // 1) fetch the source bytes (external URL; not rate-limited by Skalio)
+    const imgRes = await fetch(url);
+    if (!imgRes.ok) { const e = new Error(`reference image fetch failed (${imgRes.status})`); e.status = imgRes.status; throw e; }
+    const buf = Buffer.from(await imgRes.arrayBuffer());
+    const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
+    const name = filename || (url.split('?')[0].split('/').pop() || 'reference.jpg');
+
+    // 2) upload to the file-manager (multipart). Pace against the PUBLIC token's write bucket.
+    await acquireRate(this.publicToken, 'write');
+    const form = new FormData();
+    form.append('file', new Blob([buf], { type: contentType }), name);
+    form.append('vertical', vertical);
+    form.append('language', language);
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(`${PUBLIC_BASE}/public/v1/files`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${this.publicToken}` }, // no content-type: fetch sets the multipart boundary
+        body: form,
+      });
+      if (res.status === 429 && attempt < 5) {
+        const ra = Number(res.headers.get('retry-after'));
+        await sleep((Number.isFinite(ra) && ra > 0 ? ra : Math.min(60, 2 ** attempt)) * 1000);
+        continue;
+      }
+      if (!res.ok) {
+        const t = await res.text().catch(() => '');
+        const e = new Error(`Skalio file upload -> ${res.status}: ${t.slice(0, 200)}`);
+        e.status = res.status; throw e;
+      }
+      const json = await res.json();
+      const f = json.file || json;
+      return { id: f.id, URL: f.URL, name: f.name || name, type: f.type || 'image', size: Number(f.Size) || null };
+    }
   }
 }
 

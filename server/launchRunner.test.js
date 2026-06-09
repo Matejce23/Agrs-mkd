@@ -22,6 +22,47 @@ test('launchOne gives up after 3 retries (4 attempts)', async () => {
   assert.equal(calls, 4);
 });
 
+test('General AI launch uploads each ref to file-manager and references THAT (not the ads-spy URL)', async () => {
+  const uploads = [];
+  const client = {
+    async uploadReferenceImage({ url }) {
+      uploads.push(url);
+      const fid = `fm-${uploads.length}`;
+      return { id: fid, URL: `https://storage.googleapis.com/file_manager_bucket/${fid}.jpg`, name: 'ref', type: 'image', size: 123 };
+    },
+    createAICampaign: async (b) => ({ processId: 'p', data: { successful: 2 }, _body: b }),
+  };
+  let body;
+  client.createAICampaign = async (b) => { body = b; return { processId: 'p', data: { successful: 2 } }; };
+  const ctx = {
+    opts: { creativeMode: 'ai', creativePreset: 'general', creativeInstructions: 'x', introText: 'Read more about', retries: 0, retryMs: 0 },
+    presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['mine'],
+  };
+  const item = { keyword: 'Riding Mowers Guide 2026', category: 'none', geo: ['US'],
+    images: [{ id: 'scrapper-1-0', URL: 'https://ms-6.adheart.me/a.jpg', name: 'x', type: 'image', source: 'ads-spy' }] };
+  const r = await launchOne(client, item, ctx);
+  assert.equal(r.ok, true);
+  assert.deepEqual(uploads, ['https://ms-6.adheart.me/a.jpg']);            // the external URL was uploaded
+  const cs = body.aiGenerationSettings.creativeSettings;
+  assert.match(body.aiGenerationSettings.manualCreativeFiles[0].URL, /file_manager_bucket/);   // file-manager, not ads-spy
+  assert.equal(body.aiGenerationSettings.manualCreativeFiles[0].source, 'file-manager');
+  assert.match(cs.referenceFile.url, /file_manager_bucket/);
+  assert.equal(cs.referenceFile.fileId, 'fm-1');                            // real file-manager id, not scrapper-…
+  assert.equal(cs.creatives[0].referenceFile.fileId, 'fm-1');
+});
+
+test('General AI launch: a failed upload fails that campaign cleanly', async () => {
+  const client = {
+    uploadReferenceImage: async () => { const e = new Error('No Skalio public (skl_live_) token configured.'); e.status = 400; throw e; },
+    createAICampaign: async () => { throw new Error('should not be called'); },
+  };
+  const ctx = { opts: { creativeMode: 'ai', creativePreset: 'general', retries: 0, retryMs: 0 }, presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['mine'] };
+  const item = { keyword: 'K', category: 'none', geo: ['US'], images: [{ id: 's-1', URL: 'https://x/a.jpg', name: 'x', type: 'image', source: 'ads-spy' }] };
+  const r = await launchOne(client, item, ctx);
+  assert.equal(r.ok, false);
+  assert.match(r.error, /reference upload failed/);
+});
+
 const mkAd = (id, kw, img, geo = 'US, CA') => ({ id, main_keyword: kw, media_url_gcs: `["${img}"]`, page_name: 'P', description: `${kw} H`, texts: `${kw} T`, geo });
 
 function fakeClient({ folders, adsByKeyword, onCreate } = {}) {

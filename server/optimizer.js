@@ -23,7 +23,15 @@ export function buildClient(username) {
   const user = getUserByUsername(username);
   if (!user) { const e = new Error('User not found'); e.status = 404; throw e; }
   if (!user.skalioToken || user.skalioToken.startsWith('PASTE_')) { const e = new Error('No Skalio token configured for this user'); e.status = 400; throw e; }
-  return new SkalioClient({ token: user.skalioToken, buyerCode: user.buyerCode, adAccountIds: user.adAccountIds });
+  // Public (skl_live_) token for file-manager uploads is SHARED across all buyers
+  // (everyone sees each other's files) — one global env token, with an optional
+  // per-user override in users.json if ever needed.
+  return new SkalioClient({
+    token: user.skalioToken,
+    publicToken: user.skalioPublicToken || process.env.SKALIO_PUBLIC_TOKEN || '',
+    buyerCode: user.buyerCode,
+    adAccountIds: user.adAccountIds,
+  });
 }
 
 export function tally(list) {

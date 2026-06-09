@@ -48,6 +48,9 @@ function fullUser(u) {
     displayName: u.displayName || u.username,
     buyerCode: u.buyerCode,
     skalioToken: u.skalioToken,
+    // Public API token (skl_live_…) — only used to upload reference images to the
+    // file-manager (POST /public/v1/files) for AI-creative reference launches.
+    skalioPublicToken: u.skalioPublicToken || '',
     skalioUserId: u.skalioUserId || '', // AI-campaign account id (from presets URL) — for preset listing
     adAccountIds: u.adAccountIds || [],
   };

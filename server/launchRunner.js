@@ -204,6 +204,28 @@ export async function previewBatch(client, params, opts = {}) {
  *                          presetForCategory:{none,credit,employment,housing}->{presetId,presetData}|null,
  *                          onLaunched(keyword), throttleMs }
  */
+// AI-creative "General" (reference) mode: the Skalio AI endpoint rejects external
+// ads-spy URLs as references ("no reference image provided"), so we mirror each
+// competitor image into the buyer's file-manager (public API) and reference THAT.
+// Cached per source URL across the whole run (competitors reuse images) so each
+// distinct image is uploaded once. A failed upload is evicted so a later campaign
+// can retry it.
+const isGeneralAi = (ctx) => ctx.opts.creativeMode === 'ai' && ctx.opts.creativePreset === 'general';
+
+async function uploadReferences(client, images, ctx) {
+  const cache = ctx._refUploadCache || (ctx._refUploadCache = new Map());
+  const { shortLang } = languageParts(ctx.language || 'English - en');
+  return Promise.all((images || []).map(async (img) => {
+    if (!cache.has(img.URL)) {
+      const p = client.uploadReferenceImage({ url: img.URL, vertical: 'general', language: (shortLang || 'en') });
+      p.catch(() => cache.delete(img.URL));   // don't poison the cache on failure
+      cache.set(img.URL, p);
+    }
+    const f = await cache.get(img.URL);
+    return { id: f.id, URL: f.URL, name: f.name || img.name, type: 'image', size: f.size, source: 'file-manager' };
+  }));
+}
+
 export async function launchOne(client, item, ctx) {
   const cat = item.category || 'none';
   const preset = ctx.presetFor[cat];
@@ -211,7 +233,13 @@ export async function launchOne(client, item, ctx) {
   if (!preset) return { keyword: item.keyword, category: cat, ok: false, skipped: `no ${CATEGORY_LABEL[cat]} preset configured` };
   // re-derive text from the final (possibly user-edited) keyword + category
   const { primaryText, headline } = buildAdText(item.keyword, cat);
-  const spec = { keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [], headline, primaryText, countries: item.geo, articleByFeed: item.articleByFeed };
+  // General AI reference launches need file-manager-hosted images; upload first.
+  let images = item.images;
+  if (isGeneralAi(ctx)) {
+    try { images = await uploadReferences(client, item.images, ctx); }
+    catch (e) { return { keyword: item.keyword, category: cat, ok: false, error: `reference upload failed: ${e.message}` }; }
+  }
+  const spec = { keyword: item.keyword, images, fixCreatives: item.fixCreatives || [], headline, primaryText, countries: item.geo, articleByFeed: item.articleByFeed };
   const body = buildLaunchPayload(spec, {
     buyer: ctx.opts.buyer, language: ctx.language, feeds: ctx.feeds, notes: ctx.opts.notes,
     keywordProvider: ctx.opts.keywordProvider, textTemplate: ctx.opts.textTemplate,

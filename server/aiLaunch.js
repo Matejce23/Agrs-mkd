@@ -103,6 +103,10 @@ export function buildAiCreative(image, idx = 0, opts = {}) {
     textStyle: intro ? 'intro' : null,
     aspectRatio: opts.aspectRatio || '1:1', backgroundColor: null, graphicType: null,
     templateMode: 'reference', selectedLayout: null,
+    // Per the API docs, a variation (this creative) OVERRIDES the parent's textSource,
+    // and the field default is "keyword" — so without this the image regenerates text
+    // from the main keyword. Set it on EVERY creative next to templateMode.
+    textSource: 'reference',
     customTemplateId: null, customTemplateName: null, customTemplatePreview: null, designElements: null,
     selectedTextColors: [], selectedBackgroundColors: [],
     instructions,
