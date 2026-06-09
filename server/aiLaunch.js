@@ -106,7 +106,11 @@ export function buildAiCreative(image, idx = 0, opts = {}) {
     customTemplateId: null, customTemplateName: null, customTemplatePreview: null, designElements: null,
     selectedTextColors: [], selectedBackgroundColors: [],
     instructions,
-    referenceFile: { url: image.URL },
+    // Full file object (NOT a bare {url}) so the engine resolves the reference and
+    // doesn't fall back to the main keyword. Matches the dashboard's working payload:
+    // top-level creativeSettings.referenceFile is the primary; each creative carries
+    // its own full object so multi-image launches map 1 image -> 1 reference.
+    referenceFile: topReference(image),
   };
 }
 
