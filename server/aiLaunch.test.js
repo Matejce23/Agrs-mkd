@@ -145,7 +145,7 @@ test('buildAiCreative: reference mode (1:1 with working payload) — null ref/as
   assert.equal(fc.textSource, undefined);        // no per-creative textSource
   assert.equal(fc.instructions, 'recolor it');
   assert.equal(fc.introText, 'Read more about');
-  assert.equal(fc.textStyle, null);
+  assert.equal(fc.textStyle, 'intro');
   assert.equal(fc.aspectRatio, null);
   assert.equal(fc.alignment, null);
 });
@@ -183,7 +183,7 @@ test('General AI mode: dashboard AI-reference shape (manualCreativeFiles + top-l
     assert.equal(c.textSource, undefined);     // NO per-creative textSource (matches working payload)
     assert.equal(c.aspectRatio, null);
     assert.equal(c.alignment, null);
-    assert.equal(c.textStyle, null);
+    assert.equal(c.textStyle, 'intro');     // intro present -> textStyle "intro" so it renders
     assert.equal(c.instructions, 'change colors');
     assert.equal(c.introText, 'Read more about');
   }
