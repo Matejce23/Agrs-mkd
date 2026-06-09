@@ -90,6 +90,39 @@ test('keyword hygiene: skip 1-word, clean junk, pad 2-3 words with Guide 2026', 
   assert.equal(kws.includes('Cars'), false);
 });
 
+test('manual article: auto-matches closest article per feed using cleaned keyword', async () => {
+  const folders = [{ main_keyword: 'Foldable Mobility Devices', count: 20 }];
+  const adsByKeyword = { 'Foldable Mobility Devices': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')] };
+  const seen = [];
+  const searchArticles = async ({ search, feed }) => {
+    seen.push({ search, feed });
+    if (feed === 'predicto') return [
+      { articleId: 'P-far', headline: 'Far', mainKeyword: 'foldable chairs outdoor' },
+      { articleId: 'P-best', headline: 'Foldable Mobility Devices Guide', mainKeyword: 'foldable mobility devices gwi' },
+    ];
+    return [{ articleId: 'M1', headline: 'Mine Foldable Devices', mainKeyword: 'foldable mobility devices kyl' }];
+  };
+  const r = await previewBatch(fakeClient({ folders, adsByKeyword }),
+    { quantity: 1, feeds: ['predicto', 'mine'], articleMode: 'manual', language: 'EN' }, { scanImage: null, searchArticles });
+  const it = r.items[0];
+  assert.deepEqual(it.articleByFeed.predicto, { articleId: 'P-best', articleName: 'Foldable Mobility Devices Guide' });
+  assert.deepEqual(it.articleByFeed.mine, { articleId: 'M1', articleName: 'Mine Foldable Devices' });
+  // searched the cleaned keyword (no padding) per feed
+  assert.ok(seen.every((s) => s.search === 'Foldable Mobility Devices'));
+  assert.deepEqual(seen.map((s) => s.feed).sort(), ['mine', 'predicto']);
+});
+
+test('ai article mode: no article search, articleByFeed null', async () => {
+  const folders = [{ main_keyword: 'Police Impound Suvs', count: 20 }];
+  const adsByKeyword = { 'Police Impound Suvs': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')] };
+  let called = 0;
+  const searchArticles = async () => { called++; return []; };
+  const r = await previewBatch(fakeClient({ folders, adsByKeyword }),
+    { quantity: 1, feeds: ['predicto'], articleMode: 'ai' }, { scanImage: null, searchArticles });
+  assert.equal(called, 0);
+  assert.equal(r.items[0].articleByFeed, null);
+});
+
 test('geo template overrides competitor geo', async () => {
   const folders = [{ main_keyword: 'Police Impound Suvs', count: 40 }];
   const adsByKeyword = { 'Police Impound Suvs': [mkAd('a1', 'x', 'https://g/1.jpg', 'DE, FR')] };
@@ -122,13 +155,13 @@ test('vision: flagged images become gpt-image fix-creatives; compliant stay manu
   const govt = it.fixCreatives.find((c) => c.referenceFile.url.includes('govt'));
   assert.equal(govt.templateMode, 'reference');
   assert.equal(govt.aspectRatio, '1:1');
-  assert.match(govt.instructions, /Remove only: remove the word government/);
+  assert.match(govt.instructions, /Fix only: remove the word government/);
   assert.match(govt.instructions, /Add a small intro line "Read more about"/);
   assert.equal(govt.introText, 'Read more about');
   // intro-only (compliant + text) -> add intro, no removal
   const introFix = it.fixCreatives.find((c) => c.referenceFile.url.includes('nointro'));
   assert.equal(introFix.templateMode, 'reference');
-  assert.doesNotMatch(introFix.instructions, /Remove only/);
+  assert.doesNotMatch(introFix.instructions, /Fix only/);
   assert.match(introFix.instructions, /Add a small intro line "Read more about"/);
   // car never became a fix creative
   assert.equal(it.fixCreatives.find((c) => c.referenceFile.url.includes('car')), undefined);

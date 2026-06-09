@@ -47,6 +47,10 @@ export function launchRun(params) { return req('/api/launch/run', { method: 'POS
 export function getLaunchLog() { return req('/api/launch/log'); }
 export function getActiveJob() { return req('/api/launch/job/active'); }
 export function clearDedupe() { return req('/api/launch/dedupe/clear', { method: 'POST' }); }
+export function searchArticles({ feed, search, language }) {
+  const qs = new URLSearchParams({ feed, search: search || '', language: language || 'English' });
+  return req(`/api/launch/articles/search?${qs.toString()}`);
+}
 
 export function getSettings() { return req('/api/settings'); }
 export function putSettings(settings) { return req('/api/settings', { method: 'PUT', body: JSON.stringify(settings) }); }

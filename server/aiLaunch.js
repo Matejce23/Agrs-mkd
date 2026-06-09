@@ -97,8 +97,20 @@ function pickFeedSetup(feeds) {
 export function buildLaunchPayload(spec, opts = {}) {
   const language = opts.language || 'English - en';
   const feeds = opts.feeds || DEFAULT_FEEDS;
+  // Manual-article mode: attach an existing article per feed (by AGRSAID) instead of
+  // generating one. articleKeyword carries no " guide" suffix in this mode (matches Skalio).
+  const manualArticle = opts.articleMode === 'manual';
+  const shortLang = (language.includes(' - ') ? language.split(' - ')[1] : language).trim().toLowerCase();
+  const articleIds = manualArticle
+    ? feeds
+      .map((feed) => {
+        const a = spec.articleByFeed && spec.articleByFeed[feed];
+        return a && a.articleId ? { feed, language: shortLang, articleId: a.articleId, articleName: a.articleName || '' } : null;
+      })
+      .filter(Boolean)
+    : [];
   const articleSuffix = opts.articleSuffix ?? DEFAULT_ARTICLE_SUFFIX;
-  const articleKeyword = `${spec.keyword}${articleSuffix}`;
+  const articleKeyword = manualArticle ? spec.keyword : `${spec.keyword}${articleSuffix}`;
   const fixCreatives = spec.fixCreatives || [];
   const hasFix = fixCreatives.length > 0;
   const creativeMode = hasFix ? 'ai' : (opts.creativeMode || 'manual');
@@ -131,12 +143,12 @@ export function buildLaunchPayload(spec, opts = {}) {
     platform: 'Facebook',
     campaignsAmount: 1,
     articleId: null,
-    articleIds: [],
+    articleIds,
     feedSetupConfig: opts.feedSetup || pickFeedSetup(feeds),
     presetId: opts.presetId || DEFAULT_PRESET_ID,
     presetData: opts.presetData || DEFAULT_PRESET_DATA,
     aiGenerationSettings: {
-      articleMode: aiGen.articleMode,
+      articleMode: manualArticle ? 'manual' : aiGen.articleMode,
       articleKeyword,
       keywordsMode: aiGen.keywordsMode,
       keywordMethod: aiGen.keywordMethod,

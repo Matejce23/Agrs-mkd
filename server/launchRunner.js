@@ -8,6 +8,7 @@ import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normaliz
 import { buildAdText } from './launchText.js';
 import { scanImage as realScanImage, visionConfigured } from './complianceVision.js';
 import { geoForKeyword, geoAIConfigured } from './geoAI.js';
+import { pickBestArticle, languageParts } from './articleMatch.js';
 
 const LANG = { EN: 'English - en', ES: 'Spanish - es', DE: 'German - de', FR: 'French - fr', IT: 'Italian - it', PT: 'Portuguese - pt' };
 export const launchLanguage = (code) => LANG[(code || 'EN').toUpperCase()] || 'English - en';
@@ -52,6 +53,33 @@ export async function collectTargets(client, params, ctx = {}) {
   // else null (scanning skipped). params.scanImages === false disables it.
   const scanFn = ('scanImage' in ctx) ? ctx.scanImage
     : (visionConfigured() && params.scanImages !== false ? realScanImage : null);
+
+  // Manual-article auto-match: search the approved-article pool per publishable feed
+  // and pick the closest article. Cheap mitigations: low limit, cache per
+  // (feed+keyword), and only when article mode is 'manual'. ctx.searchArticles is
+  // injectable for tests; else use the live client (or null = disabled).
+  const articleMode = params.articleMode || 'ai';
+  const articleFeeds = params.feeds || DEFAULT_FEEDS;
+  const { searchLang } = languageParts(launchLanguage(params.language));
+  const articleSearchFn = ('searchArticles' in ctx) ? ctx.searchArticles
+    : (typeof client.searchArticles === 'function' ? (a) => client.searchArticles(a) : null);
+  const articleCache = new Map();   // `${feed}::${normKw}` -> matched article|null
+  async function matchArticles(cleanedKw) {
+    const out = {};
+    await Promise.all(articleFeeds.map(async (feed) => {
+      const key = `${feed}::${normKeyword(cleanedKw)}`;
+      if (!articleCache.has(key)) {
+        let best = null;
+        try {
+          const results = await articleSearchFn({ search: cleanedKw, feed, language: searchLang, limit: 10 });
+          best = pickBestArticle(cleanedKw, results);
+        } catch { /* leave null -> user can search manually */ }
+        articleCache.set(key, best ? { articleId: best.articleId, articleName: best.headline } : null);
+      }
+      out[feed] = articleCache.get(key);
+    }));
+    return out;
+  }
 
   for (let page = 1; page <= 5 && items.length < quantity; page++) {
     const folders = await client.adSpyKeywordFolders({ ...f, page, limit: 50 });
@@ -115,6 +143,8 @@ export async function collectTargets(client, params, ctx = {}) {
 
       const category = classifyCategory(kw);
       const { primaryText, headline } = buildAdText(kw, category);  // always-manual compliant text
+      // manual-article auto-match (per publishable feed) using the cleaned keyword
+      const articleByFeed = (articleMode === 'manual' && articleSearchFn) ? await matchArticles(cleaned) : null;
       const competitorGeo = parseGeo(primary?.geo);
       let geo;
       if (params.geoMode === 'ai') {
@@ -138,6 +168,7 @@ export async function collectTargets(client, params, ctx = {}) {
         fixedCount: fixCreatives.length,
         headline,
         primaryText,
+        articleByFeed,   // { predicto: {articleId, articleName}|null, mine: {...} } or null
       });
     }
     if (folders.length < 50) break;
@@ -154,6 +185,7 @@ function categoryCounts(list) {
 export async function previewBatch(client, params, opts = {}) {
   const ctx = { launched: opts.launched };
   if ('scanImage' in opts) ctx.scanImage = opts.scanImage;   // test injection / disable
+  if ('searchArticles' in opts) ctx.searchArticles = opts.searchArticles;   // test injection / disable
   const { items, stats, blocked, duplicates } = await collectTargets(client, params, ctx);
   const feeds = params.feeds || DEFAULT_FEEDS;
   const perCampaignDaily = (opts.dailyBudget || 5) * feeds.length;
@@ -179,12 +211,13 @@ export async function launchOne(client, item, ctx) {
   if (!preset) return { keyword: item.keyword, category: cat, ok: false, skipped: `no ${CATEGORY_LABEL[cat]} preset configured` };
   // re-derive text from the final (possibly user-edited) keyword + category
   const { primaryText, headline } = buildAdText(item.keyword, cat);
-  const spec = { keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [], headline, primaryText, countries: item.geo };
+  const spec = { keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [], headline, primaryText, countries: item.geo, articleByFeed: item.articleByFeed };
   const body = buildLaunchPayload(spec, {
     buyer: ctx.opts.buyer, language: ctx.language, feeds: ctx.feeds, notes: ctx.opts.notes,
     keywordProvider: ctx.opts.keywordProvider, textTemplate: ctx.opts.textTemplate,
     presetId: preset.presetId, presetData: preset.presetData,
     creativeMode: ctx.opts.creativeMode || 'manual', creatives: ctx.opts.creatives || [],
+    articleMode: ctx.opts.articleMode || 'ai',
   });
   // Skalio drops some connections under load ("fetch failed"); retry transient failures.
   const retries = Number(ctx.opts.retries ?? process.env.LAUNCH_RETRIES ?? 3);

@@ -76,6 +76,38 @@ test('keyword provider + text template selection', () => {
   assert.deepEqual(t.primaryTexts, []);
 });
 
+test('manual article: per-feed articleIds (AGRSAID) + articleMode manual, no guide suffix', () => {
+  const spec = {
+    keyword: 'Foldable Modern Mobility Devices', images: [{ id: 'i', URL: 'u' }], headline: 'H', primaryText: 'T', countries: ['WW'],
+    articleByFeed: {
+      predicto: { articleId: '80b98939-956e-4c05-a343', articleName: 'Foldable Devices Help Retirees' },
+      mine: { articleId: 'a4b29826-d560-4bcd-491098', articleName: 'Modern Mobility: Foldable Devices' },
+    },
+  };
+  const p = buildLaunchPayload(spec, { buyer: 'mat', feeds: ['predicto', 'mine'], language: 'English - en', articleMode: 'manual' });
+  assert.equal(p.articleId, null);
+  assert.equal(p.aiGenerationSettings.articleMode, 'manual');
+  assert.equal(p.articleKeyword, 'Foldable Modern Mobility Devices');   // no " guide" suffix
+  assert.deepEqual(p.articleIds, [
+    { feed: 'predicto', language: 'en', articleId: '80b98939-956e-4c05-a343', articleName: 'Foldable Devices Help Retirees' },
+    { feed: 'mine', language: 'en', articleId: 'a4b29826-d560-4bcd-491098', articleName: 'Modern Mobility: Foldable Devices' },
+  ]);
+});
+
+test('manual article: feeds with no match are omitted from articleIds', () => {
+  const spec = { keyword: 'X', images: [], headline: 'H', primaryText: 'T', countries: ['US'], articleByFeed: { predicto: { articleId: 'p1', articleName: 'P' }, mine: null } };
+  const p = buildLaunchPayload(spec, { buyer: 'mat', feeds: ['predicto', 'mine'], language: 'English - en', articleMode: 'manual' });
+  assert.deepEqual(p.articleIds, [{ feed: 'predicto', language: 'en', articleId: 'p1', articleName: 'P' }]);
+});
+
+test('ai article (default): articleIds empty, guide suffix kept', () => {
+  const spec = { keyword: 'X', images: [{ id: 'i', URL: 'u' }], headline: 'H', primaryText: 'T', countries: ['US'] };
+  const p = buildLaunchPayload(spec, { buyer: 'mat' });
+  assert.deepEqual(p.articleIds, []);
+  assert.equal(p.articleId, null);
+  assert.equal(p.articleKeyword, 'X guide');
+});
+
 test('feedSetupConfig only includes selected feeds', () => {
   const spec = { keyword: 'X', images: [{ id: 'i', URL: 'u' }], headline: 'H', primaryText: 'T', countries: ['US'] };
   const p = buildLaunchPayload(spec, { buyer: 'mat', feeds: ['mine'] });

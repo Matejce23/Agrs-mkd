@@ -1,6 +1,52 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, launchRun, getLaunchLog, getActiveJob, clearDedupe } from '../api.js';
+import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, launchRun, getLaunchLog, getActiveJob, clearDedupe, searchArticles } from '../api.js';
 import { countryName, GEO_TEMPLATE_LABELS } from '../countries.js';
+
+const FEED_LABEL = { predicto: 'Predicto', mine: 'Mine', frontstory: 'FrontStory', mobitech: 'Mobitech', singular: 'Singular', tonic: 'Tonic' };
+const LANG_LONG = { EN: 'English', ES: 'Spanish', DE: 'German', FR: 'French', IT: 'Italian', PT: 'Portuguese' };
+
+// Per-feed manual-article field: shows the matched article and a debounced search
+// box with a roomy dropdown to pick a different one. value = {articleId, articleName}|null.
+function ArticleField({ feed, value, language, onPick }) {
+  const [q, setQ] = useState('');
+  const [results, setResults] = useState(null);   // null = idle
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!q.trim()) { setResults(null); return; }
+    const id = setTimeout(async () => {
+      setBusy(true);
+      try { const r = await searchArticles({ feed, search: q, language }); setResults(r.articles || []); setOpen(true); }
+      catch { setResults([]); }
+      finally { setBusy(false); }
+    }, 500);   // fire when done typing, not on a button
+    return () => clearTimeout(id);
+  }, [q, feed, language]);
+  return (
+    <div style={{ marginTop: 8, position: 'relative' }}>
+      <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>{FEED_LABEL[feed] || feed} Article</label>
+      <div style={{ fontSize: 12, marginBottom: 4, color: value?.articleName ? 'var(--text)' : 'var(--danger)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={value?.articleName || ''}>
+        {value?.articleName ? `✓ ${value.articleName}` : 'No match — search below'}
+      </div>
+      <input value={q} placeholder={busy ? 'Searching…' : 'Search article…'} onChange={(e) => setQ(e.target.value)} onFocus={() => results && setOpen(true)}
+        style={{ width: '100%', fontSize: 12.5, padding: '6px 8px', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface-2)', color: 'inherit', boxSizing: 'border-box' }} />
+      {open && results && (
+        <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 6, marginTop: 4, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, maxHeight: 320, overflow: 'auto', boxShadow: '0 8px 24px rgba(0,0,0,0.22)' }}>
+          {!results.length && <div style={{ padding: '10px 12px', fontSize: 12.5, color: 'var(--text-muted)' }}>No articles found.</div>}
+          {results.map((a) => (
+            <div key={a.articleId} onClick={() => { onPick({ articleId: a.articleId, articleName: a.headline }); setOpen(false); setQ(''); }}
+              style={{ padding: '9px 12px', cursor: 'pointer', borderBottom: '1px solid var(--border)' }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--surface-2)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}>
+              <div style={{ fontSize: 13, lineHeight: 1.3 }}>{a.headline}</div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{a.mainKeyword}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const inp = { padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg)', color: 'var(--text)', fontSize: 14 };
 const sel = { ...inp, background: 'var(--surface)' };
@@ -13,7 +59,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: true, concurrency: 4 });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: '', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: true, concurrency: 4, articleMode: 'ai' });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -56,6 +102,7 @@ export default function AILaunchView() {
     quantity: Number(p.quantity) || 1, geoMode: p.geoMode, feeds: p.feeds,
     customGeo: p.geoMode === 'custom' ? customGeo : undefined,
     keywordProvider: p.keywordProvider, textTemplate: p.textTemplate, scanImages: p.scanImages,
+    articleMode: p.articleMode,
   });
 
   // ---- Custom geo builder helpers ----
@@ -83,6 +130,9 @@ export default function AILaunchView() {
   }
   function removeItem(i) { setItems((xs) => xs.filter((_, j) => j !== i)); setModalIndex(null); }
   function updateItem(i, patch) { setItems((xs) => xs.map((it, j) => (j === i ? { ...it, ...patch } : it))); }
+  function updateItemArticle(i, feed, article) {
+    setItems((xs) => xs.map((it, j) => (j === i ? { ...it, articleByFeed: { ...(it.articleByFeed || {}), [feed]: article } } : it)));
+  }
   // Remove a single creative from a campaign (so it can launch with just 1 image).
   function removeCreative(i, kind, idx) {
     setItems((xs) => xs.map((it, j) => {
@@ -211,6 +261,11 @@ export default function AILaunchView() {
               <option value="RSOC Template 5">RSOC Template 5</option>
               <option value="RSOC Template 6">RSOC Template 6</option>
             </select></div>
+          <div style={field}><label style={lbl}>Article</label>
+            <select style={sel} value={p.articleMode} onChange={(e) => set('articleMode', e.target.value)}>
+              <option value="ai">AI article (generate)</option>
+              <option value="manual">Manual (match existing)</option>
+            </select></div>
           <div style={field}><label style={lbl}>AI creative check (vision)</label>
             <select style={sel} value={p.scanImages ? 'on' : 'off'} onChange={(e) => set('scanImages', e.target.value === 'on')}>
               <option value="on">On — scan & fix images</option>
@@ -321,6 +376,10 @@ export default function AILaunchView() {
                     </div>
                     <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 7, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.geo?.length ? it.geo.slice(0, 6).join(', ') : 'no geo'}</div>
                     {it.fixedCount > 0 && <div onClick={() => setModalIndex(i)} style={{ fontSize: 12.5, color: '#c98a00', marginTop: 7, cursor: 'pointer', textDecoration: 'underline' }}>⚠ {it.fixedCount} image{it.fixedCount > 1 ? 's' : ''} need fixing</div>}
+                    {p.articleMode === 'manual' && (p.feeds || []).map((feed) => (
+                      <ArticleField key={feed} feed={feed} language={LANG_LONG[p.language] || 'English'}
+                        value={it.articleByFeed?.[feed] || null} onPick={(art) => updateItemArticle(i, feed, art)} />
+                    ))}
                   </div>
                 </div>
               );

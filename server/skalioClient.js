@@ -154,6 +154,23 @@ export class SkalioClient {
   async createAICampaign(body) {
     return this.#req('/api/ai-campaign/createAIcampaign', { method: 'POST', body });
   }
+
+  // ---- MANUAL ARTICLE LOOKUP ----
+  // Search the approved-article pool for a feed. `language` is the long name
+  // ("English"/"Spanish"). Returns trimmed rows (no heavy articleContent body).
+  async searchArticles({ search, feed, language = 'English', status = 'approved', limit = 10 }) {
+    const qs = buildQuery({
+      dates: '', nameSearch: '', search: (search || '').trim(), buyer: '', vertical: '', country: '',
+      status, feed, offset: 0, limit, sort: '', language, requestedFromDashboard: 'all',
+    });
+    const json = await this.#req(`/api/rsoc/articles/getAll?${qs}`);
+    return (json.data || []).map((a) => ({
+      articleId: a.AGRSAID,        // <- the id the launch payload needs (NOT the numeric id)
+      headline: a.headline || a.name || '',
+      mainKeyword: a.mainKeyword || '',
+      feed: a.feed,
+    }));
+  }
 }
 
 // "1 days,2 days,…N days" from a [min,max] range; null/empty → undefined (omit).

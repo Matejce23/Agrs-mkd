@@ -247,7 +247,7 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
 
     const username = req.user.sub;
     const ctx = {
-      opts: { buyer: user.buyerCode, notes: body.notes, keywordProvider: body.keywordProvider, textTemplate: body.textTemplate, creativeMode: body.creativeMode || 'manual', creatives },
+      opts: { buyer: user.buyerCode, notes: body.notes, keywordProvider: body.keywordProvider, textTemplate: body.textTemplate, creativeMode: body.creativeMode || 'manual', creatives, articleMode: body.articleMode || 'ai' },
       presetFor: presetForCategory, language: launchLanguage(body.language), feeds: body.feeds || DEFAULT_FEEDS,
     };
     const hooks = {
@@ -269,6 +269,17 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     const tg = getState(username).settings.telegram;
     if (tg.connected && tg.chatId) { sendTelegram(tg.chatId, `🚀 Launch started: ${items.length} campaign(s)…`).catch(() => {}); }
     res.json({ started: true, total: items.length, job: getActiveJob(username) });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+// Manual article search for the per-feed card fields. Full results (no tight limit)
+// since only a handful of campaigns get hand-corrected.
+app.get('/api/launch/articles/search', requireAuth, async (req, res) => {
+  try {
+    const client = buildClient(req.user.sub);
+    const { search = '', feed = 'predicto', language = 'English' } = req.query;
+    const rows = await client.searchArticles({ search, feed, language, limit: 50 });
+    res.json({ articles: rows });
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
 });
 
