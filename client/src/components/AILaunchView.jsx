@@ -59,7 +59,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: 'general', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: true, concurrency: 4, articleMode: 'ai', aspectRatio: '1:1' });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: 'general', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: true, concurrency: 4, articleMode: 'ai', aspectRatio: '1:1', apiVersion: 'v2' });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -112,6 +112,7 @@ export default function AILaunchView() {
     creativePreset: p.creativeMode === 'ai' ? p.creativePresetId : undefined,
     creativeInstructions: (p.creativeMode === 'ai' && p.creativePresetId === 'general') ? aiInstr : undefined,
     aspectRatio: p.aspectRatio,
+    apiVersion: p.apiVersion,
   });
 
   // ---- Custom geo builder helpers ----
@@ -255,6 +256,11 @@ export default function AILaunchView() {
               <option value="auto">Auto tROAS (by category)</option>
               <option value="default">Default ($5 No Special)</option>
               {presets.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
+            </select></div>
+          <div style={field}><label style={lbl}>API version</label>
+            <select style={sel} value={p.apiVersion} onChange={(e) => set('apiVersion', e.target.value)} title="V2 = current internal API (default). V1 = new public /public/v1 API (skl_live token) — for testing AI-creative reference.">
+              <option value="v2">V2 — internal (current, default)</option>
+              <option value="v1">V1 — public /public/v1 (test)</option>
             </select></div>
           <div style={field}><label style={lbl}>Creative</label>
             <select style={sel} value={p.creativeMode} onChange={(e) => set('creativeMode', e.target.value)}><option value="manual">Competitor image (1:1)</option><option value="ai">AI-generated</option></select></div>

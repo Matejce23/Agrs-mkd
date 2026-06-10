@@ -255,6 +255,7 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
         creativeMode: body.creativeMode || 'manual', creatives, articleMode: body.articleMode || 'ai',
         creativePreset: body.creativePreset, introText: body.introText, aspectRatio: body.aspectRatio,
         creativeInstructions: body.creativeInstructions || getState(req.user.sub).settings.aiCreativeInstructions || '',
+        apiVersion: body.apiVersion === 'v1' ? 'v1' : 'v2',   // V1 = public API, V2 = internal (default)
       },
       presetFor: presetForCategory, language: launchLanguage(body.language), feeds: body.feeds || DEFAULT_FEEDS,
     };
