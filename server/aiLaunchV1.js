@@ -34,6 +34,7 @@ export function buildPublicCreative(spec, opts = {}) {
       templateMode: 'reference',
       textSource: 'reference',
       referenceImage: images[0].URL,
+      headline: spec.bannerHeadline || '',   // on-image text (empty -> Skalio uses the main keyword)
       instructions: opts.creativeInstructions || '',
       ...(intro ? { textStyle: 'intro', introText: intro } : {}),
     };

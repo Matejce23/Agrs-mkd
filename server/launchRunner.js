@@ -159,6 +159,7 @@ export async function collectTargets(client, params, ctx = {}) {
       }
       items.push({
         keyword: kw,
+        bannerHeadline: kw,   // text the AI creative renders on the image (creativeSettings.headline); editable per card
         competitors: folder.count,
         category,
         geo,
@@ -222,6 +223,7 @@ export async function launchOne(client, item, ctx) {
     keyword: item.keyword, images: item.images, fixCreatives: item.fixCreatives || [],
     headline: item.adHeadline || headline,
     primaryText: item.adPrimaryText || primaryText,
+    bannerHeadline: (item.bannerHeadline != null ? item.bannerHeadline : item.keyword),   // on-image text
     countries: item.geo, articleByFeed: item.articleByFeed,
   };
   // API VERSION SELECTOR: 'v1' = public API (skl_live token, clean creative schema),

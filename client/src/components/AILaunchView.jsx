@@ -391,8 +391,11 @@ export default function AILaunchView() {
                     : <div style={{ width: '100%', height: 180, background: 'var(--surface-2)' }} />}
                   <div style={{ padding: '12px 14px' }}>
                     <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Main keyword</label>
-                    <textarea value={it.keyword} onChange={(e) => updateItem(i, { keyword: e.target.value })} title="Edit main keyword" rows={2}
+                    <textarea value={it.keyword} onChange={(e) => updateItem(i, { keyword: e.target.value })} title="Edit main keyword (used for the article — keep 4+ words)" rows={2}
                       style={{ width: '100%', fontSize: 15, fontWeight: 500, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 7, background: 'var(--surface-2)', color: 'inherit', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.4 }} />
+                    <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', margin: '9px 0 4px' }}>Banner text (on image)</label>
+                    <textarea value={it.bannerHeadline != null ? it.bannerHeadline : it.keyword} onChange={(e) => updateItem(i, { bannerHeadline: e.target.value })} title="Text the AI creative renders on the image (creativeSettings.headline). Pre-filled with the main keyword — edit freely." rows={2}
+                      style={{ width: '100%', fontSize: 13.5, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 7, background: 'var(--surface-2)', color: 'inherit', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.4 }} />
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 9, flexWrap: 'wrap' }}>
                       <select value={it.category} onChange={(e) => updateItem(i, { category: e.target.value })} title="Special category"
                         style={{ fontSize: 12.5, padding: '4px 7px', borderRadius: 7, background: bg, color: fg, border: 'none', cursor: 'pointer' }}>

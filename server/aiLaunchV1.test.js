@@ -46,6 +46,11 @@ test('V1 manual creative -> files[] one per image', () => {
   assert.deepEqual(c.files, [{ URL: 'a' }, { URL: 'b' }]);
 });
 
+test('V1: bannerHeadline -> creative.headline', () => {
+  const c = buildPublicCreative({ images: [{ URL: 'u' }], bannerHeadline: 'My Banner Text' }, { creativeMode: 'ai', creativePreset: 'general' });
+  assert.equal(c.headline, 'My Banner Text');
+});
+
 test('V1 country defaults to WW when empty', () => {
   const b = buildPublicLaunchPayload({ keyword: 'k', countries: [], images: [{ URL: 'u' }] }, { buyer: 'mat', feeds: ['mine'] });
   assert.deepEqual(b.country, ['WW']);

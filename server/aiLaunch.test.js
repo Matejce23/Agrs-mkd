@@ -191,6 +191,12 @@ test('General AI mode: dashboard AI-reference shape (manualCreativeFiles + top-l
   assert.deepEqual(g.creativeSettings.creatives.map((c) => c.referenceFile.url), ['https://g/1.jpg', 'https://g/2.jpg']);   // each creative carries its full ref
 });
 
+test('V2: bannerHeadline -> creativeSettings.headline (on-image text)', () => {
+  const spec = { keyword: 'K', images: [{ id: 'i', URL: 'u', name: 'n', type: 'image' }], headline: 'H', primaryText: 'T', countries: ['US'], bannerHeadline: 'My Banner Text' };
+  const g = buildLaunchPayload(spec, { buyer: 'mat', creativeMode: 'ai', creativePreset: 'general' }).aiGenerationSettings;
+  assert.equal(g.creativeSettings.headline, 'My Banner Text');
+});
+
 test('uses provided preset data', () => {
   const spec = { keyword: 'X', images: [], headline: '', primaryText: '', countries: ['US'] };
   const presetData = { adset: { dailyBudget: 5, special_ad_categories: ['HOUSING'] }, campaign: { special_ad_categories: ['HOUSING'] } };
