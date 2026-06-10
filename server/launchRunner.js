@@ -3,6 +3,7 @@
 // items it's given (after the user deletes any), with per-category presets.
 
 import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative } from './aiLaunch.js';
+import { buildPublicLaunchPayload } from './aiLaunchV1.js';
 import { DEFAULT_FEEDS, TARZO_DOMAINS } from './launchConfig.js';
 import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normalizeMainKeyword, cleanMainKeyword } from './launchClassify.js';
 import { buildAdText } from './launchText.js';
@@ -244,20 +245,23 @@ export async function launchOne(client, item, ctx) {
   // Per-feed article mode: feeds with the same mode launch together; mixed modes split into
   // one campaign per mode-group (Skalio's articleMode is per-campaign). Uniform = one call.
   const groups = feedGroups(ctx.feeds, ctx.opts.articleModeByFeed, ctx.opts.articleMode || 'ai');
+  // API version: 'v1' = public API (skl_live token, clean creative schema), 'v2' (default) = internal.
+  const apiVersion = ctx.opts.apiVersion === 'v1' ? 'v1' : 'v2';
   const retries = Number(ctx.opts.retries ?? process.env.LAUNCH_RETRIES ?? 3);
   const retryMs = Number(ctx.opts.retryMs ?? process.env.LAUNCH_RETRY_MS ?? 2000);
-  const send = async (body) => {
+  const send = async (fn) => {
     let lastErr;
     for (let attempt = 0; attempt <= retries; attempt++) {
-      try { return { ok: true, r: await client.createAICampaign(body), attempts: attempt + 1 }; }
+      try { return { ok: true, r: await fn(), attempts: attempt + 1 }; }
       catch (e) { lastErr = e; if (attempt < retries) await sleep(retryMs * (attempt + 1)); }
     }
     return { ok: false, error: lastErr?.message || 'failed', attempts: retries + 1 };
   };
   const sent = [];
   for (const grp of groups) {
-    const body = buildLaunchPayload(spec, { ...baseOpts, feeds: grp.feeds, articleMode: grp.articleMode });
-    sent.push(await send(body));
+    const o = { ...baseOpts, feeds: grp.feeds, articleMode: grp.articleMode };
+    const body = apiVersion === 'v1' ? buildPublicLaunchPayload(spec, o) : buildLaunchPayload(spec, o);
+    sent.push(await send(() => (apiVersion === 'v1' ? client.createPublicAICampaign(body) : client.createAICampaign(body))));
   }
   const attempts = sent.reduce((s, x) => s + (x.attempts || 0), 0);
   const allOk = sent.length > 0 && sent.every((x) => x.ok);

@@ -91,7 +91,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: '', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: 'general', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: true, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', textSource: 'reference' });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: '', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: 'general', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: true, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', textSource: 'reference', apiVersion: 'v2' });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -146,6 +146,7 @@ export default function AILaunchView() {
     aspectRatio: p.aspectRatio,
     tarzoDomain: p.feeds.includes('tarzo') ? p.tarzoDomain : undefined,
     textSource: p.creativeMode === 'ai' ? p.textSource : undefined,
+    apiVersion: p.apiVersion,
   });
 
   // ---- Custom geo builder helpers ----
@@ -357,6 +358,13 @@ export default function AILaunchView() {
             <input style={inp} type="text" value={p.notes} onChange={(e) => set('notes', e.target.value)} /></div>
           <div style={field}><label style={lbl}>Intro text (top of image)</label>
             <input style={inp} type="text" placeholder="Read more about" value={p.introText} onChange={(e) => set('introText', e.target.value)} /></div>
+          {p.creativeMode === 'ai' && (
+            <div style={field}><label style={lbl}>API version</label>
+              <select style={sel} value={p.apiVersion} onChange={(e) => set('apiVersion', e.target.value)} title="V2 = internal API (current). V1 = public /public/v1 API (skl_live token) — new, for testing.">
+                <option value="v2">V2 — internal (default)</option>
+                <option value="v1">V1 — public /public/v1</option>
+              </select></div>
+          )}
           {p.creativeMode === 'ai' && (
             <div style={field}><label style={lbl}>Text Source</label>
               <select style={sel} value={p.textSource} onChange={(e) => set('textSource', e.target.value)} title="Where the on-image text comes from: Reference (keep the competitor image's text) or Keyword (use the main keyword).">

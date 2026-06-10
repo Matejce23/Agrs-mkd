@@ -181,6 +181,37 @@ export class SkalioClient {
     return this.#req('/api/ai-campaign/createAIcampaign', { method: 'POST', body, category: 'ai' });
   }
 
+  // V1 launch via the PUBLIC API (https://www.skalio.io/public/v1/ai-campaigns) using the
+  // skl_live_ token. Returns { processId, status, platform }.
+  async createPublicAICampaign(body) {
+    if (!this.publicToken || this.publicToken.startsWith('PASTE_')) {
+      const e = new Error('No Skalio public (skl_live_) token configured — needed for V1 (public API) launches.');
+      e.status = 400; throw e;
+    }
+    if (process.env.LOG_AI_PAYLOAD !== 'off') {
+      console.log(`\n===== [V1 public] ai-campaigns payload [${body?.mainKeyword || ''}] =====\n${JSON.stringify(body, null, 2)}\n===== end payload =====\n`);
+    }
+    await acquireRate(this.publicToken, 'ai');
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(`${PUBLIC_BASE}/public/v1/ai-campaigns`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${this.publicToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (res.status === 429 && attempt < 5) {
+        const ra = Number(res.headers.get('retry-after'));
+        await sleep((Number.isFinite(ra) && ra > 0 ? ra : Math.min(60, 2 ** attempt)) * 1000);
+        continue;
+      }
+      if (!res.ok) {
+        const t = await res.text().catch(() => '');
+        const e = new Error(`Skalio V1 ai-campaigns -> ${res.status}: ${t.slice(0, 300)}`);
+        e.status = res.status; throw e;
+      }
+      return res.json();
+    }
+  }
+
   // ---- MANUAL ARTICLE LOOKUP ----
   // Search the approved-article pool for a feed. `language` is the long name
   // ("English"/"Spanish"). Returns trimmed rows (no heavy articleContent body).

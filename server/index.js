@@ -256,6 +256,7 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
         articleModeByFeed: body.articleModeByFeed || null,   // per-feed AI/manual article (overrides articleMode)
         creativePreset: body.creativePreset, introText: body.introText, aspectRatio: body.aspectRatio,
         textSource: body.textSource === 'keyword' ? 'keyword' : 'reference',   // AI-creative text source (default reference)
+        apiVersion: body.apiVersion === 'v1' ? 'v1' : 'v2',                     // V1 = public API, V2 = internal (default)
         creativeInstructions: body.creativeInstructions || getState(req.user.sub).settings.aiCreativeInstructions || '',
         tarzoDomain: body.tarzoDomain,   // selected Tarzo landing domain ('' / 'auto' = rotate)
       },
