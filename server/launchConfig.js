@@ -10,7 +10,16 @@ export const DEFAULT_FEEDS = ['predicto', 'mine'];
 export const DEFAULT_FEED_SETUP = {
   predicto: { domain: 'storyimagur.com', articleStyle: '', url_structure: 'unified' },
   mine: { domain: 'www.all-you-search.com', articleStyle: 'bluen', adsCategory: 'l', url_structure: 'unified' },
+  tarzo: { domain: 'www.atv.com/dcg', articleStyle: '', url_structure: 'unified' },
 };
+
+// Tarzo landing domains (selectable per launch; "" / auto = rotate across these).
+export const TARZO_DOMAINS = [
+  'www.atv.com/dcg',
+  'www.snowmobile.com/dcg',
+  'www.thesimplifydaily.com/dcg',
+  'www.thetruthaboutcars.com/dcg',
+];
 
 // $5 Troas100 - No Special preset (captured). presetId pairs with it.
 export const DEFAULT_PRESET_ID = '798a88b4-39b0-4fbf-9053-f21fb12483ae';
@@ -27,7 +36,7 @@ export const DEFAULT_PRESET_DATA = {
       'instagram_stream', 'instagram_profile_reels', 'instagram_reels', 'instagram_ig_search', 'instagram_story',
     ],
     targetRoas: 1, bidStrategy: 'LOWEST_COST_WITH_MIN_ROAS', dailyBudget: 5,
-    pixelByFeed: { mine: '4312473092232443', predicto: '1460465192241342' },
+    pixelByFeed: { mine: '4312473092232443', predicto: '1460465192241342', tarzo: '2300469987129864' },
     scheduleOption: 'tomorrow', operationSystem: [], optimizationGoal: 'value_optimization',
   },
   campaign: { special_ad_categories: [] },

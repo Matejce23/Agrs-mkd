@@ -145,7 +145,7 @@ test('buildAiCreative: reference mode (1:1 with working payload) — null ref/as
   assert.equal(fc.textSource, undefined);        // no per-creative textSource
   assert.equal(fc.instructions, 'recolor it');
   assert.equal(fc.introText, 'Read more about');
-  assert.equal(fc.textStyle, null);
+  assert.equal(fc.textStyle, 'intro');
   assert.equal(fc.aspectRatio, null);
   assert.equal(fc.alignment, null);
 });
@@ -184,7 +184,7 @@ test('General AI mode: dashboard AI-reference shape (manualCreativeFiles + top-l
     assert.equal(c.textSource, undefined);     // NO per-creative textSource (matches working payload)
     assert.equal(c.aspectRatio, null);
     assert.equal(c.alignment, null);
-    assert.equal(c.textStyle, null);
+    assert.equal(c.textStyle, 'intro');     // intro present -> textStyle "intro"
     assert.equal(c.instructions, 'change colors');
     assert.equal(c.introText, 'Read more about');
   }
@@ -195,6 +195,21 @@ test('V2: bannerHeadline -> creativeSettings.headline (on-image text)', () => {
   const spec = { keyword: 'K', images: [{ id: 'i', URL: 'u', name: 'n', type: 'image' }], headline: 'H', primaryText: 'T', countries: ['US'], bannerHeadline: 'My Banner Text' };
   const g = buildLaunchPayload(spec, { buyer: 'mat', creativeMode: 'ai', creativePreset: 'general' }).aiGenerationSettings;
   assert.equal(g.creativeSettings.headline, 'My Banner Text');
+});
+
+test('Tarzo feed: domain override + manual articleId', () => {
+  const spec = { keyword: 'Dental Clips', images: [{ id: 'i', URL: 'u', name: 'n', type: 'image' }], headline: 'H', primaryText: 'T', countries: ['US'], articleByFeed: { tarzo: { articleId: 'art-1', articleName: 'Dental Clips' } } };
+  const p = buildLaunchPayload(spec, { buyer: 'mat', feeds: ['tarzo'], language: 'English - en', articleMode: 'manual', tarzoDomain: 'www.snowmobile.com/dcg' });
+  assert.deepEqual(p.feedSetupConfig.tarzo, { domain: 'www.snowmobile.com/dcg', articleStyle: '', url_structure: 'unified' });
+  assert.equal(p.articleId, 'art-1');                              // manual mode -> primary articleId set
+  assert.deepEqual(p.articleIds, [{ feed: 'tarzo', language: 'en', articleId: 'art-1', articleName: 'Dental Clips' }]);
+});
+
+test('Tarzo feed: default domain + AI mode keeps articleId null', () => {
+  const spec = { keyword: 'X', images: [{ id: 'i', URL: 'u' }], headline: 'H', primaryText: 'T', countries: ['US'] };
+  const p = buildLaunchPayload(spec, { buyer: 'mat', feeds: ['tarzo'] });
+  assert.equal(p.feedSetupConfig.tarzo.domain, 'www.atv.com/dcg');
+  assert.equal(p.articleId, null);
 });
 
 test('uses provided preset data', () => {

@@ -110,7 +110,7 @@ export function buildAiCreative(image, idx = 0, opts = {}) {
     id: `creative-${idx + 1}`,
     person: null, alignment: null, colorMode: null, fontStyle: null,
     introText: intro || null,
-    textStyle: null,
+    textStyle: intro ? 'intro' : null,
     aspectRatio: null, backgroundColor: null, graphicType: null,
     templateMode: 'reference', selectedLayout: null,
     customTemplateId: null, customTemplateName: null, customTemplatePreview: null, designElements: null,
@@ -132,9 +132,15 @@ export function buildAiCreative(image, idx = 0, opts = {}) {
  * untouched compliant images in manualCreativeFiles.
  */
 // Only include feed-setup config for the feeds actually being launched.
-function pickFeedSetup(feeds) {
+// tarzoDomain (optional) overrides the Tarzo landing domain for this launch.
+function pickFeedSetup(feeds, tarzoDomain) {
   const out = {};
-  for (const f of feeds || []) if (DEFAULT_FEED_SETUP[f]) out[f] = DEFAULT_FEED_SETUP[f];
+  for (const f of feeds || []) {
+    if (!DEFAULT_FEED_SETUP[f]) continue;
+    out[f] = (f === 'tarzo' && tarzoDomain)
+      ? { ...DEFAULT_FEED_SETUP[f], domain: tarzoDomain }
+      : DEFAULT_FEED_SETUP[f];
+  }
   return Object.keys(out).length ? out : DEFAULT_FEED_SETUP;
 }
 
@@ -214,9 +220,10 @@ export function buildLaunchPayload(spec, opts = {}) {
     notes: opts.notes ?? DEFAULT_NOTES,
     platform: 'Facebook',
     campaignsAmount: 1,
-    articleId: null,
+    // Manual-article mode sets the primary articleId to the first feed's article (matches dashboard); AI mode = null.
+    articleId: (manualArticle && articleIds.length) ? articleIds[0].articleId : null,
     articleIds,
-    feedSetupConfig: opts.feedSetup || pickFeedSetup(feeds),
+    feedSetupConfig: opts.feedSetup || pickFeedSetup(feeds, opts.tarzoDomain),
     presetId: opts.presetId || DEFAULT_PRESET_ID,
     presetData: opts.presetData || DEFAULT_PRESET_DATA,
     aiGenerationSettings: {

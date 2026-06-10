@@ -3,8 +3,7 @@
 // items it's given (after the user deletes any), with per-category presets.
 
 import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative } from './aiLaunch.js';
-import { buildPublicLaunchPayload } from './aiLaunchV1.js';
-import { DEFAULT_FEEDS } from './launchConfig.js';
+import { DEFAULT_FEEDS, TARZO_DOMAINS } from './launchConfig.js';
 import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normalizeMainKeyword, cleanMainKeyword } from './launchClassify.js';
 import { buildAdText } from './launchText.js';
 import { scanImage as realScanImage, visionConfigured } from './complianceVision.js';
@@ -226,39 +225,28 @@ export async function launchOne(client, item, ctx) {
     bannerHeadline: (item.bannerHeadline != null ? item.bannerHeadline : item.keyword),   // on-image text
     countries: item.geo, articleByFeed: item.articleByFeed,
   };
-  // API VERSION SELECTOR: 'v1' = public API (skl_live token, clean creative schema),
-  // 'v2' (default) = the current internal endpoint. Same preview/spec; only the launch differs.
-  const apiVersion = ctx.opts.apiVersion === 'v1' ? 'v1' : 'v2';
-  let body, sendCampaign;
-  if (apiVersion === 'v1') {
-    body = buildPublicLaunchPayload(spec, {
-      buyer: ctx.opts.buyer, language: ctx.language, feeds: ctx.feeds, notes: ctx.opts.notes,
-      keywordProvider: ctx.opts.keywordProvider, presetId: preset.presetId,
-      creativeMode: ctx.opts.creativeMode || 'manual', creativePreset: ctx.opts.creativePreset,
-      creativeInstructions: ctx.opts.creativeInstructions, introText: ctx.opts.introText,
-    });
-    sendCampaign = () => client.createPublicAICampaign(body);
-  } else {
-    body = buildLaunchPayload(spec, {
-      buyer: ctx.opts.buyer, language: ctx.language, feeds: ctx.feeds, notes: ctx.opts.notes,
-      keywordProvider: ctx.opts.keywordProvider, textTemplate: ctx.opts.textTemplate,
-      presetId: preset.presetId, presetData: preset.presetData,
-      creativeMode: ctx.opts.creativeMode || 'manual', creatives: ctx.opts.creatives || [],
-      creativePreset: ctx.opts.creativePreset, creativeInstructions: ctx.opts.creativeInstructions, introText: ctx.opts.introText,
-      aspectRatio: ctx.opts.aspectRatio,
-      articleMode: ctx.opts.articleMode || 'ai',
-    });
-    sendCampaign = () => client.createAICampaign(body);
-  }
+  const body = buildLaunchPayload(spec, {
+    buyer: ctx.opts.buyer, language: ctx.language, feeds: ctx.feeds, notes: ctx.opts.notes,
+    keywordProvider: ctx.opts.keywordProvider, textTemplate: ctx.opts.textTemplate,
+    presetId: preset.presetId, presetData: preset.presetData,
+    creativeMode: ctx.opts.creativeMode || 'manual', creatives: ctx.opts.creatives || [],
+    creativePreset: ctx.opts.creativePreset, creativeInstructions: ctx.opts.creativeInstructions, introText: ctx.opts.introText,
+    aspectRatio: ctx.opts.aspectRatio,
+    articleMode: ctx.opts.articleMode || 'ai',
+    // Tarzo landing domain: explicit pick, or "auto"/empty -> rotate randomly across the domains.
+    tarzoDomain: (ctx.opts.tarzoDomain && ctx.opts.tarzoDomain !== 'auto')
+      ? ctx.opts.tarzoDomain
+      : TARZO_DOMAINS[Math.floor(Math.random() * TARZO_DOMAINS.length)],
+  });
   // Skalio drops some connections under load ("fetch failed"); retry transient failures.
   const retries = Number(ctx.opts.retries ?? process.env.LAUNCH_RETRIES ?? 3);
   const retryMs = Number(ctx.opts.retryMs ?? process.env.LAUNCH_RETRY_MS ?? 2000);
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      const r = await sendCampaign();
+      const r = await client.createAICampaign(body);
       ctx.opts.onLaunched?.(item.keyword);
-      return { keyword: item.keyword, category: cat, ok: true, apiVersion, processId: r.processId, queued: r.data?.successful ?? null, attempts: attempt + 1 };
+      return { keyword: item.keyword, category: cat, ok: true, processId: r.processId, queued: r.data?.successful ?? null, attempts: attempt + 1 };
     } catch (e) {
       lastErr = e;
       if (attempt < retries) await sleep(retryMs * (attempt + 1)); // 2s, 4s, 6s backoff

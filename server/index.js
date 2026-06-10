@@ -182,7 +182,7 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
     const facets = await client.adSpyFacets({ date: `${ymd(start)},${ymd(end)}` });
     let channels = {};
     try { channels = await client.freeChannelsCount(); } catch (e) { console.warn('[channels]', e.message); }
-    const LAUNCH_FEEDS = ['predicto', 'mine']; // publishable feeds (for now)
+    const LAUNCH_FEEDS = ['predicto', 'mine', 'tarzo']; // publishable feeds
     // which special-category $5 Troas100 presets the buyer has (so the UI can warn if missing)
     const user = getUserByUsername(req.user.sub);
     const presetCoverage = { none: true, credit: false, employment: false, housing: false };
@@ -255,7 +255,7 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
         creativeMode: body.creativeMode || 'manual', creatives, articleMode: body.articleMode || 'ai',
         creativePreset: body.creativePreset, introText: body.introText, aspectRatio: body.aspectRatio,
         creativeInstructions: body.creativeInstructions || getState(req.user.sub).settings.aiCreativeInstructions || '',
-        apiVersion: body.apiVersion === 'v1' ? 'v1' : 'v2',   // V1 = public API, V2 = internal (default)
+        tarzoDomain: body.tarzoDomain,   // selected Tarzo landing domain ('' / 'auto' = rotate)
       },
       presetFor: presetForCategory, language: launchLanguage(body.language), feeds: body.feeds || DEFAULT_FEEDS,
     };
@@ -279,6 +279,15 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     if (tg.connected && tg.chatId) { sendTelegram(tg.chatId, `🚀 Launch started: ${items.length} campaign(s)…`).catch(() => {}); }
     res.json({ started: true, total: items.length, job: getActiveJob(username) });
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+// Skip campaign(s): record the keyword(s) as launched so they're treated as duplicates and
+// won't reappear on a refresh — without launching anything.
+app.post('/api/launch/skip', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const keywords = Array.isArray(b.keywords) ? b.keywords : (b.keyword ? [b.keyword] : []);
+  if (keywords.length) recordLaunchedKeywords(req.user.sub, keywords);
+  res.json({ ok: true, skipped: keywords.length });
 });
 
 // Saved "General" AI-creative instructions, per buyer (server-side so they follow the
