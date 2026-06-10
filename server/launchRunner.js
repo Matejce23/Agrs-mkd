@@ -148,8 +148,6 @@ export async function collectTargets(client, params, ctx = {}) {
 
       const category = classifyCategory(kw);
       const { primaryText, headline } = buildAdText(kw, category);  // always-manual compliant text
-      // manual-article auto-match for the feeds set to "manual" (per-feed), using the cleaned keyword
-      const articleByFeed = (manualFeeds.length && articleSearchFn) ? await matchArticles(cleaned) : null;
       const competitorGeo = parseGeo(primary?.geo);
       let geo;
       if (params.geoMode === 'ai') {
@@ -178,11 +176,29 @@ export async function collectTargets(client, params, ctx = {}) {
         // -> used to populate aiGenerationSettings.headlines / primaryTexts
         adHeadline: (primary && primary.description) || '',
         adPrimaryText: (primary && primary.texts) || '',
-        articleByFeed,   // { predicto: {articleId, articleName}|null, mine: {...} } or null
+        articleByFeed: null,   // filled in a parallel pass after the loop (manual feeds only)
+        _cleaned: cleaned,     // un-padded keyword used for article matching (removed before return)
       });
     }
     if (folders.length < 50) break;
   }
+
+  // Manual-article matching: run all keywords' lookups in parallel (bounded) instead of one
+  // at a time. Reads burst up to the 120/min cap, and this happens at PREVIEW (not launch),
+  // so it doesn't compete with the launch's rate budget. Same per-keyword search + best-of-N.
+  if (manualFeeds.length && articleSearchFn && items.length) {
+    const POOL = Math.max(1, Number(process.env.ARTICLE_MATCH_CONCURRENCY) || 8);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < items.length) {
+        const it = items[cursor++];
+        try { it.articleByFeed = await matchArticles(it._cleaned); } catch { /* leave null */ }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(POOL, items.length) }, worker));
+  }
+  for (const it of items) delete it._cleaned;   // strip the temp matching key
+
   return { items, stats, blocked: blockedList, duplicates: dupeList };
 }
 
@@ -264,13 +280,17 @@ export async function launchOne(client, item, ctx) {
     sent.push(await send(() => (apiVersion === 'v1' ? client.createPublicAICampaign(body) : client.createAICampaign(body))));
   }
   const attempts = sent.reduce((s, x) => s + (x.attempts || 0), 0);
+  // Actual campaigns = one per feed (each feed launches its own campaign). campaignsLaunched
+  // counts only the feeds whose group call succeeded; campaignsTotal = all feeds attempted.
+  const campaignsTotal = groups.reduce((s, g) => s + g.feeds.length, 0);
+  const campaignsLaunched = groups.reduce((s, g, i) => s + (sent[i]?.ok ? g.feeds.length : 0), 0);
   const allOk = sent.length > 0 && sent.every((x) => x.ok);
   if (allOk) {
     ctx.opts.onLaunched?.(item.keyword);
     const queued = sent.reduce((s, x) => s + (x.r?.data?.successful ?? 0), 0) || null;
-    return { keyword: item.keyword, category: cat, ok: true, processId: sent[0].r?.processId, queued, attempts };
+    return { keyword: item.keyword, category: cat, ok: true, processId: sent[0].r?.processId, queued, attempts, campaignsLaunched, campaignsTotal };
   }
-  return { keyword: item.keyword, category: cat, ok: false, error: (sent.find((x) => !x.ok) || {}).error || 'failed', attempts };
+  return { keyword: item.keyword, category: cat, ok: false, error: (sent.find((x) => !x.ok) || {}).error || 'failed', attempts, campaignsLaunched, campaignsTotal };
 }
 
 // Group feeds by their article mode. modeByFeed {feed:'ai'|'manual'} wins; else fallbackMode

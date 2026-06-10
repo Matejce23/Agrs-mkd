@@ -20,10 +20,13 @@ const jobs = new Map(); // username -> job
 
 const emptyCounts = () => ({ none: 0, credit: 0, employment: 0, housing: 0 });
 
+const feedsOf = (ctx) => Math.max(1, (ctx?.feeds?.length) || 1);
+
 function publicView(j) {
+  const remaining = j.queue.reduce((s, q) => s + feedsOf(q.ctx), 0);   // campaigns still queued
   return {
     id: j.id, status: j.status, total: j.total, launched: j.launched, failed: j.failed,
-    skipped: j.skipped, remaining: j.queue.length, processed: j.launched + j.failed + j.skipped,
+    skipped: j.skipped, remaining, processed: j.launched + j.failed + j.skipped,
     categoryCounts: j.categoryCounts, startedAt: j.startedAt, finishedAt: j.finishedAt,
     results: j.results.slice(-60),
   };
@@ -57,7 +60,7 @@ export function enqueueLaunch(username, client, items, ctx, hooks = {}, runner =
   job.client = client; job.hooks = hooks; job.runner = runner;   // refresh (token/hooks may change)
   if (options.concurrency) job.concurrency = Math.max(1, Math.min(Number(options.concurrency), 20)); // live control
   for (const item of items) job.queue.push({ item, ctx });
-  job.total += items.length;
+  job.total += items.length * feedsOf(ctx);   // total = real campaigns (keywords × feeds)
   pump(job);
   return job.id;
 }
@@ -72,14 +75,21 @@ async function worker(job) {
   while (job.queue.length) {
     if (job.active > (job.concurrency || CONCURRENCY)) break; // shed workers if the cap was lowered live
     const { item, ctx } = job.queue.shift();
+    const feeds = feedsOf(ctx);                       // campaigns this item represents
     if (STAGGER) await sleep(STAGGER);
     let res;
     try { res = await job.runner(job.client, item, ctx); }
     catch (e) { res = { keyword: item.keyword, category: item.category || 'none', ok: false, error: e.message }; }
     job.results.push(res);
-    if (res.ok) { const c = res.category || 'none'; job.launched++; job.categoryCounts[c] = (job.categoryCounts[c] || 0) + 1; }
-    else if (res.skipped) job.skipped++;
-    else job.failed++;
+    // Count REAL campaigns (per feed). campaignsLaunched/Total come from launchOne; fall back to `feeds`.
+    const total = res.campaignsTotal ?? feeds;
+    if (res.skipped) { job.skipped += total; }
+    else {
+      const launched = res.campaignsLaunched ?? (res.ok ? total : 0);
+      job.launched += launched;
+      job.failed += Math.max(0, total - launched);
+      if (launched > 0) { const c = res.category || 'none'; job.categoryCounts[c] = (job.categoryCounts[c] || 0) + 1; }
+    }
     if (!res.ok && job.hooks?.onFailed) { try { job.hooks.onFailed(item.keyword); } catch { /* */ } }
   }
   job.active--;
