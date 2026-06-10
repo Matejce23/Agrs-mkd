@@ -91,7 +91,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: '', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: 'general', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: true, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', textSource: 'reference', apiVersion: 'v2' });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: '', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: 'general', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', textSource: 'reference', apiVersion: 'v2' });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
