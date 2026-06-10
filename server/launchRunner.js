@@ -44,6 +44,10 @@ export async function collectTargets(client, params, ctx = {}) {
   const launched = ctx.launched instanceof Set ? ctx.launched : new Set();
   const f = filtersFor(params);
   const quantity = Math.max(1, Math.min(Number(params.quantity) || 1, 200));
+  // Scan depth scales with the requested quantity so a big dedupe set / heavy filtering can
+  // still be backfilled (each page = 50 folders). The loop early-stops once `quantity` items
+  // are collected, so this only digs deep when filtering eats folders. Env-tunable hard cap.
+  const maxPages = Math.min(Number(process.env.LAUNCH_MAX_PAGES) || 120, Math.max(8, Math.ceil(quantity / 2) + 8));
   const maxImages = Math.max(1, Math.min(Number(params.maxImages) || 2, 3));   // default 2 per campaign
   const stats = { scanned: 0, avoidedCompliance: 0, skippedDuplicate: 0, noImage: 0, oneWord: 0, imageScanned: 0, imageFixed: 0, imageRejected: 0 };
   const items = [];
@@ -86,7 +90,7 @@ export async function collectTargets(client, params, ctx = {}) {
     return out;
   }
 
-  for (let page = 1; page <= 5 && items.length < quantity; page++) {
+  for (let page = 1; page <= maxPages && items.length < quantity; page++) {
     const folders = await client.adSpyKeywordFolders({ ...f, page, limit: 50 });
     if (!folders.length) break;
     for (const folder of folders) {
