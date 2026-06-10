@@ -333,18 +333,18 @@ export default function AILaunchView() {
               <option value="RSOC Template 6">RSOC Template 6</option>
             </select></div>
           <div style={field}><label style={lbl}>Article (per feed)</label>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               {p.feeds.map((f) => (
-                <div key={f} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 12.5, minWidth: 64, color: 'var(--text-muted)' }}>{FEED_LABEL[f] || f}</span>
-                  <select style={{ ...sel, flex: 1, padding: '5px 8px', fontSize: 12.5 }} value={p.articleModeByFeed[f] || 'ai'}
+                <div key={f} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <span style={{ fontSize: 11.5, width: 48, flexShrink: 0, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={FEED_LABEL[f] || f}>{FEED_LABEL[f] || f}</span>
+                  <select style={{ ...sel, flex: 1, minWidth: 0, padding: '4px 6px', fontSize: 12 }} value={p.articleModeByFeed[f] || 'ai'}
                     onChange={(e) => set('articleModeByFeed', { ...p.articleModeByFeed, [f]: e.target.value })}>
-                    <option value="ai">AI article (generate)</option>
-                    <option value="manual">Manual (match existing)</option>
+                    <option value="ai">AI</option>
+                    <option value="manual">Manual</option>
                   </select>
                 </div>
               ))}
-              {!p.feeds.length && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Select feeds first</span>}
+              {!p.feeds.length && <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Select feeds first</span>}
             </div></div>
           <div style={field}><label style={lbl}>AI creative check (vision)</label>
             <select style={sel} value={p.scanImages ? 'on' : 'off'} onChange={(e) => set('scanImages', e.target.value === 'on')}>
