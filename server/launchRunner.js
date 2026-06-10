@@ -58,15 +58,19 @@ export async function collectTargets(client, params, ctx = {}) {
   // and pick the closest article. Cheap mitigations: low limit, cache per
   // (feed+keyword), and only when article mode is 'manual'. ctx.searchArticles is
   // injectable for tests; else use the live client (or null = disabled).
-  const articleMode = params.articleMode || 'ai';
-  const articleFeeds = params.feeds || DEFAULT_FEEDS;
+  const allFeeds = params.feeds || DEFAULT_FEEDS;
+  // Per-feed article mode: params.articleModeByFeed {feed:'ai'|'manual'} wins; else the legacy
+  // global params.articleMode. Only the feeds set to "manual" get article auto-matching.
+  const modeByFeed = params.articleModeByFeed || null;
+  const feedArticleMode = (f) => modeByFeed ? (modeByFeed[f] === 'manual' ? 'manual' : 'ai') : (params.articleMode === 'manual' ? 'manual' : 'ai');
+  const manualFeeds = allFeeds.filter((f) => feedArticleMode(f) === 'manual');
   const { searchLang } = languageParts(launchLanguage(params.language));
   const articleSearchFn = ('searchArticles' in ctx) ? ctx.searchArticles
     : (typeof client.searchArticles === 'function' ? (a) => client.searchArticles(a) : null);
   const articleCache = new Map();   // `${feed}::${normKw}` -> matched article|null
   async function matchArticles(cleanedKw) {
     const out = {};
-    await Promise.all(articleFeeds.map(async (feed) => {
+    await Promise.all(manualFeeds.map(async (feed) => {
       const key = `${feed}::${normKeyword(cleanedKw)}`;
       if (!articleCache.has(key)) {
         let best = null;
@@ -143,8 +147,8 @@ export async function collectTargets(client, params, ctx = {}) {
 
       const category = classifyCategory(kw);
       const { primaryText, headline } = buildAdText(kw, category);  // always-manual compliant text
-      // manual-article auto-match (per publishable feed) using the cleaned keyword
-      const articleByFeed = (articleMode === 'manual' && articleSearchFn) ? await matchArticles(cleaned) : null;
+      // manual-article auto-match for the feeds set to "manual" (per-feed), using the cleaned keyword
+      const articleByFeed = (manualFeeds.length && articleSearchFn) ? await matchArticles(cleaned) : null;
       const competitorGeo = parseGeo(primary?.geo);
       let geo;
       if (params.geoMode === 'ai') {
@@ -225,34 +229,53 @@ export async function launchOne(client, item, ctx) {
     bannerHeadline: (item.bannerHeadline != null ? item.bannerHeadline : item.keyword),   // on-image text
     countries: item.geo, articleByFeed: item.articleByFeed,
   };
-  const body = buildLaunchPayload(spec, {
-    buyer: ctx.opts.buyer, language: ctx.language, feeds: ctx.feeds, notes: ctx.opts.notes,
+  // Tarzo landing domain: explicit pick, or "auto"/empty -> rotate randomly across the domains.
+  const tarzoDomain = (ctx.opts.tarzoDomain && ctx.opts.tarzoDomain !== 'auto')
+    ? ctx.opts.tarzoDomain
+    : TARZO_DOMAINS[Math.floor(Math.random() * TARZO_DOMAINS.length)];
+  const baseOpts = {
+    buyer: ctx.opts.buyer, language: ctx.language, notes: ctx.opts.notes,
     keywordProvider: ctx.opts.keywordProvider, textTemplate: ctx.opts.textTemplate,
     presetId: preset.presetId, presetData: preset.presetData,
     creativeMode: ctx.opts.creativeMode || 'manual', creatives: ctx.opts.creatives || [],
     creativePreset: ctx.opts.creativePreset, creativeInstructions: ctx.opts.creativeInstructions, introText: ctx.opts.introText,
-    aspectRatio: ctx.opts.aspectRatio,
-    articleMode: ctx.opts.articleMode || 'ai',
-    // Tarzo landing domain: explicit pick, or "auto"/empty -> rotate randomly across the domains.
-    tarzoDomain: (ctx.opts.tarzoDomain && ctx.opts.tarzoDomain !== 'auto')
-      ? ctx.opts.tarzoDomain
-      : TARZO_DOMAINS[Math.floor(Math.random() * TARZO_DOMAINS.length)],
-  });
-  // Skalio drops some connections under load ("fetch failed"); retry transient failures.
+    aspectRatio: ctx.opts.aspectRatio, textSource: ctx.opts.textSource, tarzoDomain,
+  };
+  // Per-feed article mode: feeds with the same mode launch together; mixed modes split into
+  // one campaign per mode-group (Skalio's articleMode is per-campaign). Uniform = one call.
+  const groups = feedGroups(ctx.feeds, ctx.opts.articleModeByFeed, ctx.opts.articleMode || 'ai');
   const retries = Number(ctx.opts.retries ?? process.env.LAUNCH_RETRIES ?? 3);
   const retryMs = Number(ctx.opts.retryMs ?? process.env.LAUNCH_RETRY_MS ?? 2000);
-  let lastErr;
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      const r = await client.createAICampaign(body);
-      ctx.opts.onLaunched?.(item.keyword);
-      return { keyword: item.keyword, category: cat, ok: true, processId: r.processId, queued: r.data?.successful ?? null, attempts: attempt + 1 };
-    } catch (e) {
-      lastErr = e;
-      if (attempt < retries) await sleep(retryMs * (attempt + 1)); // 2s, 4s, 6s backoff
+  const send = async (body) => {
+    let lastErr;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try { return { ok: true, r: await client.createAICampaign(body), attempts: attempt + 1 }; }
+      catch (e) { lastErr = e; if (attempt < retries) await sleep(retryMs * (attempt + 1)); }
     }
+    return { ok: false, error: lastErr?.message || 'failed', attempts: retries + 1 };
+  };
+  const sent = [];
+  for (const grp of groups) {
+    const body = buildLaunchPayload(spec, { ...baseOpts, feeds: grp.feeds, articleMode: grp.articleMode });
+    sent.push(await send(body));
   }
-  return { keyword: item.keyword, category: cat, ok: false, error: lastErr?.message || 'failed', attempts: retries + 1 };
+  const attempts = sent.reduce((s, x) => s + (x.attempts || 0), 0);
+  const allOk = sent.length > 0 && sent.every((x) => x.ok);
+  if (allOk) {
+    ctx.opts.onLaunched?.(item.keyword);
+    const queued = sent.reduce((s, x) => s + (x.r?.data?.successful ?? 0), 0) || null;
+    return { keyword: item.keyword, category: cat, ok: true, processId: sent[0].r?.processId, queued, attempts };
+  }
+  return { keyword: item.keyword, category: cat, ok: false, error: (sent.find((x) => !x.ok) || {}).error || 'failed', attempts };
+}
+
+// Group feeds by their article mode. modeByFeed {feed:'ai'|'manual'} wins; else fallbackMode
+// applies to all. Returns [{articleMode, feeds:[...]}] — one entry per distinct mode present.
+function feedGroups(feeds, modeByFeed, fallbackMode) {
+  const modeOf = (f) => modeByFeed ? (modeByFeed[f] === 'manual' ? 'manual' : 'ai') : (fallbackMode === 'manual' ? 'manual' : 'ai');
+  const byMode = {};
+  for (const f of (feeds || [])) (byMode[modeOf(f)] ||= []).push(f);
+  return Object.entries(byMode).map(([articleMode, fs]) => ({ articleMode, feeds: fs }));
 }
 
 // Fire campaigns with bounded concurrency (Skalio generates each campaign synchronously,

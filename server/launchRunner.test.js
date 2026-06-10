@@ -42,6 +42,30 @@ test('General AI launch sends the raw ads-spy reference straight through (no fil
   assert.equal(g.creativeSettings.creatives[0].referenceFile.fileId, 'scrapper-ai-1-0');   // per-creative full ref too
 });
 
+test('per-feed article mode splits into one campaign per mode-group', async () => {
+  const bodies = [];
+  const client = { createAICampaign: async (b) => { bodies.push(b); return { processId: `p${bodies.length}`, data: { successful: 1 } }; } };
+  const ctx = { opts: { creativeMode: 'ai', creativePreset: 'general', articleModeByFeed: { tarzo: 'ai', mine: 'manual' }, retries: 0, retryMs: 0 }, presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['tarzo', 'mine'] };
+  const item = { keyword: 'K', category: 'none', geo: ['US'], images: [{ id: 's', URL: 'u', name: 'n', type: 'image', source: 'ads-spy' }], articleByFeed: { mine: { articleId: 'a1', articleName: 'A' } } };
+  const r = await launchOne(client, item, ctx);
+  assert.equal(r.ok, true);
+  assert.equal(bodies.length, 2);                                   // tarzo(ai) + mine(manual) = 2 campaigns
+  const byFeed = Object.fromEntries(bodies.map((b) => [b.feeds.join(','), b]));
+  assert.equal(byFeed.tarzo.aiGenerationSettings.articleMode, 'ai');
+  assert.deepEqual(byFeed.tarzo.articleIds, []);
+  assert.equal(byFeed.mine.aiGenerationSettings.articleMode, 'manual');
+  assert.deepEqual(byFeed.mine.articleIds, [{ feed: 'mine', language: 'en', articleId: 'a1', articleName: 'A' }]);
+});
+
+test('uniform article mode (or none) = single campaign', async () => {
+  let calls = 0;
+  const client = { createAICampaign: async () => { calls++; return { processId: 'p', data: { successful: 2 } }; } };
+  const ctx = { opts: { creativeMode: 'ai', creativePreset: 'general', retries: 0, retryMs: 0 }, presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['predicto', 'mine'] };
+  const r = await launchOne(client, { keyword: 'K', category: 'none', geo: ['US'], images: [{ id: 's', URL: 'u' }] }, ctx);
+  assert.equal(r.ok, true);
+  assert.equal(calls, 1);
+});
+
 const mkAd = (id, kw, img, geo = 'US, CA') => ({ id, main_keyword: kw, media_url_gcs: `["${img}"]`, page_name: 'P', description: `${kw} H`, texts: `${kw} T`, geo });
 
 function fakeClient({ folders, adsByKeyword, onCreate } = {}) {

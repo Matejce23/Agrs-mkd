@@ -1,8 +1,8 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, launchRun, getLaunchLog, getActiveJob, clearDedupe, skipKeyword, searchArticles, getAiInstructions, saveAiInstructions } from '../api.js';
 import { countryName, GEO_TEMPLATE_LABELS } from '../countries.js';
 
-const FEED_LABEL = { predicto: 'Predicto', mine: 'Mine', frontstory: 'FrontStory', mobitech: 'Mobitech', singular: 'Singular', tonic: 'Tonic' };
+const FEED_LABEL = { predicto: 'Predicto', mine: 'Mine', tarzo: 'Tarzo', frontstory: 'FrontStory', mobitech: 'Mobitech', singular: 'Singular', tonic: 'Tonic' };
 const LANG_LONG = { EN: 'English', ES: 'Spanish', DE: 'German', FR: 'French', IT: 'Italian', PT: 'Portuguese' };
 
 // Per-feed manual-article field: shows the matched article and a debounced search
@@ -12,34 +12,66 @@ function ArticleField({ feed, value, language, onPick }) {
   const [results, setResults] = useState(null);   // null = idle
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [coords, setCoords] = useState(null);
+  const inputRef = useRef(null);
+  const dropRef = useRef(null);
+
+  // Position the dropdown with position:fixed anchored to the input, so it escapes the
+  // card's clipping/overflow and never depends on card spacing.
+  const place = () => {
+    const el = inputRef.current; if (!el) return;
+    const r = el.getBoundingClientRect();
+    const width = Math.max(r.width, 420);
+    let left = r.left;
+    if (left + width > window.innerWidth - 10) left = Math.max(10, window.innerWidth - 10 - width);
+    setCoords({ top: Math.round(r.bottom + 5), left: Math.round(left), width: Math.round(width) });
+  };
+
   useEffect(() => {
     if (!q.trim()) { setResults(null); return; }
     const id = setTimeout(async () => {
       setBusy(true);
-      try { const r = await searchArticles({ feed, search: q, language }); setResults(r.articles || []); setOpen(true); }
+      try { const r = await searchArticles({ feed, search: q, language }); setResults(r.articles || []); setOpen(true); place(); }
       catch { setResults([]); }
       finally { setBusy(false); }
     }, 500);   // fire when done typing, not on a button
     return () => clearTimeout(id);
   }, [q, feed, language]);
+
+  // keep the dropdown aligned while open (scroll / resize) and close on outside click
+  useEffect(() => {
+    if (!open) return;
+    place();
+    const reposition = () => place();
+    const outside = (e) => { if (!inputRef.current?.contains(e.target) && !dropRef.current?.contains(e.target)) setOpen(false); };
+    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('resize', reposition);
+    document.addEventListener('mousedown', outside);
+    return () => {
+      window.removeEventListener('scroll', reposition, true);
+      window.removeEventListener('resize', reposition);
+      document.removeEventListener('mousedown', outside);
+    };
+  }, [open]);
+
   return (
-    <div style={{ marginTop: 8, position: 'relative' }}>
+    <div style={{ marginTop: 8 }}>
       <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>{FEED_LABEL[feed] || feed} Article</label>
       <div style={{ fontSize: 12, marginBottom: 4, color: value?.articleName ? 'var(--text)' : 'var(--danger)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={value?.articleName || ''}>
         {value?.articleName ? `✓ ${value.articleName}` : 'No match — search below'}
       </div>
-      <input value={q} placeholder={busy ? 'Searching…' : 'Search article…'} onChange={(e) => setQ(e.target.value)} onFocus={() => results && setOpen(true)}
+      <input ref={inputRef} value={q} placeholder={busy ? 'Searching…' : 'Search article…'} onChange={(e) => setQ(e.target.value)} onFocus={() => { if (results) { setOpen(true); place(); } }}
         style={{ width: '100%', fontSize: 12.5, padding: '6px 8px', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface-2)', color: 'inherit', boxSizing: 'border-box' }} />
-      {open && results && (
-        <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 6, marginTop: 4, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, maxHeight: 320, overflow: 'auto', boxShadow: '0 8px 24px rgba(0,0,0,0.22)' }}>
-          {!results.length && <div style={{ padding: '10px 12px', fontSize: 12.5, color: 'var(--text-muted)' }}>No articles found.</div>}
+      {open && results && coords && (
+        <div ref={dropRef} style={{ position: 'fixed', top: coords.top, left: coords.left, width: coords.width, zIndex: 4000, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, maxHeight: 460, overflow: 'auto', boxShadow: '0 12px 36px rgba(0,0,0,0.35)' }}>
+          {!results.length && <div style={{ padding: '12px 14px', fontSize: 13, color: 'var(--text-muted)' }}>No articles found.</div>}
           {results.map((a) => (
             <div key={a.articleId} onClick={() => { onPick({ articleId: a.articleId, articleName: a.headline }); setOpen(false); setQ(''); }}
-              style={{ padding: '9px 12px', cursor: 'pointer', borderBottom: '1px solid var(--border)' }}
+              style={{ padding: '11px 14px', cursor: 'pointer', borderBottom: '1px solid var(--border)' }}
               onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--surface-2)')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}>
-              <div style={{ fontSize: 13, lineHeight: 1.3 }}>{a.headline}</div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{a.mainKeyword}</div>
+              <div style={{ fontSize: 13.5, lineHeight: 1.35 }}>{a.headline}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>{a.mainKeyword}</div>
             </div>
           ))}
         </div>
@@ -59,7 +91,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: 'Read more about', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: 'general', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: true, concurrency: 4, articleMode: 'ai', aspectRatio: '1:1', tarzoDomain: 'auto' });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: '', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: 'general', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: true, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', textSource: 'reference' });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -107,12 +139,13 @@ export default function AILaunchView() {
     quantity: Number(p.quantity) || 1, geoMode: p.geoMode, feeds: p.feeds,
     customGeo: p.geoMode === 'custom' ? customGeo : undefined,
     keywordProvider: p.keywordProvider, textTemplate: p.textTemplate, scanImages: p.scanImages,
-    articleMode: p.articleMode,
+    articleModeByFeed: p.articleModeByFeed,
     creativeMode: p.creativeMode,
     creativePreset: p.creativeMode === 'ai' ? p.creativePresetId : undefined,
     creativeInstructions: (p.creativeMode === 'ai' && p.creativePresetId === 'general') ? aiInstr : undefined,
     aspectRatio: p.aspectRatio,
     tarzoDomain: p.feeds.includes('tarzo') ? p.tarzoDomain : undefined,
+    textSource: p.creativeMode === 'ai' ? p.textSource : undefined,
   });
 
   // ---- Custom geo builder helpers ----
@@ -299,11 +332,20 @@ export default function AILaunchView() {
               <option value="RSOC Template 5">RSOC Template 5</option>
               <option value="RSOC Template 6">RSOC Template 6</option>
             </select></div>
-          <div style={field}><label style={lbl}>Article</label>
-            <select style={sel} value={p.articleMode} onChange={(e) => set('articleMode', e.target.value)}>
-              <option value="ai">AI article (generate)</option>
-              <option value="manual">Manual (match existing)</option>
-            </select></div>
+          <div style={field}><label style={lbl}>Article (per feed)</label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {p.feeds.map((f) => (
+                <div key={f} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 12.5, minWidth: 64, color: 'var(--text-muted)' }}>{FEED_LABEL[f] || f}</span>
+                  <select style={{ ...sel, flex: 1, padding: '5px 8px', fontSize: 12.5 }} value={p.articleModeByFeed[f] || 'ai'}
+                    onChange={(e) => set('articleModeByFeed', { ...p.articleModeByFeed, [f]: e.target.value })}>
+                    <option value="ai">AI article (generate)</option>
+                    <option value="manual">Manual (match existing)</option>
+                  </select>
+                </div>
+              ))}
+              {!p.feeds.length && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Select feeds first</span>}
+            </div></div>
           <div style={field}><label style={lbl}>AI creative check (vision)</label>
             <select style={sel} value={p.scanImages ? 'on' : 'off'} onChange={(e) => set('scanImages', e.target.value === 'on')}>
               <option value="on">On — scan & fix images</option>
@@ -315,6 +357,13 @@ export default function AILaunchView() {
             <input style={inp} type="text" value={p.notes} onChange={(e) => set('notes', e.target.value)} /></div>
           <div style={field}><label style={lbl}>Intro text (top of image)</label>
             <input style={inp} type="text" placeholder="Read more about" value={p.introText} onChange={(e) => set('introText', e.target.value)} /></div>
+          {p.creativeMode === 'ai' && (
+            <div style={field}><label style={lbl}>Text Source</label>
+              <select style={sel} value={p.textSource} onChange={(e) => set('textSource', e.target.value)} title="Where the on-image text comes from: Reference (keep the competitor image's text) or Keyword (use the main keyword).">
+                <option value="reference">Reference</option>
+                <option value="keyword">Keyword</option>
+              </select></div>
+          )}
           {p.creativeMode === 'ai' && (
             <div style={field}><label style={lbl}>Creative preset</label>
               <select style={sel} value={p.creativePresetId} onChange={(e) => set('creativePresetId', e.target.value)}>
@@ -423,7 +472,7 @@ export default function AILaunchView() {
                     </div>
                     <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 7, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.geo?.length ? it.geo.slice(0, 6).join(', ') : 'no geo'}</div>
                     {it.fixedCount > 0 && <div onClick={() => setModalIndex(i)} style={{ fontSize: 12.5, color: '#c98a00', marginTop: 7, cursor: 'pointer', textDecoration: 'underline' }}>⚠ {it.fixedCount} image{it.fixedCount > 1 ? 's' : ''} need fixing</div>}
-                    {p.articleMode === 'manual' && (p.feeds || []).map((feed) => (
+                    {(p.feeds || []).filter((feed) => (p.articleModeByFeed[feed] || 'ai') === 'manual').map((feed) => (
                       <ArticleField key={feed} feed={feed} language={LANG_LONG[p.language] || 'English'}
                         value={it.articleByFeed?.[feed] || null} onPick={(art) => updateItemArticle(i, feed, art)} />
                     ))}

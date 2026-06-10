@@ -85,7 +85,7 @@ test('manual article: per-feed articleIds (AGRSAID) + articleMode manual, no gui
     },
   };
   const p = buildLaunchPayload(spec, { buyer: 'mat', feeds: ['predicto', 'mine'], language: 'English - en', articleMode: 'manual' });
-  assert.equal(p.articleId, null);
+  assert.equal(p.articleId, '80b98939-956e-4c05-a343');   // manual -> primary articleId = first feed's
   assert.equal(p.aiGenerationSettings.articleMode, 'manual');
   assert.equal(p.articleKeyword, 'Foldable Modern Mobility Devices');   // no " guide" suffix
   assert.deepEqual(p.articleIds, [

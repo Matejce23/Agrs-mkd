@@ -253,7 +253,9 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
       opts: {
         buyer: user.buyerCode, notes: body.notes, keywordProvider: body.keywordProvider, textTemplate: body.textTemplate,
         creativeMode: body.creativeMode || 'manual', creatives, articleMode: body.articleMode || 'ai',
+        articleModeByFeed: body.articleModeByFeed || null,   // per-feed AI/manual article (overrides articleMode)
         creativePreset: body.creativePreset, introText: body.introText, aspectRatio: body.aspectRatio,
+        textSource: body.textSource === 'keyword' ? 'keyword' : 'reference',   // AI-creative text source (default reference)
         creativeInstructions: body.creativeInstructions || getState(req.user.sub).settings.aiCreativeInstructions || '',
         tarzoDomain: body.tarzoDomain,   // selected Tarzo landing domain ('' / 'auto' = rotate)
       },

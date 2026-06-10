@@ -182,7 +182,7 @@ export function buildLaunchPayload(spec, opts = {}) {
     creatives.forEach((c, i) => { c.referenceFile = topReference(imgs[i]); });   // each creative carries the FULL reference object
     manualFiles = imgs;                                  // full ad-spy objects {id, URL, name, type, source}
     topReferenceFile = topReference(imgs[0]);            // top-level reference (full object too)
-    textSource = 'reference';                            // always, at creativeSettings level
+    textSource = (opts.textSource === 'keyword') ? 'keyword' : 'reference';   // from UI (default reference)
     // imageModel stays gpt-image-2-low (our fixed default) — unchanged.
   } else if (hasFix) {
     creativeMode = 'ai';
