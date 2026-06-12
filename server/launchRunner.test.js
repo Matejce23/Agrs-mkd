@@ -57,6 +57,34 @@ test('per-feed article mode splits into one campaign per mode-group', async () =
   assert.deepEqual(byFeed.mine.articleIds, [{ feed: 'mine', language: 'en', articleId: 'a1', articleName: 'A' }]);
 });
 
+test('per-item AI Article override flips just that campaign to AI', async () => {
+  const bodies = [];
+  const client = { createAICampaign: async (b) => { bodies.push(b); return { processId: 'p', data: { successful: 1 } }; } };
+  const ctx = { opts: { creativeMode: 'ai', creativePreset: 'general', articleModeByFeed: { mine: 'manual' }, retries: 0, retryMs: 0 }, presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['mine'] };
+  // global says mine=manual, but this item overrides mine->ai (no manual article for this kw)
+  const item = { keyword: 'K', category: 'none', geo: ['US'], images: [{ id: 's', URL: 'u' }], articleModeByFeed: { mine: 'ai' } };
+  const r = await launchOne(client, item, ctx);
+  assert.equal(r.ok, true);
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].aiGenerationSettings.articleMode, 'ai');   // override won
+});
+
+test('New API (v1): manual multi-feed splits per feed via public client', async () => {
+  const pub = [];
+  const client = {
+    createPublicAICampaign: async (b) => { pub.push(b); return { processId: 'p', status: 'PENDING' }; },
+    createAICampaign: async () => { throw new Error('should not call internal'); },
+  };
+  const ctx = { opts: { apiVersion: 'v1', creativeMode: 'ai', creativePreset: 'general', articleModeByFeed: { mine: 'manual', predicto: 'manual' }, retries: 0, retryMs: 0 }, presetFor: { none: { presetId: 'pid', presetData: {} } }, language: 'English - en', feeds: ['mine', 'predicto'] };
+  const item = { keyword: 'K', category: 'none', geo: ['US'], images: [{ id: 's', URL: 'u' }], articleByFeed: { mine: { articleId: 'a1' }, predicto: { articleId: 'a2' } } };
+  const r = await launchOne(client, item, ctx);
+  assert.equal(r.ok, true);
+  assert.equal(pub.length, 2);                                       // one public call per manual feed
+  assert.equal(pub.find((b) => b.feed[0] === 'mine').article.id, 'a1');
+  assert.equal(pub.find((b) => b.feed[0] === 'predicto').article.id, 'a2');
+  assert.equal(r.campaignsTotal, 2);
+});
+
 test('uniform article mode (or none) = single campaign', async () => {
   let calls = 0;
   const client = { createAICampaign: async () => { calls++; return { processId: 'p', data: { successful: 2 } }; } };

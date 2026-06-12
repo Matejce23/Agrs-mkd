@@ -91,7 +91,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: '', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'manual', creativePresetId: 'general', keywordProvider: 'openai', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', textSource: 'reference', apiVersion: 'v2' });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: '', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', textSource: 'keyword', apiVersion: 'v2' });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -185,6 +185,11 @@ export default function AILaunchView() {
   function updateItem(i, patch) { setItems((xs) => xs.map((it, j) => (j === i ? { ...it, ...patch } : it))); }
   function updateItemArticle(i, feed, article) {
     setItems((xs) => xs.map((it, j) => (j === i ? { ...it, articleByFeed: { ...(it.articleByFeed || {}), [feed]: article } } : it)));
+  }
+  // Per-card article-mode override: flip ONE campaign's feed to AI article (when no manual
+  // article exists) without skipping the whole card. Pass mode 'ai' to flip, 'manual' to undo.
+  function setItemFeedMode(i, feed, mode) {
+    setItems((xs) => xs.map((it, j) => (j === i ? { ...it, articleModeByFeed: { ...(it.articleModeByFeed || {}), [feed]: mode } } : it)));
   }
   // Remove a single creative from a campaign (so it can launch with just 1 image).
   function removeCreative(i, kind, idx) {
@@ -360,9 +365,9 @@ export default function AILaunchView() {
             <input style={inp} type="text" placeholder="Read more about" value={p.introText} onChange={(e) => set('introText', e.target.value)} /></div>
           {p.creativeMode === 'ai' && (
             <div style={field}><label style={lbl}>API version</label>
-              <select style={sel} value={p.apiVersion} onChange={(e) => set('apiVersion', e.target.value)} title="V2 = internal API (current). V1 = public /public/v1 API (skl_live token) — new, for testing.">
-                <option value="v2">V2 — internal (default)</option>
-                <option value="v1">V1 — public /public/v1</option>
+              <select style={sel} value={p.apiVersion} onChange={(e) => set('apiVersion', e.target.value)} title="Old Api = internal API (current, working). New Api = public /public/v1 API (skl_live token).">
+                <option value="v2">Old Api (default)</option>
+                <option value="v1">New Api</option>
               </select></div>
           )}
           {p.creativeMode === 'ai' && (
@@ -481,8 +486,22 @@ export default function AILaunchView() {
                     <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 7, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.geo?.length ? it.geo.slice(0, 6).join(', ') : 'no geo'}</div>
                     {it.fixedCount > 0 && <div onClick={() => setModalIndex(i)} style={{ fontSize: 12.5, color: '#c98a00', marginTop: 7, cursor: 'pointer', textDecoration: 'underline' }}>⚠ {it.fixedCount} image{it.fixedCount > 1 ? 's' : ''} need fixing</div>}
                     {(p.feeds || []).filter((feed) => (p.articleModeByFeed[feed] || 'ai') === 'manual').map((feed) => (
-                      <ArticleField key={feed} feed={feed} language={LANG_LONG[p.language] || 'English'}
-                        value={it.articleByFeed?.[feed] || null} onPick={(art) => updateItemArticle(i, feed, art)} />
+                      (it.articleModeByFeed?.[feed] === 'ai') ? (
+                        <div key={feed} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: 12.5 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>{FEED_LABEL[feed] || feed}: <b style={{ color: 'var(--text)' }}>AI article</b></span>
+                          <button type="button" onClick={() => setItemFeedMode(i, feed, 'manual')}
+                            style={{ fontSize: 11.5, padding: '2px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer' }}>Undo</button>
+                        </div>
+                      ) : (
+                        <div key={feed} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 6 }}>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <ArticleField feed={feed} language={LANG_LONG[p.language] || 'English'}
+                              value={it.articleByFeed?.[feed] || null} onPick={(art) => updateItemArticle(i, feed, art)} />
+                          </div>
+                          <button type="button" onClick={() => setItemFeedMode(i, feed, 'ai')} title="No manual article for this keyword? Switch just this campaign to an AI-generated article."
+                            style={{ fontSize: 11.5, padding: '6px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', whiteSpace: 'nowrap' }}>AI Article</button>
+                        </div>
+                      )
                     ))}
                   </div>
                 </div>

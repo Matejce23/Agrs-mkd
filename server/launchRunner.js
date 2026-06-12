@@ -264,9 +264,19 @@ export async function launchOne(client, item, ctx) {
   };
   // Per-feed article mode: feeds with the same mode launch together; mixed modes split into
   // one campaign per mode-group (Skalio's articleMode is per-campaign). Uniform = one call.
-  const groups = feedGroups(ctx.feeds, ctx.opts.articleModeByFeed, ctx.opts.articleMode || 'ai');
-  // API version: 'v1' = public API (skl_live token, clean creative schema), 'v2' (default) = internal.
+  // Per-item override (the card's "AI Article" button) wins over the launch-wide feed map —
+  // lets a single campaign skip a missing manual article without skipping the whole card.
+  const modeByFeed = { ...(ctx.opts.articleModeByFeed || {}), ...(item.articleModeByFeed || {}) };
+  let groups = feedGroups(ctx.feeds, modeByFeed, ctx.opts.articleMode || 'ai');
+  // API version: 'v1' = New (public) API (skl_live token, clean schema), 'v2' (default) = Old (internal).
   const apiVersion = ctx.opts.apiVersion === 'v1' ? 'v1' : 'v2';
+  // The public API takes a single article.id, so a multi-feed MANUAL group must become one
+  // call per feed (each feed has its own article). AI groups stay multi-feed (feed array OK).
+  if (apiVersion === 'v1') {
+    groups = groups.flatMap((g) => (g.articleMode === 'manual' && g.feeds.length > 1)
+      ? g.feeds.map((f) => ({ articleMode: 'manual', feeds: [f] }))
+      : [g]);
+  }
   const retries = Number(ctx.opts.retries ?? process.env.LAUNCH_RETRIES ?? 3);
   const retryMs = Number(ctx.opts.retryMs ?? process.env.LAUNCH_RETRY_MS ?? 2000);
   const send = async (fn) => {
