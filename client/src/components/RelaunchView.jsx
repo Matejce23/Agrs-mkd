@@ -22,6 +22,7 @@ function ListTab() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
+  const [sort, setSort] = useState({ field: 'roi', dir: 'desc' });
 
   async function load() {
     setCampaigns(null); setErr(''); setResult(null);
@@ -32,6 +33,14 @@ function ListTab() {
 
   const setAction = (id, mode) => setActions((a) => ({ ...a, [id]: a[id] === mode ? undefined : mode }));
   const selected = useMemo(() => (campaigns || []).filter((c) => actions[c.campaignId]), [campaigns, actions]);
+  const sorted = useMemo(() => {
+    const arr = (campaigns || []).slice();
+    const s = sort.dir === 'asc' ? 1 : -1;
+    arr.sort((a, b) => ((Number(a[sort.field]) || 0) - (Number(b[sort.field]) || 0)) * s);
+    return arr;
+  }, [campaigns, sort]);
+  const toggleSort = (field) => setSort((p) => (p.field === field ? { field, dir: p.dir === 'desc' ? 'asc' : 'desc' } : { field, dir: 'desc' }));
+  const sortArrow = (field) => (sort.field === field ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : '');
 
   async function launch() {
     if (!selected.length) return;
@@ -69,30 +78,45 @@ function ListTab() {
       {campaigns === null && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Loading campaigns…</div>}
       {campaigns && campaigns.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>No green Target-ROAS campaigns running 2+ days right now.</div>}
 
+      {campaigns && campaigns.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Sort:</span>
+          {[['roi', 'ROI'], ['cost', 'Cost']].map(([field, label]) => (
+            <button key={field} onClick={() => toggleSort(field)} style={{
+              fontSize: 12.5, padding: '5px 11px', borderRadius: 999, cursor: 'pointer',
+              border: '1px solid ' + (sort.field === field ? 'var(--accent)' : 'var(--border)'),
+              background: sort.field === field ? 'var(--accent)' : 'transparent',
+              color: sort.field === field ? '#fff' : 'var(--text)',
+            }}>{label}{sortArrow(field)}</button>
+          ))}
+        </div>
+      )}
+
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {(campaigns || []).map((c) => {
+        {sorted.map((c) => {
           const act = actions[c.campaignId];
           const expanded = !!open[c.campaignId];
           return (
             <div key={c.campaignId} style={{ background: 'var(--surface)', border: '1px solid ' + (act ? 'var(--accent)' : 'var(--border)'), borderRadius: 'var(--radius)', overflow: 'hidden' }}>
-              <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div onClick={() => setOpen((o) => ({ ...o, [c.campaignId]: !o[c.campaignId] }))}
+                title="Click to show/hide the per-day breakdown"
+                style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, cursor: 'pointer' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <button onClick={() => setOpen((o) => ({ ...o, [c.campaignId]: !o[c.campaignId] }))} title="Per-day breakdown"
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 13, width: 18 }}>{expanded ? '▾' : '▸'}</button>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 13, width: 14 }}>{expanded ? '▾' : '▸'}</span>
                   <span style={{ fontWeight: 600, fontSize: 13.5, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
                   <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{c.daysRunning}d running</span>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                  <label onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                     <input type="checkbox" checked={act === 'disable_relaunch'} onChange={() => setAction(c.campaignId, 'disable_relaunch')} /> Disable &amp; relaunch
                   </label>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                  <label onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                     <input type="checkbox" checked={act === 'relaunch'} onChange={() => setAction(c.campaignId, 'relaunch')} /> Relaunch
                   </label>
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, paddingLeft: 28 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, paddingLeft: 24 }}>
                   {COLS.map(([k, label, fmt]) => (
                     <span key={k} style={{ fontSize: 12 }}>
                       <span style={{ color: 'var(--text-muted)' }}>{label} </span>
-                      <b style={{ color: k === 'profit' ? profitColor(c.profit) : k === 'roi' ? profitColor(c.roi) : 'var(--text)' }}>{fmt(c[k])}</b>
+                      <b style={{ color: k === 'profit' ? profitColor(c.profit) : k === 'roi' ? profitColor(c.roi) : k === 'cost' ? '#eab308' : 'var(--text)' }}>{fmt(c[k])}</b>
                     </span>
                   ))}
                 </div>
@@ -111,7 +135,7 @@ function ListTab() {
                       {(c.days || []).map((d, i) => (
                         <tr key={i} style={{ textAlign: 'right', borderTop: '1px solid var(--border)' }}>
                           <td style={{ textAlign: 'left', padding: '4px 8px', color: 'var(--text-muted)' }}>{d.date}</td>
-                          {COLS.map(([k, , fmt]) => <td key={k} style={{ padding: '4px 8px', color: k === 'profit' ? profitColor(d.profit) : 'var(--text)' }}>{fmt(d[k])}</td>)}
+                          {COLS.map(([k, , fmt]) => <td key={k} style={{ padding: '4px 8px', color: k === 'profit' ? profitColor(d.profit) : k === 'cost' ? '#eab308' : 'var(--text)' }}>{fmt(d[k])}</td>)}
                         </tr>
                       ))}
                       {(!c.days || c.days.length === 0) && <tr><td colSpan={COLS.length + 1} style={{ padding: '6px 8px', color: 'var(--text-muted)' }}>No per-day data.</td></tr>}
