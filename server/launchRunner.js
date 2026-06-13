@@ -168,7 +168,10 @@ export async function collectTargets(client, params, ctx = {}) {
       const competitorGeo = parseGeo(primary?.geo);
       let geo;
       if (params.geoMode === 'ai') {
-        const ai = await geoForKeyword(kw);            // AI picks sensible countries from the keyword
+        // Feed the model the campaign language + special category so it can apply the
+        // language gate + country-locked rules (e.g. US-only govt programs, local services).
+        const langName = launchLanguage(params.language).split(' - ')[0];
+        const ai = await geoForKeyword(kw, { language: langName, category });
         geo = ai.length ? ai : competitorGeo;          // fall back to competitor geo
       } else if (params.geoMode === 'custom') {
         const custom = [...new Set(params.customGeo || [])];  // user-built country list, deduped
