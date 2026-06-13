@@ -68,6 +68,26 @@ export class SkalioClient {
     return this.#req(`/api/admin/auth/get-session?token=${encodeURIComponent(this.token)}`);
   }
 
+  // ---- HEALTH PINGS (for the live status bar) ----
+  // Raw fetch (NOT #req) so a bad status doesn't consume the rate bucket or loop on 429 —
+  // we just want up/down + latency. Old API = internal; New API = public /public/v1.
+  async pingOldApi() {
+    const t0 = Date.now();
+    try {
+      const res = await fetch(`${BASE}/api/admin/auth/get-session?token=${encodeURIComponent(this.token)}`, { headers: this.headers() });
+      return { ok: res.ok, status: res.status, ms: Date.now() - t0 };
+    } catch (e) { return { ok: false, error: e.message, ms: Date.now() - t0 }; }
+  }
+
+  async pingNewApi() {
+    if (!this.publicToken || this.publicToken.startsWith('PASTE_')) return { ok: false, reason: 'no_token' };
+    const t0 = Date.now();
+    try {
+      const res = await fetch(`${PUBLIC_BASE}/public/v1/feeds`, { headers: { authorization: `Bearer ${this.publicToken}`, accept: 'application/json' } });
+      return { ok: res.ok, status: res.status, ms: Date.now() - t0 };
+    } catch (e) { return { ok: false, error: e.message, ms: Date.now() - t0 }; }
+  }
+
   // List campaigns (current state) for a date range. Returns normalized campaigns.
   async getCampaigns({ startDate, endDate }) {
     const body = {
@@ -273,6 +293,16 @@ export class SkalioClient {
       return { id: f.id, URL: f.URL, name: f.name || name, type: f.type || 'image', size: Number(f.Size) || null };
     }
   }
+}
+
+// Facebook health = Graph API reachability (token-less). Any HTTP response < 500 means Graph
+// is up (a 400 "missing token" still proves it's reachable); a network error/5xx = down.
+export async function pingFacebook() {
+  const t0 = Date.now();
+  try {
+    const res = await fetch('https://graph.facebook.com/v19.0/', { method: 'GET' });
+    return { ok: res.status < 500, status: res.status, ms: Date.now() - t0 };
+  } catch (e) { return { ok: false, error: e.message, ms: Date.now() - t0 }; }
 }
 
 // "1 days,2 days,…N days" from a [min,max] range; null/empty → undefined (omit).

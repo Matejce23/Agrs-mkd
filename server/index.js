@@ -12,11 +12,12 @@ import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendL
 import { botConfigured, deepLink, sendTelegram, findChat } from './telegram.js';
 import { computeSuggestions, buildClient, TIMEZONE } from './optimizer.js';
 import { runForUser, startScheduler } from './botRunner.js';
-import { previewBatch, launchLanguage } from './launchRunner.js';
+import { previewBatch, launchLanguage, launchLanguageSet } from './launchRunner.js';
 import { enqueueLaunch, getActiveJob } from './launchJobs.js';
 import { DEFAULT_PRESET_DATA, DEFAULT_PRESET_ID, DEFAULT_FEEDS } from './launchConfig.js';
 import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL, GEO_TEMPLATES } from './launchClassify.js';
 import { DEFAULT_AI_CREATIVE_INSTRUCTIONS } from './launchConfig.js';
+import { pingFacebook } from './skalioClient.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -225,6 +226,23 @@ app.get('/api/launch/creative-presets', requireAuth, async (req, res) => {
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
 });
 
+// Live API status for the launch screen: Old (internal) + New (public) Skalio + Facebook Graph.
+// Each check is capped so the endpoint always returns fast even if one hangs.
+app.get('/api/launch/status', requireAuth, async (req, res) => {
+  const withTimeout = (p, ms = 6000) => Promise.race([
+    Promise.resolve(p).catch((e) => ({ ok: false, error: e.message })),
+    new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: 'timeout' }), ms)),
+  ]);
+  let client;
+  try { client = buildClient(req.user.sub); } catch (e) { return res.status(500).json({ error: e.message }); }
+  const [skalioOld, skalioNew, facebook] = await Promise.all([
+    withTimeout(client.pingOldApi()),
+    withTimeout(client.pingNewApi()),
+    withTimeout(pingFacebook()),
+  ]);
+  res.json({ skalioOld, skalioNew, facebook, checkedAt: new Date().toISOString() });
+});
+
 app.post('/api/launch/preview', requireAuth, async (req, res) => {
   try {
     const client = buildClient(req.user.sub);
@@ -259,8 +277,13 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
         apiVersion: body.apiVersion === 'v1' ? 'v1' : 'v2',                     // V1 = public API, V2 = internal (default)
         creativeInstructions: body.creativeInstructions || getState(req.user.sub).settings.aiCreativeInstructions || '',
         tarzoDomain: body.tarzoDomain,   // selected Tarzo landing domain ('' / 'auto' = rotate)
+        mineDomain: body.mineDomain, predictoDomain: body.predictoDomain,   // 'auto' = rotate per feed
+        mineStyle: body.mineStyle, mineAdsCategory: body.mineAdsCategory,   // Mine landing style + ads category
       },
       presetFor: presetForCategory, language: launchLanguage(body.language), feeds: body.feeds || DEFAULT_FEEDS,
+      // Target launch languages = scrape language + "Also launch in" extras (deduped, normalized).
+      // Empty extras = single-language launch (unchanged). Each campaign launches once per language.
+      languages: launchLanguageSet(body.language, body.extraLanguages),
     };
     const hooks = {
       onFailed: (kw) => { try { removeLaunchedKeywords(username, [kw]); } catch { /* */ } },

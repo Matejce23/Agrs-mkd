@@ -14,24 +14,11 @@
 //   • article: { mode:'ai' } or { mode:'manual', id:<AGRSAID> }.
 //   • keywords/texts: AI-generated server-side (provider from the UI; gemini default).
 
-import { DEFAULT_FEEDS, DEFAULT_FEED_SETUP, DEFAULT_PRESET_ID, DEFAULT_AI_CREATIVE_INSTRUCTIONS } from './launchConfig.js';
+import { DEFAULT_FEEDS, DEFAULT_PRESET_ID, DEFAULT_AI_CREATIVE_INSTRUCTIONS, buildFeedSetup } from './launchConfig.js';
 
 // Public API image model. The public docs list gemini-* but gpt-image-2-low is ALSO accepted
 // (just undocumented) and is the only model we use — same as the Old API.
 const PUBLIC_IMAGE_MODEL = 'gpt-image-2-low';
-
-// Public feedSetupConfig: { <feed>: { domain, ... } }. Reuse the same per-feed setup the Old
-// API uses (domain + articleStyle/adsCategory/url_structure), so landing pages match.
-// tarzoDomain (optional) overrides the Tarzo landing domain for this launch.
-function publicFeedSetup(feeds, tarzoDomain) {
-  const out = {};
-  for (const f of feeds || []) {
-    const base = DEFAULT_FEED_SETUP[f];
-    if (!base) continue;
-    out[f] = (f === 'tarzo' && tarzoDomain) ? { ...base, domain: tarzoDomain } : base;
-  }
-  return Object.keys(out).length ? out : undefined;
-}
 
 export function buildPublicCreative(spec, opts = {}) {
   const images = spec.images || [];
@@ -45,22 +32,33 @@ export function buildPublicCreative(spec, opts = {}) {
     // the main keyword. The public creative has no textSource field, so headline is the lever.
     const headline = (opts.textSource === 'reference') ? '' : (spec.bannerHeadline || '');
     const instructions = (opts.creativeInstructions != null) ? opts.creativeInstructions : DEFAULT_AI_CREATIVE_INSTRUCTIONS;
+    // Intro/aspect fields, reused at top level AND inside each variation (variations REPLACE the
+    // inline creative — they do NOT inherit top-level textStyle/introText, so a multi-image ad
+    // would render with no intro unless we repeat them here).
+    const introFields = intro ? { textStyle: 'intro', introText: intro } : { textStyle: 'no_intro' };
+    const aspect = opts.aspectRatio ? { aspectRatio: opts.aspectRatio } : {};
     const base = {
       mode: 'ai',
       model: PUBLIC_IMAGE_MODEL,
       templateMode: 'reference',
       headline,
       instructions,
-      textStyle: intro ? 'intro' : 'no_intro',
-      ...(intro ? { introText: intro } : {}),
-      ...(opts.aspectRatio ? { aspectRatio: opts.aspectRatio } : {}),
+      ...introFields,
+      ...aspect,
+      // ALWAYS set a top-level referenceImage: templateMode:'reference' with no reference image
+      // is what made the multi-image call error/time out (which then triggered the retry that
+      // double-launched). With variations present this top-level one just satisfies validation.
+      referenceImage: images[0].URL,
     };
-    if (images.length === 1) {
-      base.referenceImage = images[0].URL;
-    } else {
-      // One ad per image. Each variation inherits model/instructions/textStyle from `base`
-      // and carries its own reference image + the banner headline.
-      base.variations = images.map((img) => ({ referenceImage: img.URL, templateMode: 'reference', headline }));
+    if (images.length > 1) {
+      // One ad per image. Each variation is a full creative (carries its own intro + aspect).
+      base.variations = images.map((img) => ({
+        referenceImage: img.URL,
+        templateMode: 'reference',
+        headline,
+        ...introFields,
+        ...aspect,
+      }));
     }
     return base;
   }
@@ -72,7 +70,8 @@ export function buildPublicCreative(spec, opts = {}) {
 export function buildPublicLaunchPayload(spec, opts = {}) {
   const feeds = opts.feeds || DEFAULT_FEEDS;
   const countries = (spec.countries && spec.countries.length) ? spec.countries : ['WW'];
-  const feedSetup = publicFeedSetup(feeds, opts.tarzoDomain);
+  // Same per-feed feedSetupConfig as the Old API (domain + mine style/adsCategory).
+  const feedSetup = buildFeedSetup(feeds, opts);
   const manualArticle = opts.articleMode === 'manual';
   // Manual mode attaches an existing article by AGRSAID. The public API takes a single
   // article.id, so the runner splits manual launches to one feed per call — here we read

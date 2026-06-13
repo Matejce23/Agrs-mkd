@@ -21,6 +21,82 @@ export const TARZO_DOMAINS = [
   'www.thetruthaboutcars.com/dcg',
 ];
 
+// Predicto landing domains (auto = rotate across these).
+export const PREDICTO_DOMAINS = [
+  'therocketsscience.com', 'query-pilot.com', 'familylifespace.com', 'analogaudiohub.com',
+  'wealthyandstylish.com', 'traveler-door.com', 'butterflyarchive.com', 'normapproves.com',
+  'quizquests.com', 'instructseek.com', 'theinkforager.com', 'storyimagur.com', 'sportfoy.com',
+];
+
+// Mine landing domains (auto = rotate across these).
+export const MINE_DOMAINS = [
+  'www.owlsintel.com', 'www.sharpminute.com', 'www.insights-daily.com', 'www.wiserlens.com',
+  'www.trendspeaks.com', 'www.getdailyinsights.com', 'articlespeaks.com', 'www.trendy-topics.com',
+  'www.earlybullets.com', 'www.sharksmind.com', 'www.digestinsights.com', 'www.yourinsightvault.com',
+  'www.topinsightstoday.com', 'www.articlespeaks.com', 'www.whatpeoplesee.com', 'www.morningpools.com',
+  'www.all-you-search.com',
+];
+
+// Auto-rotate domains per feed. List per feed; falls back to the feed's default domain.
+export const DOMAINS_BY_FEED = { predicto: PREDICTO_DOMAINS, mine: MINE_DOMAINS, tarzo: TARZO_DOMAINS };
+
+// Mine article styles — only the "(Image)" variants (embed an image header on the landing page).
+// label -> API code. Default 'bluen' (Blue (Image)).
+export const MINE_STYLES = [
+  { code: 'bluen', label: 'Blue (Image)' },
+  { code: 'blackn', label: 'Black (Image)' },
+  { code: 'ngreen', label: 'Green (Image)' },
+  { code: 'nred', label: 'Red (Image)' },
+  { code: 'nyellow', label: 'Yellow (Image)' },
+  { code: 'nbrown', label: 'Brown (Image)' },
+  { code: 'ngrey', label: 'Grey (Image)' },
+  { code: 'norange', label: 'Orange (Image)' },
+  { code: 'nwhite', label: 'White Blue (Image)' },
+  { code: 'nwhitey', label: 'White Yellow (Image)' },
+];
+
+// Mine ads category — label -> API code (matches the captured feedSetupConfig: 'l'/'m'/'h').
+export const MINE_ADS_CATEGORIES = [
+  { code: 'l', label: 'Low (Default)' },
+  { code: 'm', label: 'Medium' },
+  { code: 'h', label: 'High' },
+];
+
+// Resolve the per-feed feedSetupConfig sent to BOTH APIs. Applies, per feed:
+//   • domain   — from opts.domainByFeed[feed] (already resolved: a pick, or auto-rotated)
+//   • mine only: articleStyle (opts.mineStyle) + adsCategory (opts.mineAdsCategory)
+// Unspecified fields keep the feed's defaults from DEFAULT_FEED_SETUP.
+export function buildFeedSetup(feeds, opts = {}) {
+  // Prefer a resolved domainByFeed map (from the runner); fall back to per-feed domain opts
+  // (tarzoDomain/mineDomain/predictoDomain) for direct callers. 'auto'/'' is not a literal domain.
+  const domainByFeed = { ...(opts.domainByFeed || {}) };
+  const direct = { tarzo: opts.tarzoDomain, mine: opts.mineDomain, predicto: opts.predictoDomain };
+  for (const [f, d] of Object.entries(direct)) {
+    if (d && d !== 'auto' && domainByFeed[f] == null) domainByFeed[f] = d;
+  }
+  const out = {};
+  for (const f of feeds || []) {
+    const base = DEFAULT_FEED_SETUP[f];
+    if (!base) continue;
+    const cfg = { ...base };
+    if (domainByFeed[f]) cfg.domain = domainByFeed[f];
+    if (f === 'mine') {
+      if (opts.mineStyle) cfg.articleStyle = opts.mineStyle;
+      if (opts.mineAdsCategory) cfg.adsCategory = opts.mineAdsCategory;
+    }
+    out[f] = cfg;
+  }
+  return Object.keys(out).length ? out : { ...DEFAULT_FEED_SETUP };
+}
+
+// Resolve one feed's domain: an explicit pick wins; 'auto'/'' rotates randomly across its list.
+export function pickFeedDomain(feed, sel) {
+  if (sel && sel !== 'auto') return sel;
+  const list = DOMAINS_BY_FEED[feed];
+  if (!list || !list.length) return DEFAULT_FEED_SETUP[feed]?.domain;
+  return list[Math.floor(Math.random() * list.length)];
+}
+
 // $5 Troas100 - No Special preset (captured). presetId pairs with it.
 export const DEFAULT_PRESET_ID = '798a88b4-39b0-4fbf-9053-f21fb12483ae';
 export const DEFAULT_PRESET_DATA = {

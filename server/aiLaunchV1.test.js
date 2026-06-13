@@ -21,23 +21,27 @@ test('New API: AI reference creative, single image', () => {
   assert.ok(!c.variations);
 });
 
-test('New API: AI reference -> one ad per image via variations', () => {
+test('New API: AI reference -> one ad per image via variations (+ top-level referenceImage)', () => {
   const c = buildPublicCreative(
     { images: [img('a'), img('b'), img('c')], bannerHeadline: 'Banner' },
-    { creativeMode: 'ai', creativePreset: 'general' },
+    { creativeMode: 'ai', creativePreset: 'general', introText: 'Read more about', aspectRatio: '1:1' },
   );
   assert.equal(c.mode, 'ai');
+  assert.equal(c.referenceImage, 'https://x/a.jpg');   // top-level always set (validity fix)
   assert.equal(c.variations.length, 3);
   assert.deepEqual(c.variations.map((v) => v.referenceImage), ['https://x/a.jpg', 'https://x/b.jpg', 'https://x/c.jpg']);
+  // each variation is a FULL creative: headline + intro + aspect (not inherited from top level)
   assert.ok(c.variations.every((v) => v.headline === 'Banner' && v.templateMode === 'reference'));
+  assert.ok(c.variations.every((v) => v.textStyle === 'intro' && v.introText === 'Read more about' && v.aspectRatio === '1:1'));
 });
 
-test('New API: textSource keyword -> headline = banner text', () => {
+test('New API: textSource keyword -> headline = banner text on every variation', () => {
   const c = buildPublicCreative(
     { images: [img('a'), img('b')], bannerHeadline: 'My Banner' },
     { creativeMode: 'ai', creativePreset: 'general', textSource: 'keyword' },
   );
-  assert.equal(c.referenceImage || c.variations.length, 2);   // multi-image -> variations
+  assert.equal(c.variations.length, 2);
+  assert.equal(c.referenceImage, 'https://x/a.jpg');
   assert.ok(c.variations.every((v) => v.headline === 'My Banner'));
 });
 
@@ -103,10 +107,13 @@ test('New API: manual article attaches AGRSAID', () => {
   assert.deepEqual(p.article, { mode: 'manual', id: 'AID-1' });
 });
 
-test('New API: tarzo domain override flows into feedSetupConfig', () => {
+test('New API: domainByFeed + mine style/category flow into feedSetupConfig', () => {
   const p = buildPublicLaunchPayload(
     { keyword: 'k', images: [img('a')], countries: ['US'] },
-    { buyer: 'mat', feeds: ['tarzo'], tarzoDomain: 'www.snowmobile.com/dcg' },
+    { buyer: 'mat', feeds: ['mine', 'predicto'], domainByFeed: { mine: 'www.wiserlens.com', predicto: 'sportfoy.com' }, mineStyle: 'norange', mineAdsCategory: 'h' },
   );
-  assert.equal(p.feedSetupConfig.tarzo.domain, 'www.snowmobile.com/dcg');
+  assert.equal(p.feedSetupConfig.mine.domain, 'www.wiserlens.com');
+  assert.equal(p.feedSetupConfig.mine.articleStyle, 'norange');
+  assert.equal(p.feedSetupConfig.mine.adsCategory, 'h');
+  assert.equal(p.feedSetupConfig.predicto.domain, 'sportfoy.com');
 });

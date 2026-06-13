@@ -1,8 +1,38 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative, buildAiCreative } from './aiLaunch.js';
+import { buildFeedSetup, pickFeedDomain, MINE_DOMAINS, PREDICTO_DOMAINS } from './launchConfig.js';
 
 const mkAd = (id, img) => ({ id, media_url_gcs: `["${img}"]`, page_name: 'Page', description: 'H', texts: 'T', geo: 'US, CA' });
+
+test('pickFeedDomain: explicit pick wins, auto rotates within the list', () => {
+  assert.equal(pickFeedDomain('mine', 'www.owlsintel.com'), 'www.owlsintel.com');
+  assert.ok(MINE_DOMAINS.includes(pickFeedDomain('mine', 'auto')));
+  assert.ok(PREDICTO_DOMAINS.includes(pickFeedDomain('predicto', '')));
+});
+
+test('buildFeedSetup: domain override + mine style/adsCategory', () => {
+  const fs = buildFeedSetup(['mine', 'predicto'], {
+    domainByFeed: { mine: 'www.wiserlens.com', predicto: 'sportfoy.com' },
+    mineStyle: 'nred', mineAdsCategory: 'h',
+  });
+  assert.equal(fs.mine.domain, 'www.wiserlens.com');
+  assert.equal(fs.mine.articleStyle, 'nred');
+  assert.equal(fs.mine.adsCategory, 'h');
+  assert.equal(fs.predicto.domain, 'sportfoy.com');
+  // predicto carries no style/adsCategory override (domain only)
+  assert.equal(fs.predicto.articleStyle, '');
+});
+
+test('buildLaunchPayload (Old API) applies resolved domain + mine style/category', () => {
+  const p = buildLaunchPayload(
+    { keyword: 'k', images: [{ id: 's', URL: 'u' }], countries: ['US'] },
+    { buyer: 'mat', feeds: ['mine'], domainByFeed: { mine: 'www.sharksmind.com' }, mineStyle: 'ngreen', mineAdsCategory: 'm' },
+  );
+  assert.equal(p.feedSetupConfig.mine.domain, 'www.sharksmind.com');
+  assert.equal(p.feedSetupConfig.mine.articleStyle, 'ngreen');
+  assert.equal(p.feedSetupConfig.mine.adsCategory, 'm');
+});
 
 test('imagesFromAds returns up to 3 DISTINCT images', () => {
   const ads = [mkAd('1', 'https://g/a.jpg'), mkAd('2', 'https://g/a.jpg'), mkAd('3', 'https://g/b.jpg'), mkAd('4', 'https://g/c.jpg'), mkAd('5', 'https://g/d.jpg')];

@@ -3,8 +3,9 @@
 // items can be edited/deleted client-side and launched exactly as shown.
 
 import {
-  DEFAULT_FEEDS, DEFAULT_FEED_SETUP, DEFAULT_PRESET_ID, DEFAULT_PRESET_DATA,
+  DEFAULT_FEEDS, DEFAULT_PRESET_ID, DEFAULT_PRESET_DATA,
   DEFAULT_AI_GEN, DEFAULT_NOTES, DEFAULT_ARTICLE_SUFFIX, DEFAULT_AI_CREATIVE_INSTRUCTIONS,
+  buildFeedSetup,
 } from './launchConfig.js';
 
 export function parseGeo(geo) {
@@ -131,19 +132,6 @@ export function buildAiCreative(image, idx = 0, opts = {}) {
  * fixCreatives exist the campaign runs in 'ai' mode but still carries the
  * untouched compliant images in manualCreativeFiles.
  */
-// Only include feed-setup config for the feeds actually being launched.
-// tarzoDomain (optional) overrides the Tarzo landing domain for this launch.
-function pickFeedSetup(feeds, tarzoDomain) {
-  const out = {};
-  for (const f of feeds || []) {
-    if (!DEFAULT_FEED_SETUP[f]) continue;
-    out[f] = (f === 'tarzo' && tarzoDomain)
-      ? { ...DEFAULT_FEED_SETUP[f], domain: tarzoDomain }
-      : DEFAULT_FEED_SETUP[f];
-  }
-  return Object.keys(out).length ? out : DEFAULT_FEED_SETUP;
-}
-
 export function buildLaunchPayload(spec, opts = {}) {
   const language = opts.language || 'English - en';
   const feeds = opts.feeds || DEFAULT_FEEDS;
@@ -223,7 +211,7 @@ export function buildLaunchPayload(spec, opts = {}) {
     // Manual-article mode sets the primary articleId to the first feed's article (matches dashboard); AI mode = null.
     articleId: (manualArticle && articleIds.length) ? articleIds[0].articleId : null,
     articleIds,
-    feedSetupConfig: opts.feedSetup || pickFeedSetup(feeds, opts.tarzoDomain),
+    feedSetupConfig: opts.feedSetup || buildFeedSetup(feeds, opts),
     presetId: opts.presetId || DEFAULT_PRESET_ID,
     presetData: opts.presetData || DEFAULT_PRESET_DATA,
     aiGenerationSettings: {

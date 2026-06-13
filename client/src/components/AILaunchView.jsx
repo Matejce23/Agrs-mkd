@@ -1,8 +1,17 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, launchRun, getLaunchLog, getActiveJob, clearDedupe, skipKeyword, searchArticles, getAiInstructions, saveAiInstructions } from '../api.js';
+import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, launchRun, getLaunchLog, getActiveJob, clearDedupe, skipKeyword, searchArticles, getAiInstructions, saveAiInstructions, getApiStatus } from '../api.js';
 import { countryName, GEO_TEMPLATE_LABELS } from '../countries.js';
 
 const FEED_LABEL = { predicto: 'Predicto', mine: 'Mine', tarzo: 'Tarzo', frontstory: 'FrontStory', mobitech: 'Mobitech', singular: 'Singular', tonic: 'Tonic' };
+
+// Landing domains per feed (auto = rotate). Mirror server/launchConfig.js.
+const PREDICTO_DOMAINS = ['therocketsscience.com', 'query-pilot.com', 'familylifespace.com', 'analogaudiohub.com', 'wealthyandstylish.com', 'traveler-door.com', 'butterflyarchive.com', 'normapproves.com', 'quizquests.com', 'instructseek.com', 'theinkforager.com', 'storyimagur.com', 'sportfoy.com'];
+const MINE_DOMAINS = ['www.owlsintel.com', 'www.sharpminute.com', 'www.insights-daily.com', 'www.wiserlens.com', 'www.trendspeaks.com', 'www.getdailyinsights.com', 'articlespeaks.com', 'www.trendy-topics.com', 'www.earlybullets.com', 'www.sharksmind.com', 'www.digestinsights.com', 'www.yourinsightvault.com', 'www.topinsightstoday.com', 'www.articlespeaks.com', 'www.whatpeoplesee.com', 'www.morningpools.com', 'www.all-you-search.com'];
+const MINE_STYLES = [['bluen', 'Blue (Image)'], ['blackn', 'Black (Image)'], ['ngreen', 'Green (Image)'], ['nred', 'Red (Image)'], ['nyellow', 'Yellow (Image)'], ['nbrown', 'Brown (Image)'], ['ngrey', 'Grey (Image)'], ['norange', 'Orange (Image)'], ['nwhite', 'White Blue (Image)'], ['nwhitey', 'White Yellow (Image)']];
+const MINE_ADS_CATEGORIES = [['l', 'Low (Default)'], ['m', 'Medium'], ['h', 'High']];
+
+// Target languages for "Also launch in" (labeled "Name - code" form Skalio accepts).
+const LAUNCH_LANGUAGES = ['English - en', 'Spanish - es', 'French - fr', 'German - de', 'Italian - it', 'Portuguese - pt', 'Dutch - nl', 'Japanese - ja', 'Korean - ko', 'Swedish - sv', 'Arabic - ar', 'Turkish - tr', 'Russian - ru', 'Hindi - hi', 'Norwegian - no', 'Danish - da', 'Finnish - fi', 'Hebrew - he', 'Greek - el', 'Romanian - ro', 'Polish - pl', 'Hungarian - hu', 'Bulgarian - bg', 'Czech - cs'];
 const LANG_LONG = { EN: 'English', ES: 'Spanish', DE: 'German', FR: 'French', IT: 'Italian', PT: 'Portuguese' };
 
 // Per-feed manual-article field: shows the matched article and a debounced search
@@ -91,7 +100,7 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: '', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', textSource: 'keyword', apiVersion: 'v2' });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['predicto', 'mine'], keyword: '', notes: '', introText: '', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v2', extraLanguages: [] });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState('');
@@ -100,6 +109,7 @@ export default function AILaunchView() {
   const [showBlocked, setShowBlocked] = useState(false);
   const [modalIndex, setModalIndex] = useState(null);
   const [job, setJob] = useState(null);
+  const [apiStatus, setApiStatus] = useState(null);   // { skalioOld, skalioNew, facebook }
   const modalItem = (modalIndex != null && items) ? items[modalIndex] : null;
   // Custom geo builder
   const [customGeo, setCustomGeo] = useState([]);      // array of country codes
@@ -116,6 +126,15 @@ export default function AILaunchView() {
     const tick = async () => { try { const r = await getActiveJob(); if (alive) setJob(r.job); } catch { /* */ } };
     tick();
     const id = setInterval(tick, 5000);
+    return () => { alive = false; clearInterval(id); };
+  }, []);
+
+  // Poll live API status (Old + New Skalio + Facebook) every 30s.
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => { try { const s = await getApiStatus(); if (alive) setApiStatus(s); } catch { if (alive) setApiStatus({ error: true }); } };
+    tick();
+    const id = setInterval(tick, 30000);
     return () => { alive = false; clearInterval(id); };
   }, []);
 
@@ -145,8 +164,13 @@ export default function AILaunchView() {
     creativeInstructions: (p.creativeMode === 'ai' && p.creativePresetId === 'general') ? aiInstr : undefined,
     aspectRatio: p.aspectRatio,
     tarzoDomain: p.feeds.includes('tarzo') ? p.tarzoDomain : undefined,
+    mineDomain: p.feeds.includes('mine') ? p.mineDomain : undefined,
+    predictoDomain: p.feeds.includes('predicto') ? p.predictoDomain : undefined,
+    mineStyle: p.feeds.includes('mine') ? p.mineStyle : undefined,
+    mineAdsCategory: p.feeds.includes('mine') ? p.mineAdsCategory : undefined,
     textSource: p.creativeMode === 'ai' ? p.textSource : undefined,
     apiVersion: p.apiVersion,
+    extraLanguages: p.extraLanguages,   // "Also launch in" — extra target languages (empty = scrape lang only)
   });
 
   // ---- Custom geo builder helpers ----
@@ -210,11 +234,12 @@ export default function AILaunchView() {
     if (!items?.length) return;
     if (!p.feeds.length) { setErr('Select at least one feed.'); return; }
     const cc = items.reduce((a, it) => { a[it.category] = (a[it.category] || 0) + 1; return a; }, {});
-    const budget = (meta?.perCampaignDaily || 0) * items.length;
+    const langCount = 1 + (p.extraLanguages?.length || 0);   // scrape language + extras
     const breakdown = Object.entries(cc).map(([k, v]) => `${CAT[k][0]}: ${v}`).join(', ');
     const running = job?.status === 'running';
-    const verb = running ? `Add ${items.length} to the running batch` : `Launch ${items.length} campaign(s)`;
-    if (!window.confirm(`${verb} — ~$${budget}/day total.\n${breakdown}\nThis spends real money. Continue?`)) return;
+    const langNote = langCount > 1 ? ` in ${langCount} languages (${items.length} kw × ${langCount})` : '';
+    const verb = running ? `Add ${items.length} keyword(s) to the running batch` : `Launch ${items.length} keyword(s)${langNote}`;
+    if (!window.confirm(`${verb}?\n${breakdown}\nContinue?`)) return;
     setBusy('launch'); setErr('');
     const presetMode = p.presetSel === 'auto' ? 'auto' : 'static';
     const presetId = (p.presetSel === 'auto' || p.presetSel === 'default') ? undefined : p.presetSel;
@@ -229,10 +254,31 @@ export default function AILaunchView() {
     try { const r = await clearDedupe(); setErr(''); window.alert(`Cleared ${r.cleared || 0} launched keyword(s).`); } catch (e) { setErr(e.message); }
   }
 
+  const statusPill = (label, s) => {
+    const ok = s && s.ok;
+    const color = !s ? 'var(--text-muted)' : ok ? '#16a34a' : '#dc2626';
+    const txt = !s ? '…' : ok ? `OK${s.ms != null ? ` · ${s.ms}ms` : ''}` : (s.reason === 'no_token' ? 'no token' : 'down');
+    return (
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, padding: '4px 10px', borderRadius: 999, border: '1px solid var(--border)' }}
+        title={s ? JSON.stringify(s) : 'checking…'}>
+        <span style={{ width: 8, height: 8, borderRadius: 999, background: color, display: 'inline-block' }} />
+        <b style={{ fontWeight: 600 }}>{label}</b>
+        <span style={{ color: 'var(--text-muted)' }}>{txt}</span>
+      </span>
+    );
+  };
+
   return (
     <div className="main">
       <div className="page-head">
         <div><h1>AI launch</h1><p>Bulk-launch 1:1 from a competitor feed. Auto-tROAS picks the right special-category preset per keyword.</p></div>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 11.5, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.4 }}>Live status</span>
+        {statusPill('Old Api', apiStatus?.skalioOld)}
+        {statusPill('New Api', apiStatus?.skalioNew)}
+        {statusPill('Facebook', apiStatus?.facebook)}
       </div>
 
       <div className="stat" style={{ marginBottom: 16 }}>
@@ -248,6 +294,23 @@ export default function AILaunchView() {
             <select style={sel} value={p.language} onChange={(e) => set('language', e.target.value)}>
               {(opts.languages.length ? opts.languages : [{ name: 'EN' }]).map((l) => <option key={l.name} value={l.name}>{l.name}{l.count ? ` (${l.count})` : ''}</option>)}
             </select></div>
+          <div style={field}><label style={lbl}>Also launch in (extra languages)</label>
+            <select style={sel} value="" title="Launch each scraped keyword in these languages too. Empty = scrape language only. The AI generates keywords/article/creative in each language."
+              onChange={(e) => { const v = e.target.value; if (v && !p.extraLanguages.includes(v)) set('extraLanguages', [...p.extraLanguages, v]); }}>
+              <option value="">Add language…</option>
+              {LAUNCH_LANGUAGES.filter((l) => !p.extraLanguages.includes(l)).map((l) => <option key={l} value={l}>{l}</option>)}
+            </select>
+            {p.extraLanguages.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                {p.extraLanguages.map((l) => (
+                  <span key={l} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, padding: '3px 8px', borderRadius: 999, border: '1px solid var(--border)' }}>
+                    {l}
+                    <span onClick={() => set('extraLanguages', p.extraLanguages.filter((x) => x !== l))} style={{ cursor: 'pointer', color: 'var(--text-muted)', fontWeight: 700 }}>×</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
           <div style={field}><label style={lbl}>Media type</label>
             <select style={sel} value={p.mediaType} onChange={(e) => set('mediaType', e.target.value)}><option value="image">Image</option><option value="video">Video</option><option value="both">Both</option></select></div>
           <div style={field}><label style={lbl}>Feeds to publish</label>
@@ -277,6 +340,32 @@ export default function AILaunchView() {
                 <option value="www.snowmobile.com/dcg">snowmobile.com/dcg</option>
                 <option value="www.thesimplifydaily.com/dcg">thesimplifydaily.com/dcg</option>
                 <option value="www.thetruthaboutcars.com/dcg">thetruthaboutcars.com/dcg</option>
+              </select></div>
+          )}
+          {p.feeds.includes('predicto') && (
+            <div style={field}><label style={lbl}>Predicto domain</label>
+              <select style={sel} value={p.predictoDomain} onChange={(e) => set('predictoDomain', e.target.value)} title="Landing domain for Predicto. Auto Select rotates across all domains.">
+                <option value="auto">Auto Select (rotate)</option>
+                {PREDICTO_DOMAINS.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select></div>
+          )}
+          {p.feeds.includes('mine') && (
+            <div style={field}><label style={lbl}>Mine domain</label>
+              <select style={sel} value={p.mineDomain} onChange={(e) => set('mineDomain', e.target.value)} title="Landing domain for Mine. Auto Select rotates across all domains.">
+                <option value="auto">Auto Select (rotate)</option>
+                {MINE_DOMAINS.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select></div>
+          )}
+          {p.feeds.includes('mine') && (
+            <div style={field}><label style={lbl}>Mine style</label>
+              <select style={sel} value={p.mineStyle} onChange={(e) => set('mineStyle', e.target.value)} title="Mine landing-page style (Image variants embed an image header).">
+                {MINE_STYLES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+              </select></div>
+          )}
+          {p.feeds.includes('mine') && (
+            <div style={field}><label style={lbl}>Mine ads category</label>
+              <select style={sel} value={p.mineAdsCategory} onChange={(e) => set('mineAdsCategory', e.target.value)} title="Mine ads category.">
+                {MINE_ADS_CATEGORIES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
               </select></div>
           )}
           <div style={field}><label style={lbl}>Geo targeting</label>
@@ -427,7 +516,7 @@ export default function AILaunchView() {
       {meta && items && (
         <div style={{ marginBottom: 18 }}>
           <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 4 }}>
-            {items.length} to launch · ${meta.perCampaignDaily}/day each · <strong>${meta.perCampaignDaily * items.length}/day total</strong>
+            {items.length} keyword(s){p.extraLanguages.length ? ` × ${1 + p.extraLanguages.length} languages = ${items.length * (1 + p.extraLanguages.length)} campaigns` : ' to launch'}
           </div>
           <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 12 }}>
             scanned {meta.stats.scanned} ·{' '}

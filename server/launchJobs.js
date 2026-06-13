@@ -21,9 +21,12 @@ const jobs = new Map(); // username -> job
 const emptyCounts = () => ({ none: 0, credit: 0, employment: 0, housing: 0 });
 
 const feedsOf = (ctx) => Math.max(1, (ctx?.feeds?.length) || 1);
+const langsOf = (ctx) => Math.max(1, (ctx?.languages?.length) || 1);
+// Real campaigns per preview item = feeds × target languages (each launches its own campaign).
+const unitsOf = (ctx) => feedsOf(ctx) * langsOf(ctx);
 
 function publicView(j) {
-  const remaining = j.queue.reduce((s, q) => s + feedsOf(q.ctx), 0);   // campaigns still queued
+  const remaining = j.queue.reduce((s, q) => s + unitsOf(q.ctx), 0);   // campaigns still queued
   return {
     id: j.id, status: j.status, total: j.total, launched: j.launched, failed: j.failed,
     skipped: j.skipped, remaining, processed: j.launched + j.failed + j.skipped,
@@ -60,7 +63,7 @@ export function enqueueLaunch(username, client, items, ctx, hooks = {}, runner =
   job.client = client; job.hooks = hooks; job.runner = runner;   // refresh (token/hooks may change)
   if (options.concurrency) job.concurrency = Math.max(1, Math.min(Number(options.concurrency), 20)); // live control
   for (const item of items) job.queue.push({ item, ctx });
-  job.total += items.length * feedsOf(ctx);   // total = real campaigns (keywords × feeds)
+  job.total += items.length * unitsOf(ctx);   // total = real campaigns (keywords × feeds × languages)
   pump(job);
   return job.id;
 }
@@ -75,14 +78,14 @@ async function worker(job) {
   while (job.queue.length) {
     if (job.active > (job.concurrency || CONCURRENCY)) break; // shed workers if the cap was lowered live
     const { item, ctx } = job.queue.shift();
-    const feeds = feedsOf(ctx);                       // campaigns this item represents
+    const units = unitsOf(ctx);                       // campaigns this item represents (feeds × languages)
     if (STAGGER) await sleep(STAGGER);
     let res;
     try { res = await job.runner(job.client, item, ctx); }
     catch (e) { res = { keyword: item.keyword, category: item.category || 'none', ok: false, error: e.message }; }
     job.results.push(res);
-    // Count REAL campaigns (per feed). campaignsLaunched/Total come from launchOne; fall back to `feeds`.
-    const total = res.campaignsTotal ?? feeds;
+    // Count REAL campaigns (feeds × languages). campaignsLaunched/Total come from launchOne; fall back to units.
+    const total = res.campaignsTotal ?? units;
     if (res.skipped) { job.skipped += total; }
     else {
       const launched = res.campaignsLaunched ?? (res.ok ? total : 0);

@@ -4,7 +4,7 @@
 
 import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative } from './aiLaunch.js';
 import { buildPublicLaunchPayload } from './aiLaunchV1.js';
-import { DEFAULT_FEEDS, TARZO_DOMAINS } from './launchConfig.js';
+import { DEFAULT_FEEDS, pickFeedDomain } from './launchConfig.js';
 import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normalizeMainKeyword, cleanMainKeyword } from './launchClassify.js';
 import { buildAdText } from './launchText.js';
 import { scanImage as realScanImage, visionConfigured } from './complianceVision.js';
@@ -13,6 +13,19 @@ import { pickBestArticle, languageParts } from './articleMatch.js';
 
 const LANG = { EN: 'English - en', ES: 'Spanish - es', DE: 'German - de', FR: 'French - fr', IT: 'Italian - it', PT: 'Portuguese - pt' };
 export const launchLanguage = (code) => LANG[(code || 'EN').toUpperCase()] || 'English - en';
+
+// Full target-language set for a launch: the scrape language (always first) + any "Also launch
+// in" extras, deduped. Extras already in "Label - code" form pass through; short codes normalize.
+// Empty extras => just the scrape language (single-language launch, unchanged).
+export function launchLanguageSet(scrapeCode, extras) {
+  const norm = (v) => (typeof v === 'string' && v.includes(' - ')) ? v.trim() : launchLanguage(v);
+  const out = [];
+  const seen = new Set();
+  const push = (lang) => { const k = lang.toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push(lang); } };
+  push(launchLanguage(scrapeCode));
+  for (const e of (Array.isArray(extras) ? extras : [])) if (e) push(norm(e));
+  return out;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const TIMEZONE = process.env.BOT_TIMEZONE || 'Europe/Skopje';
 const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
@@ -250,17 +263,23 @@ export async function launchOne(client, item, ctx) {
     bannerHeadline: (item.bannerHeadline != null ? item.bannerHeadline : item.keyword),   // on-image text
     countries: item.geo, articleByFeed: item.articleByFeed,
   };
-  // Tarzo landing domain: explicit pick, or "auto"/empty -> rotate randomly across the domains.
-  const tarzoDomain = (ctx.opts.tarzoDomain && ctx.opts.tarzoDomain !== 'auto')
-    ? ctx.opts.tarzoDomain
-    : TARZO_DOMAINS[Math.floor(Math.random() * TARZO_DOMAINS.length)];
+  // Landing domain per feed: explicit pick wins; "auto"/empty rotates randomly across the
+  // feed's domain list. Resolved per item so a batch spreads across domains.
+  const domainByFeed = {
+    tarzo: pickFeedDomain('tarzo', ctx.opts.tarzoDomain),
+    mine: pickFeedDomain('mine', ctx.opts.mineDomain),
+    predicto: pickFeedDomain('predicto', ctx.opts.predictoDomain),
+  };
   const baseOpts = {
     buyer: ctx.opts.buyer, language: ctx.language, notes: ctx.opts.notes,
     keywordProvider: ctx.opts.keywordProvider, textTemplate: ctx.opts.textTemplate,
     presetId: preset.presetId, presetData: preset.presetData,
     creativeMode: ctx.opts.creativeMode || 'manual', creatives: ctx.opts.creatives || [],
     creativePreset: ctx.opts.creativePreset, creativeInstructions: ctx.opts.creativeInstructions, introText: ctx.opts.introText,
-    aspectRatio: ctx.opts.aspectRatio, textSource: ctx.opts.textSource, tarzoDomain,
+    aspectRatio: ctx.opts.aspectRatio, textSource: ctx.opts.textSource,
+    domainByFeed, mineStyle: ctx.opts.mineStyle, mineAdsCategory: ctx.opts.mineAdsCategory,
+    // tarzoDomain kept for any older callers/tests that read it directly.
+    tarzoDomain: domainByFeed.tarzo,
   };
   // Per-feed article mode: feeds with the same mode launch together; mixed modes split into
   // one campaign per mode-group (Skalio's articleMode is per-campaign). Uniform = one call.
@@ -277,7 +296,11 @@ export async function launchOne(client, item, ctx) {
       ? g.feeds.map((f) => ({ articleMode: 'manual', feeds: [f] }))
       : [g]);
   }
-  const retries = Number(ctx.opts.retries ?? process.env.LAUNCH_RETRIES ?? 3);
+  // NEVER auto-retry New (public) API creates: ai-campaigns queues a non-idempotent pipeline,
+  // so a timeout/5xx may have ALREADY created the campaign — retrying double-launches. The Old
+  // API keeps its retries (it's the working path the user relies on). The client still handles
+  // 429s internally with backoff for both.
+  const retries = apiVersion === 'v1' ? 0 : Number(ctx.opts.retries ?? process.env.LAUNCH_RETRIES ?? 3);
   const retryMs = Number(ctx.opts.retryMs ?? process.env.LAUNCH_RETRY_MS ?? 2000);
   const send = async (fn) => {
     let lastErr;
@@ -287,24 +310,30 @@ export async function launchOne(client, item, ctx) {
     }
     return { ok: false, error: lastErr?.message || 'failed', attempts: retries + 1 };
   };
-  const sent = [];
-  for (const grp of groups) {
-    const o = { ...baseOpts, feeds: grp.feeds, articleMode: grp.articleMode };
-    const body = apiVersion === 'v1' ? buildPublicLaunchPayload(spec, o) : buildLaunchPayload(spec, o);
-    sent.push(await send(() => (apiVersion === 'v1' ? client.createPublicAICampaign(body) : client.createAICampaign(body))));
+  // Multi-language: the harvested keyword launches in EVERY target language (scrape language +
+  // any "Also launch in" extras). One call per language × article-group; Skalio's AI localizes
+  // keywords/article/creative from the `language` field. Single-language = today's behaviour.
+  const languages = (ctx.languages && ctx.languages.length) ? ctx.languages : [ctx.language];
+  const sent = [];   // [{ feeds, res }] — one entry per (language × group) call
+  for (const lang of languages) {
+    for (const grp of groups) {
+      const o = { ...baseOpts, language: lang, feeds: grp.feeds, articleMode: grp.articleMode };
+      const body = apiVersion === 'v1' ? buildPublicLaunchPayload(spec, o) : buildLaunchPayload(spec, o);
+      const res = await send(() => (apiVersion === 'v1' ? client.createPublicAICampaign(body) : client.createAICampaign(body)));
+      sent.push({ feeds: grp.feeds.length, res });
+    }
   }
-  const attempts = sent.reduce((s, x) => s + (x.attempts || 0), 0);
-  // Actual campaigns = one per feed (each feed launches its own campaign). campaignsLaunched
-  // counts only the feeds whose group call succeeded; campaignsTotal = all feeds attempted.
-  const campaignsTotal = groups.reduce((s, g) => s + g.feeds.length, 0);
-  const campaignsLaunched = groups.reduce((s, g, i) => s + (sent[i]?.ok ? g.feeds.length : 0), 0);
-  const allOk = sent.length > 0 && sent.every((x) => x.ok);
+  const attempts = sent.reduce((s, x) => s + (x.res.attempts || 0), 0);
+  // Campaigns = one per feed, per language. Launched counts feeds of calls that succeeded.
+  const campaignsTotal = sent.reduce((s, x) => s + x.feeds, 0);
+  const campaignsLaunched = sent.reduce((s, x) => s + (x.res.ok ? x.feeds : 0), 0);
+  const allOk = sent.length > 0 && sent.every((x) => x.res.ok);
   if (allOk) {
     ctx.opts.onLaunched?.(item.keyword);
-    const queued = sent.reduce((s, x) => s + (x.r?.data?.successful ?? 0), 0) || null;
-    return { keyword: item.keyword, category: cat, ok: true, processId: sent[0].r?.processId, queued, attempts, campaignsLaunched, campaignsTotal };
+    const queued = sent.reduce((s, x) => s + (x.res.r?.data?.successful ?? 0), 0) || null;
+    return { keyword: item.keyword, category: cat, ok: true, processId: sent[0].res.r?.processId, queued, attempts, campaignsLaunched, campaignsTotal };
   }
-  return { keyword: item.keyword, category: cat, ok: false, error: (sent.find((x) => !x.ok) || {}).error || 'failed', attempts, campaignsLaunched, campaignsTotal };
+  return { keyword: item.keyword, category: cat, ok: false, error: sent.find((x) => !x.res.ok)?.res?.error || 'failed', attempts, campaignsLaunched, campaignsTotal };
 }
 
 // Group feeds by their article mode. modeByFeed {feed:'ai'|'manual'} wins; else fallbackMode
@@ -319,7 +348,7 @@ function feedGroups(feeds, modeByFeed, fallbackMode) {
 // Fire campaigns with bounded concurrency (Skalio generates each campaign synchronously,
 // so one-at-a-time is very slow). LAUNCH_CONCURRENCY controls how many run at once.
 export async function runBatch(client, items, opts = {}) {
-  const ctx = { opts, presetFor: opts.presetForCategory || {}, language: launchLanguage(opts.language), feeds: opts.feeds || DEFAULT_FEEDS };
+  const ctx = { opts, presetFor: opts.presetForCategory || {}, language: launchLanguage(opts.language), feeds: opts.feeds || DEFAULT_FEEDS, languages: launchLanguageSet(opts.language, opts.extraLanguages) };
   const list = items || [];
   const results = new Array(list.length);
   const concurrency = Math.max(1, Number(opts.concurrency || process.env.LAUNCH_CONCURRENCY) || 6);
