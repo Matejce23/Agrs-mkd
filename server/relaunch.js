@@ -34,18 +34,19 @@ function metricsOf(r) {
   };
 }
 
+// Campaign metrics. Uses ONLY the groupBy shape Skalio's own docs show in examples
+// ([campaign_id, fb_campaign_name]) + standard metric displayFields. No bid_strategy (ad-set
+// field — crashes a campaign query), no metricsFilters, no created_time. Those gave 502s.
 export function overallQuery(startDate, endDate) {
   return {
     startDate, endDate, levelTab: 'campaign',
-    // ONLY campaign-level groupBy fields. bid_strategy is an ad-set field -> request it (and budget)
-    // as displayFields instead; grouping a campaign-level query by it makes Skalio 502.
-    groupBy: ['campaign_id', 'fb_campaign_name', 'campaign_created_time'],
-    displayFields: ['spend', 'revenue', 'net_profit', 'roi', 'ctr', 'ts_rpc', 'budget', 'bid_strategy'],
-    metricsFilters: [{ field: 'roi', operator: 'greater_than', value: 0 }],
+    groupBy: ['campaign_id', 'fb_campaign_name'],
+    displayFields: ['spend', 'revenue', 'net_profit', 'roi', 'ctr', 'ts_rpc', 'budget'],
     filters: { campaign_status: ['ACTIVE'] },
     sortBy: 'spend', sortDir: 'desc', pageSize: 250,
   };
 }
+// Per-day rows (also the source of "days running" = active days in the window).
 export function perDayQuery(startDate, endDate) {
   return {
     startDate, endDate, levelTab: 'campaign',
@@ -54,10 +55,19 @@ export function perDayQuery(startDate, endDate) {
     sortDir: 'desc', pageSize: 2000,
   };
 }
+// Best-effort: bid strategy per campaign, queried at AD-SET level where bid_strategy is native
+// and safe. If this 502s, we simply skip the tROAS filter (the account is all tROAS anyway).
+export function bidStrategyQuery(startDate, endDate) {
+  return {
+    startDate, endDate, levelTab: 'adset',
+    groupBy: ['campaign_id', 'bid_strategy'],
+    displayFields: ['spend'],
+    pageSize: 500,
+  };
+}
 
 /**
- * List green (ROI>0), Target-ROAS, 2+ day campaigns with their last-7-day overall + per-day data.
- * @param client skalio client (public-API methods)
+ * List green (ROI>0), Target-ROAS, 2+ day active campaigns with last-7-day overall + per-day data.
  * @returns [{ campaignId, name, daysRunning, bidStrategy, ...metrics, days:[{date,...metrics}] }]
  */
 export async function listGreenCampaigns(client, { lookbackDays = 7, now = Date.now() } = {}) {
@@ -66,33 +76,33 @@ export async function listGreenCampaigns(client, { lookbackDays = 7, now = Date.
 
   const overall = await client.queryPublicPerformance(overallQuery(startDate, endDate));
   const rows = (overall && overall.data) || [];
+  if (!rows.length) return [];
 
-  // green + tROAS + >=2 days. (roi>0 already enforced server-side, re-checked for safety.)
-  const green = rows.filter((r) => num(r.roi) > 0 && isTroas(r.bid_strategy) && daysRunning(r.campaign_created_time, now) >= 2);
-  if (!green.length) return [];
-
-  // per-day rows for the whole window, mapped by campaign id (no campaign_id filter in the API).
+  // per-day rows -> per-campaign day list (also gives days-running = # active days in window).
   let perDay = [];
   try { perDay = ((await client.queryPublicPerformance(perDayQuery(startDate, endDate))) || {}).data || []; } catch { perDay = []; }
   const daysByCampaign = {};
-  for (const r of perDay) {
-    const id = r.campaign_id;
-    if (!id) continue;
-    (daysByCampaign[id] ||= []).push({ date: r.date, ...metricsOf(r) });
-  }
+  for (const r of perDay) { const id = r.campaign_id; if (id) (daysByCampaign[id] ||= []).push({ date: r.date, ...metricsOf(r) }); }
 
-  return green.map((r) => {
+  // bid strategy per campaign (best-effort). null = couldn't determine -> don't filter by it.
+  let bidByCampaign = null;
+  try {
+    const bd = ((await client.queryPublicPerformance(bidStrategyQuery(startDate, endDate))) || {}).data || [];
+    bidByCampaign = {};
+    for (const r of bd) { if (r.campaign_id && r.bid_strategy && !bidByCampaign[r.campaign_id]) bidByCampaign[r.campaign_id] = r.bid_strategy; }
+  } catch { bidByCampaign = null; }
+
+  const out = [];
+  for (const r of rows) {
     const id = r.campaign_id;
+    if (num(r.roi) <= 0) continue;                                  // green only
     const days = (daysByCampaign[id] || []).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 7);
-    return {
-      campaignId: id,
-      name: r.fb_campaign_name || '(unnamed)',
-      bidStrategy: r.bid_strategy || '',
-      daysRunning: daysRunning(r.campaign_created_time, now),
-      ...metricsOf(r),
-      days,
-    };
-  });
+    if (days.length < 2) continue;                                  // 2+ active days
+    const bid = bidByCampaign ? bidByCampaign[id] : null;
+    if (bid && !isTroas(bid)) continue;                             // tROAS-only when strategy known
+    out.push({ campaignId: id, name: r.fb_campaign_name || '(unnamed)', bidStrategy: bid || '', daysRunning: days.length, ...metricsOf(r), days });
+  }
+  return out;
 }
 
 /**
