@@ -2,6 +2,7 @@ import React from 'react';
 
 const NAV = [
   { id: 'launch', label: 'AI launch', ico: '🚀' },
+  { id: 'prompts', label: 'Prompt Library', ico: '🖼️' },
   { id: 'bot-settings', label: 'Settings', ico: '⚙️' },
 ];
 

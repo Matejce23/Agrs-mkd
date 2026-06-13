@@ -47,6 +47,10 @@ export function launchRun(params) { return req('/api/launch/run', { method: 'POS
 export function getLaunchLog() { return req('/api/launch/log'); }
 export function getActiveJob() { return req('/api/launch/job/active'); }
 export function getApiStatus() { return req('/api/launch/status'); }
+export function getPrompts() { return req('/api/prompts'); }
+export function addPrompt(p) { return req('/api/prompts', { method: 'POST', body: JSON.stringify(p) }); }
+export function updatePrompt(id, p) { return req(`/api/prompts/${id}`, { method: 'PUT', body: JSON.stringify(p) }); }
+export function deletePrompt(id) { return req(`/api/prompts/${id}`, { method: 'DELETE' }); }
 export function clearDedupe() { return req('/api/launch/dedupe/clear', { method: 'POST' }); }
 export function skipKeyword(keyword) { return req('/api/launch/skip', { method: 'POST', body: JSON.stringify({ keyword }) }); }
 export function searchArticles({ feed, search, language }) {

@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { verifyCredentials, getUserByUsername } from './store.js';
 import { issueSession, requireAuth } from './auth.js';
 import { RULE_TYPES, METRICS, OPS, ACTIONS } from './ruleEngine.js';
-import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords } from './rulesStore.js';
+import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords, savePrompts } from './rulesStore.js';
 import { botConfigured, deepLink, sendTelegram, findChat } from './telegram.js';
 import { computeSuggestions, buildClient, TIMEZONE } from './optimizer.js';
 import { runForUser, startScheduler } from './botRunner.js';
@@ -326,6 +326,48 @@ app.put('/api/launch/ai-instructions', requireAuth, (req, res) => {
   const instructions = typeof req.body?.instructions === 'string' ? req.body.instructions : '';
   saveSettings(req.user.sub, { aiCreativeInstructions: instructions });
   res.json({ ok: true });
+});
+
+// ---- Prompt Library (per-buyer image-prompt templates) ----
+// Images are base64 data URLs stored in the user's state. Seeds (the 13 defaults) live in
+// the client; the API only holds the user's own added prompts.
+const MAX_PROMPT_IMG = 2;
+function cleanPrompt(body = {}) {
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  const category = (typeof body.category === 'string' && body.category.trim()) ? body.category.trim() : 'General';
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  let images = Array.isArray(body.images) ? body.images.filter((u) => typeof u === 'string' && u.startsWith('data:image')) : [];
+  images = images.slice(0, MAX_PROMPT_IMG);
+  return { text, category, name, images };
+}
+app.get('/api/prompts', requireAuth, (req, res) => {
+  res.json({ prompts: getState(req.user.sub).prompts || [] });
+});
+app.post('/api/prompts', requireAuth, (req, res) => {
+  const p = cleanPrompt(req.body);
+  if (!p.text) return res.status(400).json({ error: 'Prompt text is required.' });
+  if (p.images.length < 1) return res.status(400).json({ error: 'At least 1 image is required (max 2).' });
+  const prompts = getState(req.user.sub).prompts || [];
+  const entry = { id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, ...p, createdAt: new Date().toISOString() };
+  const saved = savePrompts(req.user.sub, [entry, ...prompts]);
+  res.json({ ok: true, prompt: entry, prompts: saved.prompts });
+});
+app.put('/api/prompts/:id', requireAuth, (req, res) => {
+  const prompts = getState(req.user.sub).prompts || [];
+  const i = prompts.findIndex((x) => x.id === req.params.id);
+  if (i === -1) return res.status(404).json({ error: 'Prompt not found.' });
+  const p = cleanPrompt({ ...prompts[i], ...req.body });
+  if (!p.text) return res.status(400).json({ error: 'Prompt text is required.' });
+  if (p.images.length < 1) return res.status(400).json({ error: 'At least 1 image is required (max 2).' });
+  const next = prompts.slice();
+  next[i] = { ...prompts[i], ...p };
+  const saved = savePrompts(req.user.sub, next);
+  res.json({ ok: true, prompt: next[i], prompts: saved.prompts });
+});
+app.delete('/api/prompts/:id', requireAuth, (req, res) => {
+  const prompts = getState(req.user.sub).prompts || [];
+  const saved = savePrompts(req.user.sub, prompts.filter((x) => x.id !== req.params.id));
+  res.json({ ok: true, prompts: saved.prompts });
 });
 
 // Manual article search for the per-feed card fields. Full results (no tight limit)

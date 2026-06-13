@@ -37,6 +37,7 @@ function defaults() {
     log: [],           // capped optimizer audit log, newest first
     launchLog: [],     // capped AI-launch batch log, newest first
     launchedKeywords: {}, // normalized keyword -> last launch ISO date (dedupe)
+    prompts: [],       // user's Prompt Library entries {id,name,category,text,images:[dataUrl]}
   };
 }
 
@@ -68,10 +69,15 @@ export function getState(username) {
       log: Array.isArray(s.log) ? s.log : [],
       launchLog: Array.isArray(s.launchLog) ? s.launchLog : [],
       launchedKeywords: s.launchedKeywords || {},
+      prompts: Array.isArray(s.prompts) ? s.prompts : [],
     };
   } catch {
     return defaults();
   }
+}
+
+export function savePrompts(username, prompts) {
+  const s = getState(username); s.prompts = Array.isArray(prompts) ? prompts : []; return write(username, s);
 }
 
 export function saveRules(username, rules) {

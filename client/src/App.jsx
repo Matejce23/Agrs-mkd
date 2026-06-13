@@ -3,6 +3,7 @@ import Login from './components/Login.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import SettingsView from './components/SettingsView.jsx';
 import AILaunchView from './components/AILaunchView.jsx';
+import PromptLibraryView from './components/PromptLibraryView.jsx';
 import { getToken, logout } from './api.js';
 
 export default function App() {
@@ -29,6 +30,7 @@ export default function App() {
         onLogout={onLogout}
       />
       {page === 'launch' && <AILaunchView />}
+      {page === 'prompts' && <PromptLibraryView />}
       {page === 'bot-settings' && <SettingsView />}
     </div>
   );

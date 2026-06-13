@@ -1,0 +1,176 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { PROMPT_SEEDS } from '../promptSeeds.js';
+import { getPrompts, addPrompt, updatePrompt, deletePrompt } from '../api.js';
+
+// Downscale a picked image file to a small JPEG data URL (keeps the per-user store light).
+function fileToDataUrl(file, max = 900, q = 0.72) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', q));
+    };
+    img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
+    img.src = url;
+  });
+}
+
+const field = { display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 12 };
+const lbl = { fontSize: 12, color: 'var(--text-muted)' };
+const inp = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', color: 'var(--text)', font: 'inherit', fontSize: 13 };
+
+export default function PromptLibraryView() {
+  const [userPrompts, setUserPrompts] = useState([]);
+  const [cat, setCat] = useState('All');
+  const [copiedId, setCopiedId] = useState('');
+  const [modal, setModal] = useState(null);   // null | { mode:'add'|'edit', id?, name, category, text, images:[] }
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => { (async () => { try { setUserPrompts((await getPrompts()).prompts || []); } catch (e) { setErr(e.message); } })(); }, []);
+
+  // Seeds (read-only) + the user's own prompts.
+  const all = useMemo(() => [...PROMPT_SEEDS, ...userPrompts], [userPrompts]);
+  const cats = useMemo(() => {
+    const counts = {};
+    for (const p of all) counts[p.category || 'General'] = (counts[p.category || 'General'] || 0) + 1;
+    return Object.entries(counts).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [all]);
+  const knownCats = useMemo(() => [...new Set(all.map((p) => p.category || 'General'))].sort(), [all]);
+  const shown = cat === 'All' ? all : all.filter((p) => (p.category || 'General') === cat);
+
+  async function copyText(p) {
+    try { await navigator.clipboard.writeText(p.text || ''); setCopiedId(p.id); setTimeout(() => setCopiedId(''), 1500); } catch { /* */ }
+  }
+
+  function openAdd() { setErr(''); setModal({ mode: 'add', name: '', category: knownCats[0] || 'General', text: '', images: [] }); }
+  function openEdit(p) { setErr(''); setModal({ mode: 'edit', id: p.id, name: p.name || '', category: p.category || 'General', text: p.text || '', images: [...(p.images || [])] }); }
+
+  async function pickImages(files) {
+    const room = 2 - modal.images.length;
+    const take = Array.from(files).slice(0, Math.max(0, room));
+    const urls = [];
+    for (const f of take) { try { urls.push(await fileToDataUrl(f)); } catch { /* skip */ } }
+    setModal((m) => ({ ...m, images: [...m.images, ...urls].slice(0, 2) }));
+  }
+
+  async function save() {
+    if (!modal.text.trim()) { setErr('Prompt text is required.'); return; }
+    if (modal.images.length < 1) { setErr('Add at least 1 image (max 2).'); return; }
+    setBusy(true); setErr('');
+    const payload = { name: modal.name.trim(), category: (modal.category || 'General').trim() || 'General', text: modal.text, images: modal.images };
+    try {
+      const r = modal.mode === 'edit' ? await updatePrompt(modal.id, payload) : await addPrompt(payload);
+      setUserPrompts(r.prompts || []);
+      setModal(null);
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  async function remove(p) {
+    if (!window.confirm(`Delete prompt "${p.name || 'untitled'}"?`)) return;
+    try { const r = await deletePrompt(p.id); setUserPrompts(r.prompts || []); } catch (e) { setErr(e.message); }
+  }
+
+  return (
+    <div className="main">
+      <div className="page-head">
+        <div><h1>Prompt Library</h1><p>Reusable image-creative prompts. Filter by category, copy a prompt, or add your own.</p></div>
+        <button className="btn primary" onClick={openAdd}>+ Add prompt</button>
+      </div>
+
+      {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>{err}</div>}
+
+      {/* category filter buttons — All first, then each category with a count */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
+        <CatBtn label="All" count={all.length} active={cat === 'All'} onClick={() => setCat('All')} />
+        {cats.map(([c, n]) => <CatBtn key={c} label={c} count={n} active={cat === c} onClick={() => setCat(c)} />)}
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 16 }}>
+        {shown.map((p) => (
+          <div key={p.id} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: (p.images?.length > 1 ? '1fr 1fr' : '1fr'), gap: 2, background: 'var(--surface-2)' }}>
+              {(p.images || []).map((src, i) => (
+                <img key={i} src={src} alt="" loading="lazy" style={{ width: '100%', aspectRatio: '3/4', objectFit: 'cover', display: 'block' }} />
+              ))}
+            </div>
+            <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontWeight: 600, fontSize: 13.5, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name || 'Untitled'}</span>
+                <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{p.category || 'General'}</span>
+              </div>
+              {p.tag && <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{p.tag}</div>}
+              <pre style={{ margin: 0, fontSize: 11.5, lineHeight: 1.5, color: 'var(--text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 150, overflow: 'auto', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, padding: 10, fontFamily: 'inherit' }}>{p.text}</pre>
+              <div style={{ display: 'flex', gap: 8, marginTop: 'auto' }}>
+                <button className="btn primary" style={{ flex: 1 }} onClick={() => copyText(p)}>{copiedId === p.id ? 'Copied ✓' : 'Copy prompt'}</button>
+                {!p.builtin && <button className="btn" onClick={() => openEdit(p)}>Edit</button>}
+                {!p.builtin && <button className="btn" onClick={() => remove(p)} style={{ color: 'var(--danger)' }}>Delete</button>}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {shown.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 13, marginTop: 8 }}>No prompts in this category yet.</div>}
+
+      {modal && (
+        <div onClick={() => !busy && setModal(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 30, zIndex: 50, overflow: 'auto' }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', width: 'min(560px, 100%)', padding: 20 }}>
+            <div style={{ display: 'flex', alignItems: 'center', marginBottom: 14 }}>
+              <h2 style={{ margin: 0, fontSize: 16, flex: 1 }}>{modal.mode === 'edit' ? 'Edit prompt' : 'Add prompt'}</h2>
+              <button className="btn" onClick={() => !busy && setModal(null)}>✕</button>
+            </div>
+
+            <div style={field}><label style={lbl}>Name (optional)</label>
+              <input style={inp} value={modal.name} onChange={(e) => setModal({ ...modal, name: e.target.value })} placeholder="e.g. Dark Overlay + Red CTA" /></div>
+
+            <div style={field}><label style={lbl}>Category</label>
+              <input style={inp} list="prompt-cats" value={modal.category} onChange={(e) => setModal({ ...modal, category: e.target.value })} placeholder="Pick or type a category" />
+              <datalist id="prompt-cats">{knownCats.map((c) => <option key={c} value={c} />)}</datalist></div>
+
+            <div style={field}><label style={lbl}>Prompt text</label>
+              <textarea style={{ ...inp, minHeight: 160, resize: 'vertical', fontFamily: 'inherit' }} value={modal.text} onChange={(e) => setModal({ ...modal, text: e.target.value })} placeholder="The full image-generation prompt…" /></div>
+
+            <div style={field}><label style={lbl}>Images — {modal.images.length}/2 (min 1, max 2)</label>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                {modal.images.map((src, i) => (
+                  <div key={i} style={{ position: 'relative' }}>
+                    <img src={src} alt="" style={{ width: 84, height: 112, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border)' }} />
+                    <span onClick={() => setModal({ ...modal, images: modal.images.filter((_, j) => j !== i) })}
+                      style={{ position: 'absolute', top: -7, right: -7, width: 20, height: 20, borderRadius: 999, background: 'var(--danger)', color: '#fff', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>×</span>
+                  </div>
+                ))}
+                {modal.images.length < 2 && (
+                  <label style={{ width: 84, height: 112, border: '1px dashed var(--border)', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 12, textAlign: 'center' }}>
+                    + Upload
+                    <input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={(e) => { pickImages(e.target.files); e.target.value = ''; }} />
+                  </label>
+                )}
+              </div></div>
+
+            {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{err}</div>}
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button className="btn" onClick={() => setModal(null)} disabled={busy}>Cancel</button>
+              <button className="btn primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : (modal.mode === 'edit' ? 'Save changes' : 'Add prompt')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CatBtn({ label, count, active, onClick }) {
+  return (
+    <button onClick={onClick} style={{
+      fontSize: 12.5, padding: '6px 12px', borderRadius: 999, cursor: 'pointer',
+      border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
+      background: active ? 'var(--accent)' : 'transparent', color: active ? '#fff' : 'var(--text)',
+    }}>{label} <span style={{ opacity: 0.7 }}>({count})</span></button>
+  );
+}
