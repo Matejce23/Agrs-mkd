@@ -382,6 +382,26 @@ app.post('/api/prompts/category', requireAuth, (req, res) => {
   const saved = savePromptStore({ prompts: store.prompts, categories });
   res.json({ ok: true, ...saved });
 });
+// Rename a category — also re-tags every prompt currently in it.
+app.put('/api/prompts/category', requireAuth, (req, res) => {
+  const from = typeof req.body?.from === 'string' ? req.body.from.trim() : '';
+  const to = typeof req.body?.to === 'string' ? req.body.to.trim() : '';
+  if (!from || !to) return res.status(400).json({ error: 'Both from and to are required.' });
+  const store = getPromptStore();
+  const prompts = store.prompts.map((p) => ((p.category || 'General') === from ? { ...p, category: to } : p));
+  const categories = [...new Set(store.categories.map((c) => (c === from ? to : c)).concat(to))].sort((a, b) => a.localeCompare(b));
+  const saved = savePromptStore({ prompts, categories });
+  res.json({ ok: true, ...saved });
+});
+// Delete a category — prompts in it fall back to "General".
+app.delete('/api/prompts/category/:name', requireAuth, (req, res) => {
+  const name = req.params.name;
+  const store = getPromptStore();
+  const prompts = store.prompts.map((p) => ((p.category || 'General') === name ? { ...p, category: 'General' } : p));
+  const categories = store.categories.filter((c) => c !== name);
+  const saved = savePromptStore({ prompts, categories });
+  res.json({ ok: true, ...saved });
+});
 
 // Manual article search for the per-feed card fields. Full results (no tight limit)
 // since only a handful of campaigns get hand-corrected.

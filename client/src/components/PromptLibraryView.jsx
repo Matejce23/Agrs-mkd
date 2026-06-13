@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { getPrompts, addPrompt, updatePrompt, deletePrompt, addPromptCategory } from '../api.js';
+import { getPrompts, addPrompt, updatePrompt, deletePrompt, addPromptCategory, renamePromptCategory, deletePromptCategory } from '../api.js';
 
 // Downscale a picked image file to a small JPEG data URL (keeps the shared store light).
 function fileToDataUrl(file, max = 900, q = 0.72) {
@@ -29,8 +29,9 @@ export default function PromptLibraryView() {
   const [cat, setCat] = useState('All');
   const [copiedId, setCopiedId] = useState('');
   const [modal, setModal] = useState(null);     // null | { mode, id?, name, category, text, images:[] }
-  const [addingCat, setAddingCat] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
   const [newCat, setNewCat] = useState('');
+  const [catDraft, setCatDraft] = useState({});  // original -> edited name
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -81,9 +82,18 @@ export default function PromptLibraryView() {
 
   async function createCategory() {
     const name = newCat.trim();
-    if (!name) { setAddingCat(false); return; }
-    try { applyStore(await addPromptCategory(name)); setCat(name); } catch (e) { setErr(e.message); }
-    setNewCat(''); setAddingCat(false);
+    if (!name) return;
+    try { applyStore(await addPromptCategory(name)); setNewCat(''); } catch (e) { setErr(e.message); }
+  }
+  async function renameCategory(from) {
+    const to = (catDraft[from] ?? from).trim();
+    if (!to || to === from) { setCatDraft((d) => { const n = { ...d }; delete n[from]; return n; }); return; }
+    try { applyStore(await renamePromptCategory(from, to)); if (cat === from) setCat(to); setCatDraft((d) => { const n = { ...d }; delete n[from]; return n; }); }
+    catch (e) { setErr(e.message); }
+  }
+  async function removeCategory(name, count) {
+    if (!window.confirm(count > 0 ? `Delete "${name}"? Its ${count} prompt(s) move to General.` : `Delete category "${name}"?`)) return;
+    try { applyStore(await deletePromptCategory(name)); if (cat === name) setCat('All'); } catch (e) { setErr(e.message); }
   }
 
   return (
@@ -95,17 +105,12 @@ export default function PromptLibraryView() {
 
       {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>{err}</div>}
 
-      {/* category filters — All first, then each category with a count, then an inline "+ Category" adder */}
+      {/* category filters — All first, then each category with a count, then a single Manage button */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18, alignItems: 'center' }}>
         <CatBtn label="All" count={prompts.length} active={cat === 'All'} onClick={() => setCat('All')} />
         {catCounts.map(([c, n]) => <CatBtn key={c} label={c} count={n} active={cat === c} onClick={() => setCat(c)} />)}
-        {addingCat ? (
-          <input autoFocus value={newCat} onChange={(e) => setNewCat(e.target.value)} onBlur={createCategory}
-            onKeyDown={(e) => { if (e.key === 'Enter') createCategory(); if (e.key === 'Escape') { setAddingCat(false); setNewCat(''); } }}
-            placeholder="New category" style={{ ...inp, padding: '6px 10px', width: 140 }} />
-        ) : (
-          <button onClick={() => setAddingCat(true)} style={{ fontSize: 12.5, padding: '6px 12px', borderRadius: 999, cursor: 'pointer', border: '1px dashed var(--border)', background: 'transparent', color: 'var(--text-muted)' }}>+ Category</button>
-        )}
+        <button onClick={() => { setErr(''); setNewCat(''); setCatDraft({}); setManageOpen(true); }} title="Add, rename or delete categories"
+          style={{ fontSize: 12.5, padding: '6px 12px', borderRadius: 999, cursor: 'pointer', border: '1px dashed var(--border)', background: 'transparent', color: 'var(--text-muted)' }}>⚙ Manage categories</button>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 16 }}>
@@ -174,6 +179,49 @@ export default function PromptLibraryView() {
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
               <button className="btn" onClick={() => setModal(null)} disabled={busy}>Cancel</button>
               <button className="btn primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : (modal.mode === 'edit' ? 'Save changes' : 'Add prompt')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {manageOpen && (
+        <div onClick={() => setManageOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 30, zIndex: 50, overflow: 'auto' }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', width: 'min(460px, 100%)', padding: 20 }}>
+            <div style={{ display: 'flex', alignItems: 'center', marginBottom: 14 }}>
+              <h2 style={{ margin: 0, fontSize: 16, flex: 1 }}>Manage categories</h2>
+              <button className="btn" onClick={() => setManageOpen(false)}>✕</button>
+            </div>
+
+            {/* add a new category */}
+            <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+              <input style={{ ...inp, flex: 1 }} value={newCat} placeholder="New category name"
+                onChange={(e) => setNewCat(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createCategory(); }} />
+              <button className="btn primary" onClick={createCategory} disabled={!newCat.trim()}>Add</button>
+            </div>
+
+            {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{err}</div>}
+
+            {/* existing categories — rename inline, or delete */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: '50vh', overflow: 'auto' }}>
+              {catCounts.length === 0 && <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>No categories yet.</div>}
+              {catCounts.map(([c, n]) => {
+                const draft = catDraft[c] ?? c;
+                const dirty = draft.trim() && draft.trim() !== c;
+                return (
+                  <div key={c} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <input style={{ ...inp, flex: 1, padding: '6px 10px' }} value={draft}
+                      onChange={(e) => setCatDraft((d) => ({ ...d, [c]: e.target.value }))}
+                      onKeyDown={(e) => { if (e.key === 'Enter') renameCategory(c); }} />
+                    <span style={{ fontSize: 11.5, color: 'var(--text-muted)', minWidth: 54, textAlign: 'right' }}>{n} prompt{n === 1 ? '' : 's'}</span>
+                    {dirty && <button className="btn primary" style={{ padding: '6px 10px' }} onClick={() => renameCategory(c)}>Save</button>}
+                    <button className="btn" style={{ padding: '6px 10px', color: 'var(--danger)' }} title="Delete category" onClick={() => removeCategory(c, n)}>🗑</button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+              <button className="btn" onClick={() => setManageOpen(false)}>Done</button>
             </div>
           </div>
         </div>
