@@ -405,6 +405,7 @@ app.delete('/api/prompts/category/:name', requireAuth, (req, res) => {
 });
 
 // ---- AI Relaunch (New/public API only) ----
+const relaunchJobs = new Map();   // username -> { status, total, done, results, startedAt, finishedAt }
 // List green, Target-ROAS, 2+ day campaigns with their last-7-day + per-day data.
 app.get('/api/relaunch/campaigns', requireAuth, async (req, res) => {
   try {
@@ -413,26 +414,44 @@ app.get('/api/relaunch/campaigns', requireAuth, async (req, res) => {
     res.json({ campaigns });
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
 });
-// Run the selected relaunch actions. body: { actions: [{ campaignId, name, mode }] }
-//   mode: 'relaunch' | 'disable_relaunch'. Each -> $1 lowest-cost + value-opt duplicate, activated.
+// Run the selected relaunch actions as a BACKGROUND job (each duplicate clones ad sets/ads on
+// Meta and can take a while — doing it inside the HTTP request hit the proxy timeout). Returns
+// instantly; the UI polls GET /api/relaunch/status. body: { actions: [{ campaignId, name, mode }] }
 app.post('/api/relaunch/run', requireAuth, async (req, res) => {
+  const username = req.user.sub;
   const actions = Array.isArray(req.body?.actions) ? req.body.actions : [];
   if (!actions.length) return res.status(400).json({ error: 'No campaigns selected.' });
+  const existing = relaunchJobs.get(username);
+  if (existing && existing.status === 'running') return res.status(409).json({ error: 'A relaunch is already running.' });
   let client;
-  try { client = buildClient(req.user.sub); } catch (e) { return res.status(500).json({ error: e.message }); }
-  const results = [];
-  for (const a of actions) {
-    const mode = a.mode === 'disable_relaunch' ? 'disable_relaunch' : 'relaunch';
-    const base = { name: a.name || '', mode, campaignId: a.campaignId, at: new Date().toISOString() };
-    try {
-      const r = await relaunchCampaign(client, { campaignId: a.campaignId, name: a.name, disable: mode === 'disable_relaunch' }, { activate: true });
-      results.push({ ...base, ok: true, newCampaignId: r.newCampaignId, newCampaignName: r.newCampaignName });
-    } catch (e) {
-      results.push({ ...base, ok: false, error: e.message });
+  try { client = buildClient(username); } catch (e) { return res.status(500).json({ error: e.message }); }
+
+  const job = { status: 'running', total: actions.length, done: 0, results: [], startedAt: new Date().toISOString(), finishedAt: null };
+  relaunchJobs.set(username, job);
+
+  (async () => {
+    for (const a of actions) {
+      const mode = a.mode === 'disable_relaunch' ? 'disable_relaunch' : 'relaunch';
+      const base = { name: a.name || '', mode, campaignId: a.campaignId, at: new Date().toISOString() };
+      try {
+        const r = await relaunchCampaign(client, { campaignId: a.campaignId, name: a.name, disable: mode === 'disable_relaunch' }, { activate: true });
+        job.results.push({ ...base, ok: true, newCampaignId: r.newCampaignId, newCampaignName: r.newCampaignName });
+      } catch (e) {
+        job.results.push({ ...base, ok: false, error: e.message });
+      }
+      job.done += 1;
     }
-  }
-  try { appendRelaunchHistory(req.user.sub, results); } catch { /* */ }
-  res.json({ results });
+    job.status = 'done'; job.finishedAt = new Date().toISOString();
+    try { appendRelaunchHistory(username, job.results); } catch { /* */ }
+    // keep the finished job around briefly for the UI, then drop it
+    setTimeout(() => { if (relaunchJobs.get(username) === job) relaunchJobs.delete(username); }, 120000).unref?.();
+  })();
+
+  res.json({ started: true, total: actions.length });
+});
+app.get('/api/relaunch/status', requireAuth, (req, res) => {
+  const job = relaunchJobs.get(req.user.sub);
+  res.json({ job: job || null });
 });
 app.get('/api/relaunch/history', requireAuth, (req, res) => {
   res.json({ history: getRelaunchHistory(req.user.sub) });

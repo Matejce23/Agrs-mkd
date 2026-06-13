@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { getRelaunchCampaigns, runRelaunch, getRelaunchHistory } from '../api.js';
+import { getRelaunchCampaigns, runRelaunch, getRelaunchStatus, getRelaunchHistory } from '../api.js';
 
 const money = (n) => `$${(Number(n) || 0).toFixed(2)}`;
 const roiPct = (n) => `${Math.round(Number(n) || 0)}%`;   // roi already a percentage from the API
@@ -22,6 +22,7 @@ function ListTab() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
+  const [progress, setProgress] = useState(null);   // { done, total } while a relaunch job runs
   const [sort, setSort] = useState({ field: 'roi', dir: 'desc' });
 
   async function load() {
@@ -45,14 +46,22 @@ function ListTab() {
   async function launch() {
     if (!selected.length) return;
     if (!window.confirm(`Relaunch ${selected.length} campaign(s) as $1 lowest-cost + value-optimization duplicates (they go live immediately)?`)) return;
-    setBusy(true); setErr('');
+    setBusy(true); setErr(''); setResult(null); setProgress({ done: 0, total: selected.length });
     const payload = selected.map((c) => ({ campaignId: c.campaignId, name: c.name, mode: actions[c.campaignId] }));
     try {
-      const r = await runRelaunch(payload);
-      setResult(r.results || []);
-      setActions({});
-      await load();
-    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+      await runRelaunch(payload);   // returns instantly; work runs in the background
+      const poll = async () => {
+        let job;
+        try { job = (await getRelaunchStatus()).job; } catch { setTimeout(poll, 4000); return; }
+        if (!job) { setBusy(false); setProgress(null); return; }
+        setProgress({ done: job.done, total: job.total });
+        if (job.status === 'done') {
+          setResult(job.results || []); setActions({}); setProgress(null);
+          await load(); setBusy(false);
+        } else { setTimeout(poll, 3000); }
+      };
+      setTimeout(poll, 1500);
+    } catch (e) { setErr(e.message); setBusy(false); setProgress(null); }
   }
 
   return (
@@ -151,7 +160,8 @@ function ListTab() {
       {campaigns && campaigns.length > 0 && (
         <div style={{ position: 'sticky', bottom: 0, marginTop: 16, paddingTop: 12, display: 'flex', alignItems: 'center', gap: 12 }}>
           <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{selected.length} selected</span>
-          <button className="btn primary" onClick={launch} disabled={busy || selected.length === 0}>{busy ? 'Relaunching…' : `Launch (${selected.length})`}</button>
+          <button className="btn primary" onClick={launch} disabled={busy || selected.length === 0}>{busy ? (progress ? `Relaunching ${progress.done}/${progress.total}…` : 'Relaunching…') : `Launch (${selected.length})`}</button>
+          {busy && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Running in the background — safe to wait.</span>}
         </div>
       )}
     </div>

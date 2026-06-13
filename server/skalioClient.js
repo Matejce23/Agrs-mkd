@@ -233,26 +233,37 @@ export class SkalioClient {
   }
 
   // ---- NEW (public) API helper + relaunch operations (all use the skl_live_ token) ----
-  async #publicReq(path, { method = 'POST', body, category = 'write' } = {}) {
+  async #publicReq(path, { method = 'POST', body, category = 'write', timeoutMs = 30000 } = {}) {
     if (!this.publicToken || this.publicToken.startsWith('PASTE_')) {
       const e = new Error('No Skalio public (skl_live_) token configured — needed for the New (public) API.');
       e.status = 400; throw e;
     }
     await acquireRate(this.publicToken, category);
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch(`${PUBLIC_BASE}${path}`, {
-        method,
-        headers: { authorization: `Bearer ${this.publicToken}`, ...(body ? { 'content-type': 'application/json' } : {}) },
-        body: body ? JSON.stringify(body) : undefined,
-      });
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), timeoutMs);   // never hang forever
+      let res;
+      try {
+        res = await fetch(`${PUBLIC_BASE}${path}`, {
+          method,
+          headers: { authorization: `Bearer ${this.publicToken}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+          body: body ? JSON.stringify(body) : undefined,
+          signal: ctrl.signal,
+        });
+      } catch (e) {
+        clearTimeout(t);
+        const err = new Error(e.name === 'AbortError' ? `Skalio public ${method} ${path} timed out after ${timeoutMs}ms` : `Skalio public ${method} ${path} -> ${e.message}`);
+        err.status = 504; throw err;
+      }
+      clearTimeout(t);
       if (res.status === 429 && attempt < 5) {
         const ra = Number(res.headers.get('retry-after'));
         await sleep((Number.isFinite(ra) && ra > 0 ? ra : Math.min(60, 2 ** attempt)) * 1000);
         continue;
       }
       if (!res.ok) {
-        const t = await res.text().catch(() => '');
-        const e = new Error(`Skalio public ${method} ${path} -> ${res.status}: ${t.slice(0, 300)}`);
+        const txt = await res.text().catch(() => '');
+        const e = new Error(`Skalio public ${method} ${path} -> ${res.status}: ${txt.slice(0, 300)}`);
         e.status = res.status; throw e;
       }
       return res.json().catch(() => ({}));
@@ -260,13 +271,14 @@ export class SkalioClient {
   }
 
   // Performance query (read). Returns { platform, data:[rows], pagination }.
-  queryPublicPerformance(body) { return this.#publicReq('/public/v1/performance/query', { method: 'POST', body, category: 'read' }); }
+  queryPublicPerformance(body) { return this.#publicReq('/public/v1/performance/query', { method: 'POST', body, category: 'read', timeoutMs: 45000 }); }
   // Campaign / adset state (writes).
   pausePublicCampaign(id) { return this.#publicReq(`/public/v1/campaigns/${id}/pause`, { method: 'POST', body: {} }); }
   activatePublicCampaign(id) { return this.#publicReq(`/public/v1/campaigns/${id}/activate`, { method: 'POST', body: {} }); }
   activatePublicAdset(id) { return this.#publicReq(`/public/v1/adsets/${id}/activate`, { method: 'POST', body: {} }); }
   // Duplicate 1:1 into a new PAUSED campaign. body may override name/campaignDailyBudget/adset.
-  duplicatePublicCampaign(id, body) { return this.#publicReq(`/public/v1/campaigns/${id}/duplicate`, { method: 'POST', body }); }
+  // Clones ad sets + ads on Meta -> can be slow, so a generous timeout.
+  duplicatePublicCampaign(id, body) { return this.#publicReq(`/public/v1/campaigns/${id}/duplicate`, { method: 'POST', body, timeoutMs: 150000 }); }
   // Change an ad set's bid strategy + optimization goal (e.g. lowest_cost + value_optimization).
   patchPublicAdsetBid(id, body) { return this.#publicReq(`/public/v1/adsets/${id}/bid`, { method: 'PATCH', body }); }
   patchPublicAdsetBudget(id, dailyBudget) { return this.#publicReq(`/public/v1/adsets/${id}/budget`, { method: 'PATCH', body: { dailyBudget } }); }
