@@ -37,8 +37,10 @@ function metricsOf(r) {
 export function overallQuery(startDate, endDate) {
   return {
     startDate, endDate, levelTab: 'campaign',
-    groupBy: ['campaign_id', 'fb_campaign_name', 'campaign_daily_budget', 'campaign_created_time', 'bid_strategy'],
-    displayFields: ['spend', 'revenue', 'net_profit', 'roi', 'ctr', 'ts_rpc', 'budget'],
+    // ONLY campaign-level groupBy fields. bid_strategy is an ad-set field -> request it (and budget)
+    // as displayFields instead; grouping a campaign-level query by it makes Skalio 502.
+    groupBy: ['campaign_id', 'fb_campaign_name', 'campaign_created_time'],
+    displayFields: ['spend', 'revenue', 'net_profit', 'roi', 'ctr', 'ts_rpc', 'budget', 'bid_strategy'],
     metricsFilters: [{ field: 'roi', operator: 'greater_than', value: 0 }],
     filters: { campaign_status: ['ACTIVE'] },
     sortBy: 'spend', sortDir: 'desc', pageSize: 250,
