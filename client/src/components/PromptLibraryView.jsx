@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { PROMPT_SEEDS } from '../promptSeeds.js';
-import { getPrompts, addPrompt, updatePrompt, deletePrompt } from '../api.js';
+import { getPrompts, addPrompt, updatePrompt, deletePrompt, addPromptCategory } from '../api.js';
 
-// Downscale a picked image file to a small JPEG data URL (keeps the per-user store light).
+// Downscale a picked image file to a small JPEG data URL (keeps the shared store light).
 function fileToDataUrl(file, max = 900, q = 0.72) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -25,24 +24,29 @@ const lbl = { fontSize: 12, color: 'var(--text-muted)' };
 const inp = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', color: 'var(--text)', font: 'inherit', fontSize: 13 };
 
 export default function PromptLibraryView() {
-  const [userPrompts, setUserPrompts] = useState([]);
+  const [prompts, setPrompts] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [cat, setCat] = useState('All');
   const [copiedId, setCopiedId] = useState('');
-  const [modal, setModal] = useState(null);   // null | { mode:'add'|'edit', id?, name, category, text, images:[] }
+  const [modal, setModal] = useState(null);     // null | { mode, id?, name, category, text, images:[] }
+  const [addingCat, setAddingCat] = useState(false);
+  const [newCat, setNewCat] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { (async () => { try { setUserPrompts((await getPrompts()).prompts || []); } catch (e) { setErr(e.message); } })(); }, []);
+  useEffect(() => { (async () => { try { const r = await getPrompts(); setPrompts(r.prompts || []); setCategories(r.categories || []); } catch (e) { setErr(e.message); } })(); }, []);
 
-  // Seeds (read-only) + the user's own prompts.
-  const all = useMemo(() => [...PROMPT_SEEDS, ...userPrompts], [userPrompts]);
-  const cats = useMemo(() => {
+  function applyStore(r) { setPrompts(r.prompts || []); setCategories(r.categories || []); }
+
+  // All categories that should show as buttons = stored categories ∪ any used by a prompt.
+  const catCounts = useMemo(() => {
     const counts = {};
-    for (const p of all) counts[p.category || 'General'] = (counts[p.category || 'General'] || 0) + 1;
+    for (const c of categories) counts[c] = 0;
+    for (const p of prompts) { const c = p.category || 'General'; counts[c] = (counts[c] || 0) + 1; }
     return Object.entries(counts).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [all]);
-  const knownCats = useMemo(() => [...new Set(all.map((p) => p.category || 'General'))].sort(), [all]);
-  const shown = cat === 'All' ? all : all.filter((p) => (p.category || 'General') === cat);
+  }, [prompts, categories]);
+  const knownCats = useMemo(() => catCounts.map(([c]) => c), [catCounts]);
+  const shown = cat === 'All' ? prompts : prompts.filter((p) => (p.category || 'General') === cat);
 
   async function copyText(p) {
     try { await navigator.clipboard.writeText(p.text || ''); setCopiedId(p.id); setTimeout(() => setCopiedId(''), 1500); } catch { /* */ }
@@ -66,29 +70,42 @@ export default function PromptLibraryView() {
     const payload = { name: modal.name.trim(), category: (modal.category || 'General').trim() || 'General', text: modal.text, images: modal.images };
     try {
       const r = modal.mode === 'edit' ? await updatePrompt(modal.id, payload) : await addPrompt(payload);
-      setUserPrompts(r.prompts || []);
-      setModal(null);
+      applyStore(r); setModal(null);
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   }
 
   async function remove(p) {
-    if (!window.confirm(`Delete prompt "${p.name || 'untitled'}"?`)) return;
-    try { const r = await deletePrompt(p.id); setUserPrompts(r.prompts || []); } catch (e) { setErr(e.message); }
+    if (!window.confirm(`Delete prompt "${p.name || 'untitled'}" for everyone?`)) return;
+    try { applyStore(await deletePrompt(p.id)); } catch (e) { setErr(e.message); }
+  }
+
+  async function createCategory() {
+    const name = newCat.trim();
+    if (!name) { setAddingCat(false); return; }
+    try { applyStore(await addPromptCategory(name)); setCat(name); } catch (e) { setErr(e.message); }
+    setNewCat(''); setAddingCat(false);
   }
 
   return (
     <div className="main">
       <div className="page-head">
-        <div><h1>Prompt Library</h1><p>Reusable image-creative prompts. Filter by category, copy a prompt, or add your own.</p></div>
+        <div><h1>Prompt Library</h1><p>Shared image-creative prompts — everyone sees and edits the same library. Filter by category, copy, or add your own.</p></div>
         <button className="btn primary" onClick={openAdd}>+ Add prompt</button>
       </div>
 
       {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>{err}</div>}
 
-      {/* category filter buttons — All first, then each category with a count */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
-        <CatBtn label="All" count={all.length} active={cat === 'All'} onClick={() => setCat('All')} />
-        {cats.map(([c, n]) => <CatBtn key={c} label={c} count={n} active={cat === c} onClick={() => setCat(c)} />)}
+      {/* category filters — All first, then each category with a count, then an inline "+ Category" adder */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18, alignItems: 'center' }}>
+        <CatBtn label="All" count={prompts.length} active={cat === 'All'} onClick={() => setCat('All')} />
+        {catCounts.map(([c, n]) => <CatBtn key={c} label={c} count={n} active={cat === c} onClick={() => setCat(c)} />)}
+        {addingCat ? (
+          <input autoFocus value={newCat} onChange={(e) => setNewCat(e.target.value)} onBlur={createCategory}
+            onKeyDown={(e) => { if (e.key === 'Enter') createCategory(); if (e.key === 'Escape') { setAddingCat(false); setNewCat(''); } }}
+            placeholder="New category" style={{ ...inp, padding: '6px 10px', width: 140 }} />
+        ) : (
+          <button onClick={() => setAddingCat(true)} style={{ fontSize: 12.5, padding: '6px 12px', borderRadius: 999, cursor: 'pointer', border: '1px dashed var(--border)', background: 'transparent', color: 'var(--text-muted)' }}>+ Category</button>
+        )}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 16 }}>
@@ -108,8 +125,8 @@ export default function PromptLibraryView() {
               <pre style={{ margin: 0, fontSize: 11.5, lineHeight: 1.5, color: 'var(--text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 150, overflow: 'auto', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, padding: 10, fontFamily: 'inherit' }}>{p.text}</pre>
               <div style={{ display: 'flex', gap: 8, marginTop: 'auto' }}>
                 <button className="btn primary" style={{ flex: 1 }} onClick={() => copyText(p)}>{copiedId === p.id ? 'Copied ✓' : 'Copy prompt'}</button>
-                {!p.builtin && <button className="btn" onClick={() => openEdit(p)}>Edit</button>}
-                {!p.builtin && <button className="btn" onClick={() => remove(p)} style={{ color: 'var(--danger)' }}>Delete</button>}
+                <button className="btn" onClick={() => openEdit(p)}>Edit</button>
+                <button className="btn" onClick={() => remove(p)} style={{ color: 'var(--danger)' }}>Delete</button>
               </div>
             </div>
           </div>
