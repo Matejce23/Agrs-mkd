@@ -82,30 +82,6 @@ export default function SettingsView() {
           </>
         )}
       </div>
-
-      <div style={card}>
-        <div style={{ fontWeight: 500, marginBottom: 4 }}>Check schedule</div>
-        <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 16, lineHeight: 1.5 }}>
-          The bot checks every campaign once an hour, at these minutes past the hour ({s.schedule?.timezone || 'Europe/Skopje'}).
-          Default is :14 — so 09:14, 10:14, 11:14… Add more to check more often. This only sets <em>when</em> it runs; it always follows your current rules.
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-          {mins.map((m, i) => (
-            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 4, border: '1px solid var(--border)', borderRadius: 8, padding: '4px 6px 4px 10px' }}>
-              <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>:</span>
-              <input type="number" min="0" max="59" value={m}
-                onChange={(e) => setMinutes(mins.map((x, j) => (j === i ? clamp(e.target.value) : x)))}
-                style={{ width: 52, padding: '6px 6px', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--bg)', color: 'var(--text)' }} />
-              <button className="btn" style={{ padding: '4px 9px' }} onClick={() => setMinutes(mins.filter((_, j) => j !== i))}>×</button>
-            </div>
-          ))}
-          <button className="btn" onClick={() => setMinutes([...mins, 44])}>+ Add a time</button>
-        </div>
-
-        <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 14 }}>Runs at: {previewTimes(mins)}</div>
-        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8, opacity: 0.8 }}>The schedule is saved now and takes effect when the auto-execution loop ships (Phase 2).</div>
-      </div>
     </div>
   );
 }
