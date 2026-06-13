@@ -38,6 +38,7 @@ function defaults() {
     launchLog: [],     // capped AI-launch batch log, newest first
     launchedKeywords: {}, // normalized keyword -> last launch ISO date (dedupe)
     prompts: [],       // user's Prompt Library entries {id,name,category,text,images:[dataUrl]}
+    relaunchHistory: [], // AI Relaunch actions {name, mode, at, ok, newCampaignId?}
   };
 }
 
@@ -70,6 +71,7 @@ export function getState(username) {
       launchLog: Array.isArray(s.launchLog) ? s.launchLog : [],
       launchedKeywords: s.launchedKeywords || {},
       prompts: Array.isArray(s.prompts) ? s.prompts : [],
+      relaunchHistory: Array.isArray(s.relaunchHistory) ? s.relaunchHistory : [],
     };
   } catch {
     return defaults();
@@ -113,6 +115,13 @@ export function appendLaunchLog(username, entry) {
   return write(username, s);
 }
 export function getLaunchLog(username) { return getState(username).launchLog || []; }
+export function appendRelaunchHistory(username, entries) {
+  const s = getState(username);
+  const list = Array.isArray(entries) ? entries : [entries];
+  s.relaunchHistory = [...list, ...(s.relaunchHistory || [])].slice(0, 300);
+  return write(username, s);
+}
+export function getRelaunchHistory(username) { return getState(username).relaunchHistory || []; }
 export function recordLaunchedKeywords(username, keywords) {
   const s = getState(username);
   const map = s.launchedKeywords || {};

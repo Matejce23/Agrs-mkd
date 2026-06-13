@@ -8,8 +8,9 @@ import { randomBytes } from 'node:crypto';
 import { verifyCredentials, getUserByUsername } from './store.js';
 import { issueSession, requireAuth } from './auth.js';
 import { RULE_TYPES, METRICS, OPS, ACTIONS } from './ruleEngine.js';
-import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords } from './rulesStore.js';
+import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords, appendRelaunchHistory, getRelaunchHistory } from './rulesStore.js';
 import { getPromptStore, savePromptStore } from './promptStore.js';
+import { listGreenCampaigns, relaunchCampaign } from './relaunch.js';
 import { botConfigured, deepLink, sendTelegram, findChat } from './telegram.js';
 import { computeSuggestions, buildClient, TIMEZONE } from './optimizer.js';
 import { runForUser, startScheduler } from './botRunner.js';
@@ -401,6 +402,40 @@ app.delete('/api/prompts/category/:name', requireAuth, (req, res) => {
   const categories = store.categories.filter((c) => c !== name);
   const saved = savePromptStore({ prompts, categories });
   res.json({ ok: true, ...saved });
+});
+
+// ---- AI Relaunch (New/public API only) ----
+// List green, Target-ROAS, 2+ day campaigns with their last-7-day + per-day data.
+app.get('/api/relaunch/campaigns', requireAuth, async (req, res) => {
+  try {
+    const client = buildClient(req.user.sub);
+    const campaigns = await listGreenCampaigns(client);
+    res.json({ campaigns });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+// Run the selected relaunch actions. body: { actions: [{ campaignId, name, mode }] }
+//   mode: 'relaunch' | 'disable_relaunch'. Each -> $1 lowest-cost + value-opt duplicate, activated.
+app.post('/api/relaunch/run', requireAuth, async (req, res) => {
+  const actions = Array.isArray(req.body?.actions) ? req.body.actions : [];
+  if (!actions.length) return res.status(400).json({ error: 'No campaigns selected.' });
+  let client;
+  try { client = buildClient(req.user.sub); } catch (e) { return res.status(500).json({ error: e.message }); }
+  const results = [];
+  for (const a of actions) {
+    const mode = a.mode === 'disable_relaunch' ? 'disable_relaunch' : 'relaunch';
+    const base = { name: a.name || '', mode, campaignId: a.campaignId, at: new Date().toISOString() };
+    try {
+      const r = await relaunchCampaign(client, { campaignId: a.campaignId, name: a.name, disable: mode === 'disable_relaunch' }, { activate: true });
+      results.push({ ...base, ok: true, newCampaignId: r.newCampaignId, newCampaignName: r.newCampaignName });
+    } catch (e) {
+      results.push({ ...base, ok: false, error: e.message });
+    }
+  }
+  try { appendRelaunchHistory(req.user.sub, results); } catch { /* */ }
+  res.json({ results });
+});
+app.get('/api/relaunch/history', requireAuth, (req, res) => {
+  res.json({ history: getRelaunchHistory(req.user.sub) });
 });
 
 // Manual article search for the per-feed card fields. Full results (no tight limit)

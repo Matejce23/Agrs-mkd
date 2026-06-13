@@ -52,6 +52,9 @@ export function addPrompt(p) { return req('/api/prompts', { method: 'POST', body
 export function updatePrompt(id, p) { return req(`/api/prompts/${id}`, { method: 'PUT', body: JSON.stringify(p) }); }
 export function deletePrompt(id) { return req(`/api/prompts/${id}`, { method: 'DELETE' }); }
 export function addPromptCategory(name) { return req('/api/prompts/category', { method: 'POST', body: JSON.stringify({ name }) }); }
+export function getRelaunchCampaigns() { return req('/api/relaunch/campaigns'); }
+export function runRelaunch(actions) { return req('/api/relaunch/run', { method: 'POST', body: JSON.stringify({ actions }) }); }
+export function getRelaunchHistory() { return req('/api/relaunch/history'); }
 export function renamePromptCategory(from, to) { return req('/api/prompts/category', { method: 'PUT', body: JSON.stringify({ from, to }) }); }
 export function deletePromptCategory(name) { return req(`/api/prompts/category/${encodeURIComponent(name)}`, { method: 'DELETE' }); }
 export function clearDedupe() { return req('/api/launch/dedupe/clear', { method: 'POST' }); }

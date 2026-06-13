@@ -1,0 +1,174 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { getRelaunchCampaigns, runRelaunch, getRelaunchHistory } from '../api.js';
+
+const money = (n) => `$${(Number(n) || 0).toFixed(2)}`;
+const pct = (n) => `${(Number(n) || 0) * 100 >= 0 ? '' : ''}${((Number(n) || 0) * 100).toFixed(0)}%`;
+const ctrPct = (n) => `${(Number(n) || 0).toFixed(2)}%`;
+const profitColor = (n) => (Number(n) > 0 ? '#16a34a' : Number(n) < 0 ? '#dc2626' : 'var(--text)');
+
+const COLS = [
+  ['budget', 'Budget', money], ['cost', 'Cost', money], ['revenue', 'Revenue', money],
+  ['profit', 'Profit', money], ['roi', 'ROI', pct], ['ctr', 'CTR', ctrPct], ['tsRpc', 'ts RPC', money],
+];
+
+export default function RelaunchView({ tab = 'list' }) {
+  return tab === 'history' ? <HistoryTab /> : <ListTab />;
+}
+
+function ListTab() {
+  const [campaigns, setCampaigns] = useState(null);   // null = loading
+  const [actions, setActions] = useState({});          // campaignId -> 'relaunch' | 'disable_relaunch'
+  const [open, setOpen] = useState({});                // campaignId -> expanded
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+
+  async function load() {
+    setCampaigns(null); setErr(''); setResult(null);
+    try { const r = await getRelaunchCampaigns(); setCampaigns(r.campaigns || []); }
+    catch (e) { setErr(e.message); setCampaigns([]); }
+  }
+  useEffect(() => { load(); }, []);
+
+  const setAction = (id, mode) => setActions((a) => ({ ...a, [id]: a[id] === mode ? undefined : mode }));
+  const selected = useMemo(() => (campaigns || []).filter((c) => actions[c.campaignId]), [campaigns, actions]);
+
+  async function launch() {
+    if (!selected.length) return;
+    if (!window.confirm(`Relaunch ${selected.length} campaign(s) as $1 lowest-cost + value-optimization duplicates (they go live immediately)?`)) return;
+    setBusy(true); setErr('');
+    const payload = selected.map((c) => ({ campaignId: c.campaignId, name: c.name, mode: actions[c.campaignId] }));
+    try {
+      const r = await runRelaunch(payload);
+      setResult(r.results || []);
+      setActions({});
+      await load();
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="main">
+      <div className="page-head">
+        <div><h1>AI Relaunch</h1><p>Green Target-ROAS campaigns (2+ days). Relaunch a starved winner as a $1 lowest-cost + value-optimization duplicate so it actually spends.</p></div>
+        <button className="btn" onClick={load} disabled={busy}>↻ Refresh</button>
+      </div>
+
+      {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>{err}</div>}
+
+      {result && (
+        <div className="stat" style={{ marginBottom: 16 }}>
+          <div style={{ fontWeight: 600, marginBottom: 6 }}>Relaunch results</div>
+          {result.map((r, i) => (
+            <div key={i} style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+              {r.ok ? '✓' : '✗'} {r.name} — {r.mode === 'disable_relaunch' ? 'disabled + relaunched' : 'relaunched'}{r.ok ? ` → ${r.newCampaignName || r.newCampaignId}` : ` (${r.error})`}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {campaigns === null && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Loading campaigns…</div>}
+      {campaigns && campaigns.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>No green Target-ROAS campaigns running 2+ days right now.</div>}
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {(campaigns || []).map((c) => {
+          const act = actions[c.campaignId];
+          const expanded = !!open[c.campaignId];
+          return (
+            <div key={c.campaignId} style={{ background: 'var(--surface)', border: '1px solid ' + (act ? 'var(--accent)' : 'var(--border)'), borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+              <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <button onClick={() => setOpen((o) => ({ ...o, [c.campaignId]: !o[c.campaignId] }))} title="Per-day breakdown"
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 13, width: 18 }}>{expanded ? '▾' : '▸'}</button>
+                  <span style={{ fontWeight: 600, fontSize: 13.5, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{c.daysRunning}d running</span>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                    <input type="checkbox" checked={act === 'disable_relaunch'} onChange={() => setAction(c.campaignId, 'disable_relaunch')} /> Disable &amp; relaunch
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                    <input type="checkbox" checked={act === 'relaunch'} onChange={() => setAction(c.campaignId, 'relaunch')} /> Relaunch
+                  </label>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, paddingLeft: 28 }}>
+                  {COLS.map(([k, label, fmt]) => (
+                    <span key={k} style={{ fontSize: 12 }}>
+                      <span style={{ color: 'var(--text-muted)' }}>{label} </span>
+                      <b style={{ color: k === 'profit' ? profitColor(c.profit) : k === 'roi' ? profitColor(c.roi) : 'var(--text)' }}>{fmt(c[k])}</b>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {expanded && (
+                <div style={{ borderTop: '1px solid var(--border)', padding: '10px 14px', overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                    <thead>
+                      <tr style={{ color: 'var(--text-muted)', textAlign: 'right' }}>
+                        <th style={{ textAlign: 'left', padding: '4px 8px' }}>Date</th>
+                        {COLS.map(([k, label]) => <th key={k} style={{ padding: '4px 8px' }}>{label}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(c.days || []).map((d, i) => (
+                        <tr key={i} style={{ textAlign: 'right', borderTop: '1px solid var(--border)' }}>
+                          <td style={{ textAlign: 'left', padding: '4px 8px', color: 'var(--text-muted)' }}>{d.date}</td>
+                          {COLS.map(([k, , fmt]) => <td key={k} style={{ padding: '4px 8px', color: k === 'profit' ? profitColor(d.profit) : 'var(--text)' }}>{fmt(d[k])}</td>)}
+                        </tr>
+                      ))}
+                      {(!c.days || c.days.length === 0) && <tr><td colSpan={COLS.length + 1} style={{ padding: '6px 8px', color: 'var(--text-muted)' }}>No per-day data.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {campaigns && campaigns.length > 0 && (
+        <div style={{ position: 'sticky', bottom: 0, marginTop: 16, paddingTop: 12, display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{selected.length} selected</span>
+          <button className="btn primary" onClick={launch} disabled={busy || selected.length === 0}>{busy ? 'Relaunching…' : `Launch (${selected.length})`}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HistoryTab() {
+  const [history, setHistory] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => { (async () => { try { setHistory((await getRelaunchHistory()).history || []); } catch (e) { setErr(e.message); setHistory([]); } })(); }, []);
+
+  return (
+    <div className="main">
+      <div className="page-head"><div><h1>Relaunch History</h1><p>Every relaunch you ran, and which option you chose.</p></div></div>
+      {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>{err}</div>}
+      {history === null && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Loading…</div>}
+      {history && history.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>No relaunches yet.</div>}
+      {history && history.length > 0 && (
+        <div className="stat">
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead>
+              <tr style={{ color: 'var(--text-muted)', textAlign: 'left' }}>
+                <th style={{ padding: '6px 8px' }}>When</th>
+                <th style={{ padding: '6px 8px' }}>Campaign</th>
+                <th style={{ padding: '6px 8px' }}>Option</th>
+                <th style={{ padding: '6px 8px' }}>Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.map((h, i) => (
+                <tr key={i} style={{ borderTop: '1px solid var(--border)' }}>
+                  <td style={{ padding: '6px 8px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{new Date(h.at).toLocaleString()}</td>
+                  <td style={{ padding: '6px 8px' }}>{h.name}</td>
+                  <td style={{ padding: '6px 8px' }}>{h.mode === 'disable_relaunch' ? 'Disable & relaunch' : 'Relaunch'}</td>
+                  <td style={{ padding: '6px 8px', color: h.ok ? '#16a34a' : 'var(--danger)' }}>{h.ok ? `✓ ${h.newCampaignName || h.newCampaignId || 'done'}` : `✗ ${h.error || 'failed'}`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
