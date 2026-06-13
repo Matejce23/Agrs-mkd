@@ -2,13 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { getRelaunchCampaigns, runRelaunch, getRelaunchHistory } from '../api.js';
 
 const money = (n) => `$${(Number(n) || 0).toFixed(2)}`;
-const pct = (n) => `${(Number(n) || 0) * 100 >= 0 ? '' : ''}${((Number(n) || 0) * 100).toFixed(0)}%`;
+const roiPct = (n) => `${Math.round(Number(n) || 0)}%`;   // roi already a percentage from the API
 const ctrPct = (n) => `${(Number(n) || 0).toFixed(2)}%`;
 const profitColor = (n) => (Number(n) > 0 ? '#16a34a' : Number(n) < 0 ? '#dc2626' : 'var(--text)');
 
 const COLS = [
   ['budget', 'Budget', money], ['cost', 'Cost', money], ['revenue', 'Revenue', money],
-  ['profit', 'Profit', money], ['roi', 'ROI', pct], ['ctr', 'CTR', ctrPct], ['tsRpc', 'ts RPC', money],
+  ['profit', 'Profit', money], ['roi', 'ROI', roiPct], ['ctr', 'CTR', ctrPct], ['tsRpc', 'ts RPC', money],
 ];
 
 export default function RelaunchView({ tab = 'list' }) {
