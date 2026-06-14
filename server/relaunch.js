@@ -9,6 +9,17 @@
 
 const DAY = 86400000;
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Retry a flaky call with backoff — used after a duplicate while Facebook is still creating the
+// cloned ad sets (the bid PATCH 502s / times out until the ad set actually exists on FB).
+async function retry(fn, delays = [12000, 20000, 35000, 50000]) {
+  let last;
+  for (let i = 0; i <= delays.length; i++) {
+    try { return await fn(); }
+    catch (e) { last = e; if (i < delays.length) await sleep(delays[i]); }
+  }
+  throw last;
+}
 const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 
 export function isTroas(bid) { return /min_roas/i.test(String(bid || '')); }
@@ -103,13 +114,21 @@ export async function relaunchCampaign(client, action, opts = {}) {
   const newCampaignId = dup.newCampaignId;
   const adsetIds = dup.adSetIds || [];
 
-  for (const adsetId of adsetIds) {
-    await client.patchPublicAdsetBid(adsetId, { bid_strategy: 'lowest_cost', optimization_goal: 'value_optimization' });
+  // Facebook is still creating the cloned ad sets — give it a head start, then retry the bid
+  // change with backoff (it 502s/times out until the new ad set actually exists on FB).
+  await sleep(opts.settleMs ?? 12000);
+  try {
+    for (const adsetId of adsetIds) {
+      await retry(() => client.patchPublicAdsetBid(adsetId, { bid_strategy: 'lowest_cost', optimization_goal: 'value_optimization' }), opts.retryDelays);
+    }
+  } catch (e) {
+    const err = new Error(`Duplicate created (campaign ${newCampaignId}) but bid change failed: ${e.message}`);
+    err.newCampaignId = newCampaignId; throw err;
   }
 
   if (activate) {
-    for (const adsetId of adsetIds) { try { await client.activatePublicAdset(adsetId); } catch { /* already active */ } }
-    if (newCampaignId) await client.activatePublicCampaign(newCampaignId);
+    for (const adsetId of adsetIds) { try { await retry(() => client.activatePublicAdset(adsetId), [8000, 15000]); } catch { /* already active */ } }
+    if (newCampaignId) await retry(() => client.activatePublicCampaign(newCampaignId), [8000, 15000]);
   }
 
   return { newCampaignId, newCampaignName: dup.newCampaignName || '', adsetIds, activated: activate };

@@ -26,11 +26,25 @@ function ListTab() {
   const [sort, setSort] = useState({ field: 'roi', dir: 'desc' });
 
   async function load() {
-    setCampaigns(null); setErr(''); setResult(null);
+    setCampaigns(null); setErr('');
     try { const r = await getRelaunchCampaigns(); setCampaigns(r.campaigns || []); }
     catch (e) { setErr(e.message); setCampaigns([]); }
   }
-  useEffect(() => { load(); }, []);
+  // Poll the background relaunch job. Recursive via setTimeout so it also RESUMES after a page
+  // refresh (the job lives on the server) — the button keeps saying "Relaunching…".
+  async function pollJob() {
+    let job;
+    try { job = (await getRelaunchStatus()).job; } catch { setTimeout(pollJob, 4000); return; }
+    if (!job) { setBusy(false); setProgress(null); return; }
+    setProgress({ done: job.done, total: job.total });
+    if (job.status === 'running') { setBusy(true); setTimeout(pollJob, 3000); }
+    else { setBusy(false); setProgress(null); setResult(job.results || []); setActions({}); load(); }
+  }
+  async function init() {
+    await load();
+    try { const { job } = await getRelaunchStatus(); if (job) { if (job.status === 'running') setBusy(true); pollJob(); } } catch { /* */ }
+  }
+  useEffect(() => { init(); }, []);
 
   const setAction = (id, mode) => setActions((a) => ({ ...a, [id]: a[id] === mode ? undefined : mode }));
   const selected = useMemo(() => (campaigns || []).filter((c) => actions[c.campaignId]), [campaigns, actions]);
@@ -50,17 +64,7 @@ function ListTab() {
     const payload = selected.map((c) => ({ campaignId: c.campaignId, name: c.name, mode: actions[c.campaignId] }));
     try {
       await runRelaunch(payload);   // returns instantly; work runs in the background
-      const poll = async () => {
-        let job;
-        try { job = (await getRelaunchStatus()).job; } catch { setTimeout(poll, 4000); return; }
-        if (!job) { setBusy(false); setProgress(null); return; }
-        setProgress({ done: job.done, total: job.total });
-        if (job.status === 'done') {
-          setResult(job.results || []); setActions({}); setProgress(null);
-          await load(); setBusy(false);
-        } else { setTimeout(poll, 3000); }
-      };
-      setTimeout(poll, 1500);
+      setTimeout(pollJob, 1500);
     } catch (e) { setErr(e.message); setBusy(false); setProgress(null); }
   }
 
@@ -68,7 +72,15 @@ function ListTab() {
     <div className="main">
       <div className="page-head">
         <div><h1>AI Relaunch</h1><p>Green Target-ROAS campaigns (2+ days). Relaunch a starved winner as a $1 lowest-cost + value-optimization duplicate so it actually spends.</p></div>
-        <button className="btn" onClick={load} disabled={busy}>↻ Refresh</button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {campaigns && campaigns.length > 0 && <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{selected.length} selected</span>}
+          {campaigns && campaigns.length > 0 && (
+            <button className="btn primary" onClick={launch} disabled={busy || selected.length === 0}>
+              {busy ? (progress ? `Relaunching ${progress.done}/${progress.total}…` : 'Relaunching…') : `Launch (${selected.length})`}
+            </button>
+          )}
+          <button className="btn" onClick={load} disabled={busy}>↻ Refresh</button>
+        </div>
       </div>
 
       {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>{err}</div>}
@@ -157,13 +169,7 @@ function ListTab() {
         })}
       </div>
 
-      {campaigns && campaigns.length > 0 && (
-        <div style={{ position: 'sticky', bottom: 0, marginTop: 16, paddingTop: 12, display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{selected.length} selected</span>
-          <button className="btn primary" onClick={launch} disabled={busy || selected.length === 0}>{busy ? (progress ? `Relaunching ${progress.done}/${progress.total}…` : 'Relaunching…') : `Launch (${selected.length})`}</button>
-          {busy && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Running in the background — safe to wait.</span>}
-        </div>
-      )}
+      {busy && <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 12 }}>Relaunch is running in the background — safe to leave or refresh this page.</div>}
     </div>
   );
 }
