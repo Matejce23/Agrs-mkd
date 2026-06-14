@@ -344,7 +344,9 @@ export async function launchOne(client, item, ctx) {
   if (allOk) {
     ctx.opts.onLaunched?.(item.keyword);
     const queued = sent.reduce((s, x) => s + (x.res.r?.data?.successful ?? 0), 0) || null;
-    return { keyword: item.keyword, category: cat, ok: true, processId: sent[0].res.r?.processId, queued, attempts, campaignsLaunched, campaignsTotal };
+    // Submitted via a Skalio gateway timeout (502/504) — created but not confirmed in the response.
+    const unconfirmed = sent.some((x) => x.res.r?.unconfirmed) || undefined;
+    return { keyword: item.keyword, category: cat, ok: true, processId: sent[0].res.r?.processId, queued, attempts, campaignsLaunched, campaignsTotal, unconfirmed };
   }
   return { keyword: item.keyword, category: cat, ok: false, error: sent.find((x) => !x.res.ok)?.res?.error || 'failed', attempts, campaignsLaunched, campaignsTotal };
 }

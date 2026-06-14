@@ -218,6 +218,16 @@ export class SkalioClient {
       }
       if (!res.ok) {
         const t = await res.text().catch(() => '');
+        // The ai-campaigns pipeline is async: Skalio's gateway often returns 502/504
+        // (ROUTER_EXTERNAL_TARGET_ERROR) AFTER the campaign was already created on its side
+        // (confirmed visible on the dashboard). Treat a gateway timeout as a SUBMITTED but
+        // UNCONFIRMED success — counting it as launched keeps the keyword deduped so a retry
+        // can't double-launch the campaign that DID go live. NEVER retry here (non-idempotent).
+        const gatewayTimeout = res.status === 502 || res.status === 504 || /ROUTER_EXTERNAL_TARGET_ERROR/i.test(t);
+        if (gatewayTimeout) {
+          console.warn(`[V1 ai-campaigns SUBMITTED (gateway ${res.status}, unconfirmed)] keyword="${body?.mainKeyword || ''}" lang="${body?.language || ''}"`);
+          return { status: 'SUBMITTED', unconfirmed: true, httpStatus: res.status };
+        }
         // Log the FULL Skalio response so the exact validation error is visible in Render logs.
         console.error(`[V1 ai-campaigns FAILED ${res.status}] keyword="${body?.mainKeyword || ''}" lang="${body?.language || ''}"\n${t}`);
         const e = new Error(`Skalio V1 ai-campaigns -> ${res.status}: ${t.slice(0, 500)}`);
