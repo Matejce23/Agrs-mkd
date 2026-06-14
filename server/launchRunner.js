@@ -317,10 +317,17 @@ export async function launchOne(client, item, ctx) {
   // any "Also launch in" extras). One call per language × article-group; Skalio's AI localizes
   // keywords/article/creative from the `language` field. Single-language = today's behaviour.
   const languages = (ctx.languages && ctx.languages.length) ? ctx.languages : [ctx.language];
+  // A fixed geo TEMPLATE chosen in the UI ("Tier 1 English", "Worldwide", …) is authoritative for the
+  // SCRAPE language — use it directly instead of the per-item geo baked in at preview time (which can
+  // still hold the competitor's countries if the preview was generated before the template was picked).
+  // competitor / ai / custom modes return [] here, so those keep their per-item geo (= spec.countries).
+  const fixedGeo = resolveGeo(ctx.opts.geoMode, []);
+  const scrapeGeo = (fixedGeo && fixedGeo.length) ? fixedGeo : spec.countries;
   const sent = [];   // [{ feeds, res }] — one entry per (language × group) call
   for (const lang of languages) {
-    // Scrape language keeps the UI geo; EXTRA languages override to their own markets.
-    const langCountries = geoForLanguage(lang, ctx.language, spec.countries);
+    // Scrape language uses the UI geo (fixed template if chosen, else per-item); EXTRA languages
+    // override to their own markets.
+    const langCountries = geoForLanguage(lang, ctx.language, scrapeGeo);
     const langSpec = (langCountries === spec.countries) ? spec : { ...spec, countries: langCountries };
     for (const grp of groups) {
       const o = { ...baseOpts, language: lang, feeds: grp.feeds, articleMode: grp.articleMode };

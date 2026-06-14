@@ -281,6 +281,7 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
         tarzoDomain: body.tarzoDomain,   // selected Tarzo landing domain ('' / 'auto' = rotate)
         mineDomain: body.mineDomain, predictoDomain: body.predictoDomain,   // 'auto' = rotate per feed
         mineStyle: body.mineStyle, mineAdsCategory: body.mineAdsCategory,   // Mine landing style + ads category
+        geoMode: body.geoMode,   // UI geo selection — a fixed template is authoritative for the scrape language
       },
       presetFor: presetForCategory, language: launchLanguage(body.language), feeds: body.feeds || DEFAULT_FEEDS,
       // Target launch languages = scrape language + "Also launch in" extras (deduped, normalized).
