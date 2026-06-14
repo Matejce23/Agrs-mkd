@@ -26,6 +26,7 @@ const feedOf = (name) => {
   return 'other';
 };
 const FEEDS = [['all', 'All'], ['mine', 'Mine'], ['tarzo', 'Tarzo'], ['predicto', 'Predicto']];
+const RFILTERS = [['all', 'All'], ['no', 'Not Relaunched'], ['yes', 'Relaunched']];
 // The list is already filtered to Target-ROAS, but show the actual bid strategy so it's explicit.
 const bidLabel = (b) => (/min_roas/i.test(String(b || '')) ? 'TARGET ROAS' : 'LOWEST COST');
 
@@ -50,6 +51,8 @@ function ListTab() {
   const [lastDays, setLastDays] = useState(7);      // lookback window for the list
   const [statusFilter, setStatusFilter] = useState('ACTIVE');
   const [feedFilter, setFeedFilter] = useState('all');
+  const [relaunchFilter, setRelaunchFilter] = useState('all');
+  const [relaunchedIds, setRelaunchedIds] = useState(() => new Set());  // original IDs already relaunched (from history)
   const [notes, setNotes] = useState({});           // campaignId -> editable note (prefilled w/ name)
   const [copied, setCopied] = useState('');         // campaignId whose name was just copied
 
@@ -70,6 +73,13 @@ function ListTab() {
       setNotes((prev) => { const n = { ...prev }; for (const c of cs) if (n[c.campaignId] === undefined) n[c.campaignId] = relaunchName(c.name); return n; });
     } catch (e) { setErr(e.message); setCampaigns([]); }
   }
+  // Which campaigns have already been relaunched (matched by original campaignId from history).
+  async function loadRelaunched() {
+    try {
+      const h = (await getRelaunchHistory()).history || [];
+      setRelaunchedIds(new Set(h.filter((x) => x.ok && x.campaignId).map((x) => x.campaignId)));
+    } catch { /* */ }
+  }
   // Poll the background relaunch job. Recursive via setTimeout so it also RESUMES after a page
   // refresh (the job lives on the server) — the button keeps saying "Relaunching…".
   async function pollJob() {
@@ -78,10 +88,11 @@ function ListTab() {
     if (!job) { setBusy(false); setProgress(null); return; }
     setProgress({ done: job.done, total: job.total });
     if (job.status === 'running') { setBusy(true); setTimeout(pollJob, 3000); }
-    else { setBusy(false); setProgress(null); setResult(job.results || []); setActions({}); load(); }
+    else { setBusy(false); setProgress(null); setResult(job.results || []); setActions({}); load(); loadRelaunched(); }
   }
   async function init() {
     await load();
+    loadRelaunched();
     try { const { job } = await getRelaunchStatus(); if (job) { if (job.status === 'running') setBusy(true); pollJob(); } } catch { /* */ }
   }
   useEffect(() => { init(); }, []);
@@ -99,7 +110,9 @@ function ListTab() {
   const statusCounts = useMemo(() => { const m = {}; for (const c of (campaigns || [])) m[c.status] = (m[c.status] || 0) + 1; return m; }, [campaigns]);
   const byStatus = useMemo(() => sorted.filter((c) => c.status === statusFilter), [sorted, statusFilter]);
   const feedCounts = useMemo(() => { const m = { all: byStatus.length }; for (const c of byStatus) { const f = feedOf(c.name); m[f] = (m[f] || 0) + 1; } return m; }, [byStatus]);
-  const shown = useMemo(() => byStatus.filter((c) => feedFilter === 'all' || feedOf(c.name) === feedFilter), [byStatus, feedFilter]);
+  const byFeed = useMemo(() => byStatus.filter((c) => feedFilter === 'all' || feedOf(c.name) === feedFilter), [byStatus, feedFilter]);
+  const relaunchCounts = useMemo(() => { const yes = byFeed.filter((c) => relaunchedIds.has(c.campaignId)).length; return { all: byFeed.length, yes, no: byFeed.length - yes }; }, [byFeed, relaunchedIds]);
+  const shown = useMemo(() => byFeed.filter((c) => relaunchFilter === 'all' || (relaunchFilter === 'yes' ? relaunchedIds.has(c.campaignId) : !relaunchedIds.has(c.campaignId))), [byFeed, relaunchFilter, relaunchedIds]);
 
   async function launch() {
     if (!selected.length) return;
@@ -165,6 +178,10 @@ function ListTab() {
           {FEEDS.map(([val, label]) => (
             <Pill key={val} active={feedFilter === val} onClick={() => setFeedFilter(val)}>{label} ({feedCounts[val] || 0})</Pill>
           ))}
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 10 }}>Relaunched:</span>
+          {RFILTERS.map(([val, label]) => (
+            <Pill key={val} active={relaunchFilter === val} onClick={() => setRelaunchFilter(val)}>{label} ({relaunchCounts[val] || 0})</Pill>
+          ))}
         </>}
       </div>
 
@@ -184,6 +201,7 @@ function ListTab() {
                   <span onClick={(e) => copyName(e, c)} title="Click to copy the campaign name"
                     style={{ fontWeight: 600, fontSize: 13.5, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'copy' }}>{c.name}</span>
                   {copied === c.campaignId && <span style={{ fontSize: 11, fontWeight: 700, color: '#16a34a', whiteSpace: 'nowrap' }}>Copied ✓</span>}
+                  {relaunchedIds.has(c.campaignId) && <span title="You've already relaunched this campaign" style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.3px', padding: '1px 7px', borderRadius: 999, background: 'rgba(22,163,74,.15)', color: '#16a34a', whiteSpace: 'nowrap' }}>RELAUNCHED</span>}
                   <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{c.daysRunning}d running</span>
                   <label onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                     <input type="checkbox" checked={act === 'disable_relaunch'} onChange={() => setAction(c.campaignId, 'disable_relaunch')} /> Disable &amp; relaunch
