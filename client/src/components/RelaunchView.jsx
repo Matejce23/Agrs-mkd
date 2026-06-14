@@ -26,6 +26,8 @@ const feedOf = (name) => {
   return 'other';
 };
 const FEEDS = [['all', 'All'], ['mine', 'Mine'], ['tarzo', 'Tarzo'], ['predicto', 'Predicto']];
+// The list is already filtered to Target-ROAS, but show the actual bid strategy so it's explicit.
+const bidLabel = (b) => (/min_roas/i.test(String(b || '')) ? 'TARGET ROAS' : 'LOWEST COST');
 
 const COLS = [
   ['budget', 'Budget', money], ['cost', 'Cost', money], ['revenue', 'Revenue', money],
@@ -49,6 +51,14 @@ function ListTab() {
   const [statusFilter, setStatusFilter] = useState('ACTIVE');
   const [feedFilter, setFeedFilter] = useState('all');
   const [notes, setNotes] = useState({});           // campaignId -> editable note (prefilled w/ name)
+  const [copied, setCopied] = useState('');         // campaignId whose name was just copied
+
+  function copyName(e, c) {
+    e.stopPropagation();
+    try { navigator.clipboard?.writeText(c.name); } catch { /* */ }
+    setCopied(c.campaignId);
+    setTimeout(() => setCopied((v) => (v === c.campaignId ? '' : v)), 1200);
+  }
 
   async function load(days) {
     const d = days ?? lastDays;
@@ -171,7 +181,9 @@ function ListTab() {
                 style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, cursor: 'pointer' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <span style={{ color: 'var(--text-muted)', fontSize: 13, width: 14 }}>{expanded ? '▾' : '▸'}</span>
-                  <span style={{ fontWeight: 600, fontSize: 13.5, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+                  <span onClick={(e) => copyName(e, c)} title="Click to copy the campaign name"
+                    style={{ fontWeight: 600, fontSize: 13.5, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'copy' }}>{c.name}</span>
+                  {copied === c.campaignId && <span style={{ fontSize: 11, fontWeight: 700, color: '#16a34a', whiteSpace: 'nowrap' }}>Copied ✓</span>}
                   <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{c.daysRunning}d running</span>
                   <label onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                     <input type="checkbox" checked={act === 'disable_relaunch'} onChange={() => setAction(c.campaignId, 'disable_relaunch')} /> Disable &amp; relaunch
@@ -187,6 +199,9 @@ function ListTab() {
                       <b style={{ color: k === 'profit' ? profitColor(c.profit) : k === 'roi' ? profitColor(c.roi) : k === 'cost' ? '#eab308' : 'var(--text)' }}>{fmt(c[k])}</b>
                     </span>
                   ))}
+                  {(() => { const troas = /min_roas/i.test(String(c.bidStrategy || '')); return (
+                    <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.3px', padding: '1px 7px', borderRadius: 999, background: troas ? 'rgba(37,99,235,.15)' : 'rgba(234,179,8,.18)', color: troas ? '#2563eb' : '#a16207' }}>{bidLabel(c.bidStrategy)}</span>
+                  ); })()}
                 </div>
                 <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 24 }}>
                   <span style={{ fontSize: 11.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Note:</span>
