@@ -24,7 +24,7 @@ function ListTab() {
   const [result, setResult] = useState(null);
   const [progress, setProgress] = useState(null);   // { done, total } while a relaunch job runs
   const [sort, setSort] = useState({ field: 'roi', dir: 'desc' });
-  const [lastDays, setLastDays] = useState(90);     // lookback window for the list
+  const [lastDays, setLastDays] = useState(7);      // lookback window for the list
   const [statusFilter, setStatusFilter] = useState('ACTIVE');
   const [notes, setNotes] = useState({});           // campaignId -> editable note (prefilled w/ name)
 
