@@ -6,6 +6,27 @@ const roiPct = (n) => `${Math.round(Number(n) || 0)}%`;   // roi already a perce
 const ctrPct = (n) => `${(Number(n) || 0).toFixed(2)}%`;
 const profitColor = (n) => (Number(n) > 0 ? '#16a34a' : Number(n) < 0 ? '#dc2626' : 'var(--text)');
 
+// Default relaunch name: strip Skalio's auto-generated tail (last two "-" segments, e.g.
+// "-ec9a0f-1106") and replace it with "-ai-rel". The keyword's own dashes are mid-name, so
+// dropping exactly the last 2 segments leaves them intact. Re-relaunching an "-ai-rel" name
+// strips "-ai-rel" and re-adds it (idempotent).
+const relaunchName = (name) => {
+  const parts = String(name || '').split('-');
+  const base = parts.length > 2 ? parts.slice(0, -2).join('-') : String(name || '');
+  return base ? `${base}-ai-rel` : `${name}-ai-rel`;
+};
+
+// Feed is encoded in the campaign name (no extra API call needed):
+// tarzo -> "-tz-rsoc", mine -> "-mm-rsoc", predicto -> "-prd-rsoc".
+const feedOf = (name) => {
+  const n = String(name || '');
+  if (/-tz-rsoc/i.test(n)) return 'tarzo';
+  if (/-mm-rsoc/i.test(n)) return 'mine';
+  if (/-prd-rsoc/i.test(n)) return 'predicto';
+  return 'other';
+};
+const FEEDS = [['all', 'All'], ['mine', 'Mine'], ['tarzo', 'Tarzo'], ['predicto', 'Predicto']];
+
 const COLS = [
   ['budget', 'Budget', money], ['cost', 'Cost', money], ['revenue', 'Revenue', money],
   ['profit', 'Profit', money], ['roi', 'ROI', roiPct], ['ctr', 'CTR', ctrPct], ['tsRpc', 'ts RPC', money],
@@ -26,6 +47,7 @@ function ListTab() {
   const [sort, setSort] = useState({ field: 'roi', dir: 'desc' });
   const [lastDays, setLastDays] = useState(7);      // lookback window for the list
   const [statusFilter, setStatusFilter] = useState('ACTIVE');
+  const [feedFilter, setFeedFilter] = useState('all');
   const [notes, setNotes] = useState({});           // campaignId -> editable note (prefilled w/ name)
 
   async function load(days) {
@@ -35,7 +57,7 @@ function ListTab() {
       const r = await getRelaunchCampaigns(d);
       const cs = r.campaigns || [];
       setCampaigns(cs);
-      setNotes((prev) => { const n = { ...prev }; for (const c of cs) if (n[c.campaignId] === undefined) n[c.campaignId] = c.name; return n; });
+      setNotes((prev) => { const n = { ...prev }; for (const c of cs) if (n[c.campaignId] === undefined) n[c.campaignId] = relaunchName(c.name); return n; });
     } catch (e) { setErr(e.message); setCampaigns([]); }
   }
   // Poll the background relaunch job. Recursive via setTimeout so it also RESUMES after a page
@@ -65,13 +87,15 @@ function ListTab() {
   const toggleSort = (field) => setSort((p) => (p.field === field ? { field, dir: p.dir === 'desc' ? 'asc' : 'desc' } : { field, dir: 'desc' }));
   const sortArrow = (field) => (sort.field === field ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : '');
   const statusCounts = useMemo(() => { const m = {}; for (const c of (campaigns || [])) m[c.status] = (m[c.status] || 0) + 1; return m; }, [campaigns]);
-  const shown = useMemo(() => sorted.filter((c) => c.status === statusFilter), [sorted, statusFilter]);
+  const byStatus = useMemo(() => sorted.filter((c) => c.status === statusFilter), [sorted, statusFilter]);
+  const feedCounts = useMemo(() => { const m = { all: byStatus.length }; for (const c of byStatus) { const f = feedOf(c.name); m[f] = (m[f] || 0) + 1; } return m; }, [byStatus]);
+  const shown = useMemo(() => byStatus.filter((c) => feedFilter === 'all' || feedOf(c.name) === feedFilter), [byStatus, feedFilter]);
 
   async function launch() {
     if (!selected.length) return;
     if (!window.confirm(`Relaunch ${selected.length} campaign(s) as $1 lowest-cost + value-optimization duplicates (they go live immediately)?`)) return;
     setBusy(true); setErr(''); setResult(null); setProgress({ done: 0, total: selected.length });
-    const payload = selected.map((c) => ({ campaignId: c.campaignId, name: (notes[c.campaignId] ?? c.name), mode: actions[c.campaignId] }));
+    const payload = selected.map((c) => ({ campaignId: c.campaignId, name: (notes[c.campaignId] ?? relaunchName(c.name)), mode: actions[c.campaignId] }));
     try {
       await runRelaunch(payload);   // returns instantly; work runs in the background
       setTimeout(pollJob, 1500);
@@ -127,6 +151,10 @@ function ListTab() {
           {[['ACTIVE', 'Active'], ['PAUSED', 'Paused'], ['Permanently Off', 'Permanently Off']].map(([val, label]) => (
             <Pill key={val} active={statusFilter === val} onClick={() => setStatusFilter(val)}>{label} ({statusCounts[val] || 0})</Pill>
           ))}
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 10 }}>Feed:</span>
+          {FEEDS.map(([val, label]) => (
+            <Pill key={val} active={feedFilter === val} onClick={() => setFeedFilter(val)}>{label} ({feedCounts[val] || 0})</Pill>
+          ))}
         </>}
       </div>
 
@@ -162,7 +190,7 @@ function ListTab() {
                 </div>
                 <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 24 }}>
                   <span style={{ fontSize: 11.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Note:</span>
-                  <input value={notes[c.campaignId] ?? c.name} onChange={(e) => setNotes((n) => ({ ...n, [c.campaignId]: e.target.value }))}
+                  <input value={notes[c.campaignId] ?? relaunchName(c.name)} onChange={(e) => setNotes((n) => ({ ...n, [c.campaignId]: e.target.value }))}
                     title="The new campaign's name. Add e.g. ' - relaunch' so you can tell it apart."
                     style={{ flex: 1, minWidth: 0, padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text)', font: 'inherit', fontSize: 12 }} />
                 </div>

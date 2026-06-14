@@ -121,6 +121,9 @@ export async function relaunchCampaign(client, action, opts = {}) {
   const body = { ...tpl, dailyBudget: 1, bidStrategy: 'lowest_cost', optimization: 'value', bidAmount: 0 };
   if (body.targetRoas == null || body.targetRoas === '') body.targetRoas = num(tpl.targetRoas) || 0.7;
   if (!body.adsCategory) body.adsCategory = 'low';
+  // Dynamic feeds (e.g. tarzo) require mainKeyword; clone-template returns it null -> use the first
+  // related keyword (article-based feeds derive it from agrsaid, so leaving it null is fine there).
+  if (!body.mainKeyword) body.mainKeyword = (Array.isArray(tpl.keywords) ? tpl.keywords.find(Boolean) : null) || undefined;
   if (name) body.campaignName = name;
 
   const created = await client.createPublicCampaign(body);
