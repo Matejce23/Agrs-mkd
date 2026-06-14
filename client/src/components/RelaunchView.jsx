@@ -261,7 +261,7 @@ function ListTab() {
                   {COLS.map(([k, label, fmt]) => (
                     <span key={k} style={{ fontSize: 12 }}>
                       <span style={{ color: 'var(--text-muted)' }}>{label} </span>
-                      <b style={{ color: k === 'profit' ? profitColor(c.profit) : k === 'roi' ? profitColor(c.roi) : k === 'cost' ? '#eab308' : 'var(--text)' }}>{fmt(c[k])}</b>
+                      <b style={{ color: k === 'profit' ? profitColor(c.profit) : k === 'roi' ? profitColor(c.roi) : k === 'cost' ? '#3b82f6' : 'var(--text)' }}>{fmt(c[k])}</b>
                     </span>
                   ))}
                   {(() => { const troas = /min_roas/i.test(String(c.bidStrategy || '')); return (
@@ -289,7 +289,7 @@ function ListTab() {
                       {(c.days || []).map((d, i) => (
                         <tr key={i} style={{ textAlign: 'right', borderTop: '1px solid var(--border)' }}>
                           <td style={{ textAlign: 'left', padding: '4px 8px', color: 'var(--text-muted)' }}>{d.date}</td>
-                          {COLS.map(([k, , fmt]) => <td key={k} style={{ padding: '4px 8px', color: k === 'profit' ? profitColor(d.profit) : k === 'roi' ? profitColor(d.roi) : k === 'cost' ? '#eab308' : 'var(--text)' }}>{fmt(d[k])}</td>)}
+                          {COLS.map(([k, , fmt]) => <td key={k} style={{ padding: '4px 8px', color: k === 'profit' ? profitColor(d.profit) : k === 'roi' ? profitColor(d.roi) : k === 'cost' ? '#3b82f6' : 'var(--text)' }}>{fmt(d[k])}</td>)}
                         </tr>
                       ))}
                       {(!c.days || c.days.length === 0) && <tr><td colSpan={COLS.length + 1} style={{ padding: '6px 8px', color: 'var(--text-muted)' }}>No per-day data.</td></tr>}
