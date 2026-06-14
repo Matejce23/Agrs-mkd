@@ -80,8 +80,14 @@ async function worker(job) {
     const { item, ctx } = job.queue.shift();
     const units = unitsOf(ctx);                       // campaigns this item represents (feeds × languages)
     if (STAGGER) await sleep(STAGGER);
+    // Per-campaign progress: launchOne calls onCampaign() as EACH (language × feed-group) submits,
+    // so the bar ticks up live instead of jumping when the whole keyword finishes. We clone ctx per
+    // item so concurrent workers don't share the callback. Counts added here are reconciled below so
+    // runners that DON'T call onCampaign (e.g. tests) still get the full amount once.
+    let incLaunched = 0, incFailed = 0;
+    const itemCtx = { ...ctx, onCampaign: (l = 0, f = 0) => { incLaunched += l; incFailed += f; job.launched += l; job.failed += f; } };
     let res;
-    try { res = await job.runner(job.client, item, ctx); }
+    try { res = await job.runner(job.client, item, itemCtx); }
     catch (e) { res = { keyword: item.keyword, category: item.category || 'none', ok: false, error: e.message }; }
     job.results.push(res);
     // Count REAL campaigns (feeds × languages). campaignsLaunched/Total come from launchOne; fall back to units.
@@ -89,8 +95,10 @@ async function worker(job) {
     if (res.skipped) { job.skipped += total; }
     else {
       const launched = res.campaignsLaunched ?? (res.ok ? total : 0);
-      job.launched += launched;
-      job.failed += Math.max(0, total - launched);
+      const failed = Math.max(0, total - launched);
+      // Add only what onCampaign didn't already count (normally 0; full amount if it wasn't used).
+      job.launched += Math.max(0, launched - incLaunched);
+      job.failed += Math.max(0, failed - incFailed);
       if (launched > 0) { const c = res.category || 'none'; job.categoryCounts[c] = (job.categoryCounts[c] || 0) + 1; }
     }
     if (!res.ok && job.hooks?.onFailed) { try { job.hooks.onFailed(item.keyword); } catch { /* */ } }

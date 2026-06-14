@@ -334,6 +334,8 @@ export async function launchOne(client, item, ctx) {
       const body = apiVersion === 'v1' ? buildPublicLaunchPayload(langSpec, o) : buildLaunchPayload(langSpec, o);
       const res = await send(() => (apiVersion === 'v1' ? client.createPublicAICampaign(body) : client.createAICampaign(body)));
       sent.push({ feeds: grp.feeds.length, res });
+      // Live progress: count this group's campaigns as soon as it submits (vs. when the whole keyword finishes).
+      ctx.onCampaign?.(res.ok ? grp.feeds.length : 0, res.ok ? 0 : grp.feeds.length);
     }
   }
   const attempts = sent.reduce((s, x) => s + (x.res.attempts || 0), 0);
