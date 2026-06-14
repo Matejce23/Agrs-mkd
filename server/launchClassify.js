@@ -36,6 +36,43 @@ export function resolveGeo(geoMode, competitorGeo) {
   return [...new Set(competitorGeo || [])];
 }
 
+// Multi-language geo: when a campaign is launched in an EXTRA language (not the scrape language),
+// the geo is forced to that language's own markets (the scrape language keeps the UI geo option).
+// Hardcoded per language code. es/fr/de/nl mirror the worldwideEs / t1fr / t1de / t1nl sets.
+export const LANG_GEO = {
+  en: ['US', 'GB', 'CA', 'AU', 'NZ', 'IE'],
+  es: ['AR', 'BO', 'BR', 'CL', 'CO', 'CR', 'DO', 'EC', 'ES', 'GT', 'HN', 'MX', 'NI', 'PA', 'PE', 'PY', 'SV', 'UY', 'VE'],
+  fr: ['BE', 'CA', 'CH', 'FR'],
+  de: ['AT', 'CH', 'DE', 'LI', 'LU'],
+  nl: ['BE', 'NL'],
+  it: ['IT', 'CH'],
+  pt: ['BR', 'PT'],
+  ja: ['JP'],
+  ko: ['KR'],
+  sv: ['SE'],
+  ar: ['AE', 'SA', 'QA', 'KW', 'BH', 'OM', 'EG', 'JO'],
+  tr: ['TR'],
+  ru: ['RU', 'KZ', 'BY'],
+  hi: ['IN'],
+  no: ['NO'],
+  da: ['DK'],
+  fi: ['FI'],
+  he: ['IL'],
+  el: ['GR', 'CY'],
+  ro: ['RO', 'MD'],
+  pl: ['PL'],
+  hu: ['HU'],
+  bg: ['BG'],
+  cs: ['CZ'],
+};
+// Geo for one launch language. Scrape language keeps its (UI-selected) geo; extras use LANG_GEO.
+export function geoForLanguage(lang, scrapeLang, scrapeGeo) {
+  if (!lang || lang === scrapeLang) return scrapeGeo;
+  const code = (String(lang).includes(' - ') ? String(lang).split(' - ')[1] : String(lang)).trim().toLowerCase();
+  const g = LANG_GEO[code];
+  return (g && g.length) ? g : scrapeGeo;
+}
+
 // ---- Special-ad-category classification (Auto-tROAS) ----
 // Authoritative rules:
 //   • "lawyer" anywhere        -> ALWAYS No Special (overrides everything)

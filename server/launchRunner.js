@@ -5,7 +5,7 @@
 import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative } from './aiLaunch.js';
 import { buildPublicLaunchPayload } from './aiLaunchV1.js';
 import { DEFAULT_FEEDS, pickFeedDomain } from './launchConfig.js';
-import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normalizeMainKeyword, cleanMainKeyword } from './launchClassify.js';
+import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normalizeMainKeyword, cleanMainKeyword, geoForLanguage } from './launchClassify.js';
 import { buildAdText } from './launchText.js';
 import { scanImage as realScanImage, visionConfigured } from './complianceVision.js';
 import { geoForKeyword, geoAIConfigured } from './geoAI.js';
@@ -319,9 +319,12 @@ export async function launchOne(client, item, ctx) {
   const languages = (ctx.languages && ctx.languages.length) ? ctx.languages : [ctx.language];
   const sent = [];   // [{ feeds, res }] — one entry per (language × group) call
   for (const lang of languages) {
+    // Scrape language keeps the UI geo; EXTRA languages override to their own markets.
+    const langCountries = geoForLanguage(lang, ctx.language, spec.countries);
+    const langSpec = (langCountries === spec.countries) ? spec : { ...spec, countries: langCountries };
     for (const grp of groups) {
       const o = { ...baseOpts, language: lang, feeds: grp.feeds, articleMode: grp.articleMode };
-      const body = apiVersion === 'v1' ? buildPublicLaunchPayload(spec, o) : buildLaunchPayload(spec, o);
+      const body = apiVersion === 'v1' ? buildPublicLaunchPayload(langSpec, o) : buildLaunchPayload(langSpec, o);
       const res = await send(() => (apiVersion === 'v1' ? client.createPublicAICampaign(body) : client.createAICampaign(body)));
       sent.push({ feeds: grp.feeds.length, res });
     }
