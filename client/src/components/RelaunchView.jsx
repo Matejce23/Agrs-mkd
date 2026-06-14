@@ -24,11 +24,19 @@ function ListTab() {
   const [result, setResult] = useState(null);
   const [progress, setProgress] = useState(null);   // { done, total } while a relaunch job runs
   const [sort, setSort] = useState({ field: 'roi', dir: 'desc' });
+  const [lastDays, setLastDays] = useState(90);     // lookback window for the list
+  const [statusFilter, setStatusFilter] = useState('ACTIVE');
+  const [notes, setNotes] = useState({});           // campaignId -> editable note (prefilled w/ name)
 
-  async function load() {
+  async function load(days) {
+    const d = days ?? lastDays;
     setCampaigns(null); setErr('');
-    try { const r = await getRelaunchCampaigns(); setCampaigns(r.campaigns || []); }
-    catch (e) { setErr(e.message); setCampaigns([]); }
+    try {
+      const r = await getRelaunchCampaigns(d);
+      const cs = r.campaigns || [];
+      setCampaigns(cs);
+      setNotes((prev) => { const n = { ...prev }; for (const c of cs) if (n[c.campaignId] === undefined) n[c.campaignId] = c.name; return n; });
+    } catch (e) { setErr(e.message); setCampaigns([]); }
   }
   // Poll the background relaunch job. Recursive via setTimeout so it also RESUMES after a page
   // refresh (the job lives on the server) — the button keeps saying "Relaunching…".
@@ -56,12 +64,14 @@ function ListTab() {
   }, [campaigns, sort]);
   const toggleSort = (field) => setSort((p) => (p.field === field ? { field, dir: p.dir === 'desc' ? 'asc' : 'desc' } : { field, dir: 'desc' }));
   const sortArrow = (field) => (sort.field === field ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : '');
+  const statusCounts = useMemo(() => { const m = {}; for (const c of (campaigns || [])) m[c.status] = (m[c.status] || 0) + 1; return m; }, [campaigns]);
+  const shown = useMemo(() => sorted.filter((c) => c.status === statusFilter), [sorted, statusFilter]);
 
   async function launch() {
     if (!selected.length) return;
     if (!window.confirm(`Relaunch ${selected.length} campaign(s) as $1 lowest-cost + value-optimization duplicates (they go live immediately)?`)) return;
     setBusy(true); setErr(''); setResult(null); setProgress({ done: 0, total: selected.length });
-    const payload = selected.map((c) => ({ campaignId: c.campaignId, name: c.name, mode: actions[c.campaignId] }));
+    const payload = selected.map((c) => ({ campaignId: c.campaignId, name: (notes[c.campaignId] ?? c.name), mode: actions[c.campaignId] }));
     try {
       await runRelaunch(payload);   // returns instantly; work runs in the background
       setTimeout(pollJob, 1500);
@@ -99,22 +109,31 @@ function ListTab() {
       {campaigns === null && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Loading campaigns…</div>}
       {campaigns && campaigns.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>No green Target-ROAS campaigns running 2+ days right now.</div>}
 
-      {campaigns && campaigns.length > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Sort:</span>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Last</span>
+        <input type="number" min="1" max="180" value={lastDays}
+          onChange={(e) => setLastDays(Math.max(1, Math.min(180, Number(e.target.value) || 1)))}
+          onKeyDown={(e) => { if (e.key === 'Enter') load(lastDays); }}
+          style={{ width: 60, padding: '5px 8px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', font: 'inherit', fontSize: 13 }} />
+        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>days</span>
+        <button className="btn" onClick={() => load(lastDays)} disabled={busy} style={{ padding: '5px 11px' }}>Apply</button>
+
+        {campaigns && campaigns.length > 0 && <>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 10 }}>Sort:</span>
           {[['roi', 'ROI'], ['cost', 'Cost']].map(([field, label]) => (
-            <button key={field} onClick={() => toggleSort(field)} style={{
-              fontSize: 12.5, padding: '5px 11px', borderRadius: 999, cursor: 'pointer',
-              border: '1px solid ' + (sort.field === field ? 'var(--accent)' : 'var(--border)'),
-              background: sort.field === field ? 'var(--accent)' : 'transparent',
-              color: sort.field === field ? '#fff' : 'var(--text)',
-            }}>{label}{sortArrow(field)}</button>
+            <Pill key={field} active={sort.field === field} onClick={() => toggleSort(field)}>{label}{sortArrow(field)}</Pill>
           ))}
-        </div>
-      )}
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 10 }}>Status:</span>
+          {[['ACTIVE', 'Active'], ['PAUSED', 'Paused'], ['Permanently Off', 'Permanently Off']].map(([val, label]) => (
+            <Pill key={val} active={statusFilter === val} onClick={() => setStatusFilter(val)}>{label} ({statusCounts[val] || 0})</Pill>
+          ))}
+        </>}
+      </div>
+
+      {campaigns && campaigns.length > 0 && shown.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 8 }}>No campaigns with this status. Try another status filter or a longer window.</div>}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {sorted.map((c) => {
+        {shown.map((c) => {
           const act = actions[c.campaignId];
           const expanded = !!open[c.campaignId];
           return (
@@ -140,6 +159,12 @@ function ListTab() {
                       <b style={{ color: k === 'profit' ? profitColor(c.profit) : k === 'roi' ? profitColor(c.roi) : k === 'cost' ? '#eab308' : 'var(--text)' }}>{fmt(c[k])}</b>
                     </span>
                   ))}
+                </div>
+                <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 24 }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Note:</span>
+                  <input value={notes[c.campaignId] ?? c.name} onChange={(e) => setNotes((n) => ({ ...n, [c.campaignId]: e.target.value }))}
+                    title="The new campaign's name. Add e.g. ' - relaunch' so you can tell it apart."
+                    style={{ flex: 1, minWidth: 0, padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text)', font: 'inherit', fontSize: 12 }} />
                 </div>
               </div>
 
@@ -210,5 +235,15 @@ function HistoryTab() {
         </div>
       )}
     </div>
+  );
+}
+
+function Pill({ active, onClick, children }) {
+  return (
+    <button onClick={onClick} style={{
+      fontSize: 12.5, padding: '5px 11px', borderRadius: 999, cursor: 'pointer',
+      border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
+      background: active ? 'var(--accent)' : 'transparent', color: active ? '#fff' : 'var(--text)',
+    }}>{children}</button>
   );
 }

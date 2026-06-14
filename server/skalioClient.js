@@ -279,6 +279,11 @@ export class SkalioClient {
   // Duplicate 1:1 into a new PAUSED campaign. body may override name/campaignDailyBudget/adset.
   // Clones ad sets + ads on Meta -> can be slow, so a generous timeout.
   duplicatePublicCampaign(id, body) { return this.#publicReq(`/public/v1/campaigns/${id}/duplicate`, { method: 'POST', body, timeoutMs: 150000 }); }
+  // Clone-template: returns the campaign's data shaped as a POST /campaigns body (so we can edit
+  // bid/budget and re-create it with the bid strategy set AT creation — no post-create PATCH).
+  getCloneTemplate(id) { return this.#publicReq(`/public/v1/campaigns/${id}/clone-template`, { method: 'GET', category: 'read', timeoutMs: 45000 }); }
+  // Create a regular campaign (used for relaunch via clone-template). Creates on Meta -> slow.
+  createPublicCampaign(body) { return this.#publicReq('/public/v1/campaigns', { method: 'POST', body, timeoutMs: 150000 }); }
   // Change an ad set's bid strategy + optimization goal (e.g. lowest_cost + value_optimization).
   patchPublicAdsetBid(id, body) { return this.#publicReq(`/public/v1/adsets/${id}/bid`, { method: 'PATCH', body }); }
   patchPublicAdsetBudget(id, dailyBudget) { return this.#publicReq(`/public/v1/adsets/${id}/budget`, { method: 'PATCH', body: { dailyBudget } }); }

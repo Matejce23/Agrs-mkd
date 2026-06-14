@@ -52,7 +52,7 @@ export function addPrompt(p) { return req('/api/prompts', { method: 'POST', body
 export function updatePrompt(id, p) { return req(`/api/prompts/${id}`, { method: 'PUT', body: JSON.stringify(p) }); }
 export function deletePrompt(id) { return req(`/api/prompts/${id}`, { method: 'DELETE' }); }
 export function addPromptCategory(name) { return req('/api/prompts/category', { method: 'POST', body: JSON.stringify({ name }) }); }
-export function getRelaunchCampaigns() { return req('/api/relaunch/campaigns'); }
+export function getRelaunchCampaigns(days) { return req(`/api/relaunch/campaigns${days ? `?days=${days}` : ''}`); }
 export function runRelaunch(actions) { return req('/api/relaunch/run', { method: 'POST', body: JSON.stringify({ actions }) }); }
 export function getRelaunchStatus() { return req('/api/relaunch/status'); }
 export function getRelaunchHistory() { return req('/api/relaunch/history'); }
