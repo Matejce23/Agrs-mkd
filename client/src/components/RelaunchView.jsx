@@ -112,6 +112,17 @@ function ListTab() {
   useEffect(() => { init(); }, []);
 
   const setAction = (id, mode) => setActions((a) => ({ ...a, [id]: a[id] === mode ? undefined : mode }));
+  // Set/unset a mode for every currently-shown (filtered) campaign. Toggles: if all shown already
+  // have this mode, it clears them; otherwise it selects them all.
+  function selectAllShown(mode) {
+    setActions((a) => {
+      const all = shown.length > 0 && shown.every((c) => a[c.campaignId] === mode);
+      const next = { ...a };
+      for (const c of shown) next[c.campaignId] = all ? undefined : mode;
+      return next;
+    });
+  }
+  const allShownAre = (mode) => shown.length > 0 && shown.every((c) => actions[c.campaignId] === mode);
   const selected = useMemo(() => (campaigns || []).filter((c) => actions[c.campaignId]), [campaigns, actions]);
   const sorted = useMemo(() => {
     const arr = (campaigns || []).slice();
@@ -215,6 +226,9 @@ function ListTab() {
           {RFILTERS.map(([val, label]) => (
             <Pill key={val} active={relaunchFilter === val} onClick={() => setRelaunchFilter(val)}>{label} ({relaunchCounts[val] || 0})</Pill>
           ))}
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 10 }}>Select all ({shown.length}):</span>
+          <Pill active={allShownAre('disable_relaunch')} onClick={() => selectAllShown('disable_relaunch')}>Disable &amp; relaunch</Pill>
+          <Pill active={allShownAre('relaunch')} onClick={() => selectAllShown('relaunch')}>Relaunch</Pill>
         </>}
       </div>
 
