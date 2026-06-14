@@ -289,7 +289,7 @@ function ListTab() {
                       {(c.days || []).map((d, i) => (
                         <tr key={i} style={{ textAlign: 'right', borderTop: '1px solid var(--border)' }}>
                           <td style={{ textAlign: 'left', padding: '4px 8px', color: 'var(--text-muted)' }}>{d.date}</td>
-                          {COLS.map(([k, , fmt]) => <td key={k} style={{ padding: '4px 8px', color: k === 'profit' ? profitColor(d.profit) : k === 'cost' ? '#eab308' : 'var(--text)' }}>{fmt(d[k])}</td>)}
+                          {COLS.map(([k, , fmt]) => <td key={k} style={{ padding: '4px 8px', color: k === 'profit' ? profitColor(d.profit) : k === 'roi' ? profitColor(d.roi) : k === 'cost' ? '#eab308' : 'var(--text)' }}>{fmt(d[k])}</td>)}
                         </tr>
                       ))}
                       {(!c.days || c.days.length === 0) && <tr><td colSpan={COLS.length + 1} style={{ padding: '6px 8px', color: 'var(--text-muted)' }}>No per-day data.</td></tr>}
