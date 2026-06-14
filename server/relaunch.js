@@ -125,6 +125,8 @@ export async function relaunchCampaign(client, action, opts = {}) {
   // related keyword (article-based feeds derive it from agrsaid, so leaving it null is fine there).
   if (!body.mainKeyword) body.mainKeyword = (Array.isArray(tpl.keywords) ? tpl.keywords.find(Boolean) : null) || undefined;
   if (name) body.campaignName = name;
+  // Optional schedule: ISO instant (e.g. "2026-06-15T10:00:00.000Z"). Omitted => launches now.
+  if (opts.startTime) body.startTime = opts.startTime;
 
   const created = await client.createPublicCampaign(body);
   const newCampaignId = created.campaignId || created.id || null;

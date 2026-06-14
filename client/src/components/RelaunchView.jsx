@@ -55,6 +55,20 @@ function ListTab() {
   const [relaunchedIds, setRelaunchedIds] = useState(() => new Set());  // original IDs already relaunched (from history)
   const [notes, setNotes] = useState({});           // campaignId -> editable note (prefilled w/ name)
   const [copied, setCopied] = useState('');         // campaignId whose name was just copied
+  const [schedule, setSchedule] = useState('now');  // 'now' | 'tomorrow'
+  const [schedH, setSchedH] = useState('10');       // hour (UTC, 0-23) when scheduled for tomorrow
+  const [schedM, setSchedM] = useState('00');       // minute (0-59)
+
+  // When scheduling for tomorrow, build the ISO instant the API wants, e.g.
+  // "2026-06-15T10:00:00.000Z" — tomorrow's UTC date + the chosen hour:minute. 'now' => undefined.
+  function computeStartTime() {
+    if (schedule !== 'tomorrow') return undefined;
+    const d = new Date(); d.setUTCDate(d.getUTCDate() + 1);
+    const yyyy = d.getUTCFullYear(), mm = String(d.getUTCMonth() + 1).padStart(2, '0'), dd = String(d.getUTCDate()).padStart(2, '0');
+    const hh = String(Math.max(0, Math.min(23, Number(schedH) || 0))).padStart(2, '0');
+    const mi = String(Math.max(0, Math.min(59, Number(schedM) || 0))).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}T${hh}:${mi}:00.000Z`;
+  }
 
   function copyName(e, c) {
     e.stopPropagation();
@@ -116,11 +130,13 @@ function ListTab() {
 
   async function launch() {
     if (!selected.length) return;
-    if (!window.confirm(`Relaunch ${selected.length} campaign(s) as $1 lowest-cost + value-optimization duplicates (they go live immediately)?`)) return;
+    const startTime = computeStartTime();
+    const when = startTime ? `scheduled for tomorrow ${schedH.padStart(2, '0')}:${schedM.padStart(2, '0')} UTC` : 'they go live immediately';
+    if (!window.confirm(`Relaunch ${selected.length} campaign(s) as $1 lowest-cost + value-optimization duplicates (${when})?`)) return;
     setBusy(true); setErr(''); setResult(null); setProgress({ done: 0, total: selected.length });
     const payload = selected.map((c) => ({ campaignId: c.campaignId, name: (notes[c.campaignId] ?? relaunchName(c.name)), mode: actions[c.campaignId] }));
     try {
-      await runRelaunch(payload);   // returns instantly; work runs in the background
+      await runRelaunch(payload, startTime);   // returns instantly; work runs in the background
       setTimeout(pollJob, 1500);
     } catch (e) { setErr(e.message); setBusy(false); setProgress(null); }
   }
@@ -129,8 +145,25 @@ function ListTab() {
     <div className="main">
       <div className="page-head">
         <div><h1>AI Relaunch</h1><p>Green Target-ROAS campaigns (2+ days). Relaunch a starved winner as a $1 lowest-cost + value-optimization duplicate so it actually spends.</p></div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          {campaigns && campaigns.length > 0 && <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{selected.length} selected</span>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {campaigns && campaigns.length > 0 && <>
+            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Schedule:</span>
+            <Pill active={schedule === 'now'} onClick={() => setSchedule('now')}>Now</Pill>
+            <Pill active={schedule === 'tomorrow'} onClick={() => setSchedule('tomorrow')}>Tomorrow</Pill>
+            {schedule === 'tomorrow' && (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Time of day tomorrow, in UTC (24h)">
+                <input type="number" min="0" max="23" value={schedH}
+                  onChange={(e) => setSchedH(String(Math.max(0, Math.min(23, Number(e.target.value) || 0))))}
+                  style={{ width: 46, padding: '4px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', font: 'inherit', fontSize: 13, textAlign: 'center' }} />
+                <span style={{ fontWeight: 700 }}>:</span>
+                <input type="number" min="0" max="59" value={schedM}
+                  onChange={(e) => setSchedM(String(Math.max(0, Math.min(59, Number(e.target.value) || 0))).padStart(2, '0'))}
+                  style={{ width: 46, padding: '4px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', font: 'inherit', fontSize: 13, textAlign: 'center' }} />
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>UTC</span>
+              </span>
+            )}
+            <span style={{ fontSize: 13, color: 'var(--text-muted)', marginLeft: 4 }}>{selected.length} selected</span>
+          </>}
           {campaigns && campaigns.length > 0 && (
             <button className="btn primary" onClick={launch} disabled={busy || selected.length === 0}>
               {busy ? (progress ? `Relaunching ${progress.done}/${progress.total}…` : 'Relaunching…') : `Launch (${selected.length})`}

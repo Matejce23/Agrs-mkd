@@ -421,6 +421,7 @@ app.get('/api/relaunch/campaigns', requireAuth, async (req, res) => {
 app.post('/api/relaunch/run', requireAuth, async (req, res) => {
   const username = req.user.sub;
   const actions = Array.isArray(req.body?.actions) ? req.body.actions : [];
+  const startTime = typeof req.body?.startTime === 'string' && req.body.startTime ? req.body.startTime : undefined;
   if (!actions.length) return res.status(400).json({ error: 'No campaigns selected.' });
   const existing = relaunchJobs.get(username);
   if (existing && existing.status === 'running') return res.status(409).json({ error: 'A relaunch is already running.' });
@@ -435,7 +436,7 @@ app.post('/api/relaunch/run', requireAuth, async (req, res) => {
       const mode = a.mode === 'disable_relaunch' ? 'disable_relaunch' : 'relaunch';
       const base = { name: a.name || '', mode, campaignId: a.campaignId, at: new Date().toISOString() };
       try {
-        const r = await relaunchCampaign(client, { campaignId: a.campaignId, name: a.name, disable: mode === 'disable_relaunch' }, { activate: true });
+        const r = await relaunchCampaign(client, { campaignId: a.campaignId, name: a.name, disable: mode === 'disable_relaunch' }, { activate: true, startTime });
         job.results.push({ ...base, ok: true, newCampaignId: r.newCampaignId, newCampaignName: r.newCampaignName });
       } catch (e) {
         job.results.push({ ...base, ok: false, error: e.message });
