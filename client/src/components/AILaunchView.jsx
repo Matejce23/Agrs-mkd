@@ -139,7 +139,7 @@ export default function AILaunchView() {
         const { job } = await getPreviewStatus();
         if (!job) return;
         if (Array.isArray(job.items) && job.items.length) setItems(job.items);
-        if (job.status === 'running') { setBusy('preview'); setPreviewProg({ status: 'running', found: job.found || 0, scanned: job.scanned || 0, total: job.total || 0 }); pollPreview(); }
+        if (job.status === 'running') { setBusy('preview'); setPreviewProg({ status: 'running', phase: job.phase, found: job.found || 0, scanned: job.scanned || 0, total: job.total || 0, articlesDone: job.articlesDone || 0, articlesTotal: job.articlesTotal || 0 }); pollPreview(); }
         else if (job.status === 'done') setMeta(job);
       } catch { /* */ }
     })();
@@ -212,7 +212,7 @@ export default function AILaunchView() {
     let job;
     try { job = (await getPreviewStatus()).job; } catch { setTimeout(pollPreview, 4000); return; }
     if (!job) { setBusy((b) => (b === 'preview' ? '' : b)); setPreviewProg(null); return; }
-    setPreviewProg({ status: job.status, found: job.found || 0, scanned: job.scanned || 0, total: job.total || 0 });
+    setPreviewProg({ status: job.status, phase: job.phase, found: job.found || 0, scanned: job.scanned || 0, total: job.total || 0, articlesDone: job.articlesDone || 0, articlesTotal: job.articlesTotal || 0 });
     if (Array.isArray(job.items) && job.items.length) setItems(job.items);   // stream partial results
     if (job.status === 'running') { setBusy('preview'); setTimeout(pollPreview, 1500); }
     else if (job.status === 'error') { setBusy(''); setErr(job.error || 'Preview failed'); setPreviewProg(null); }
@@ -524,11 +524,17 @@ export default function AILaunchView() {
         )}
         <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap', alignItems: 'center' }}>
           <button className="btn" onClick={doPreview} disabled={!!busy}>
-            {busy === 'preview' ? (previewProg ? `Scanning… ${previewProg.found}/${previewProg.total}` : 'Scanning…') : 'Preview'}
+            {busy === 'preview'
+              ? (previewProg?.phase === 'articles' ? `Searching articles… ${previewProg.articlesDone}/${previewProg.articlesTotal}` : (previewProg ? `Scanning… ${previewProg.found}/${previewProg.total}` : 'Scanning…'))
+              : 'Preview'}
           </button>
           {items && <button className="btn primary" onClick={doLaunch} disabled={!!busy || !items.length}>{busy === 'launch' ? 'Starting…' : (job?.status === 'running' ? `Add ${items.length} to batch` : `Launch all (${items.length})`)}</button>}
           {busy === 'preview' && previewProg && (
-            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>found {previewProg.found} of {previewProg.total} · scanned {previewProg.scanned} — runs in the background, safe to leave or refresh</span>
+            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              {previewProg.phase === 'articles'
+                ? `matching articles ${previewProg.articlesDone} of ${previewProg.articlesTotal}`
+                : `found ${previewProg.found} of ${previewProg.total} · scanned ${previewProg.scanned}`} — runs in the background, safe to leave or refresh
+            </span>
           )}
           <button className="btn" onClick={doClearDedupe} disabled={!!busy} title="Clear launched history so campaigns can be launched again" style={{ marginLeft: 'auto' }}>Remove duplicates</button>
         </div>

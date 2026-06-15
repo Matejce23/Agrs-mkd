@@ -266,7 +266,8 @@ app.post('/api/launch/preview', requireAuth, async (req, res) => {
   const total = Math.max(1, Math.min(Number(params.quantity) || 1, 200));
 
   const job = {
-    status: 'running', total, found: 0, scanned: 0,
+    status: 'running', phase: 'scanning', total, found: 0, scanned: 0,
+    articlesDone: 0, articlesTotal: 0,
     items: [], stats: {}, blocked: [], duplicates: [], categoryCounts: null,
     perCampaignDaily: 0, totalDailyBudget: 0, error: null,
     startedAt: new Date().toISOString(), finishedAt: null,
@@ -278,11 +279,13 @@ app.post('/api/launch/preview', requireAuth, async (req, res) => {
       const r = await previewBatch(client, params, {
         launched,
         onProgress: (items, stats) => { job.items = items; job.stats = stats; job.found = items.length; job.scanned = stats?.scanned || 0; },
+        onPhase: (phase, articlesTotal) => { job.phase = phase; if (phase === 'articles') { job.articlesTotal = articlesTotal || 0; job.articlesDone = 0; } },
+        onArticleTick: (doneCount) => { job.articlesDone = doneCount; },
       });
       Object.assign(job, {
         items: r.items, stats: r.stats, blocked: r.blocked, duplicates: r.duplicates,
         categoryCounts: r.categoryCounts, perCampaignDaily: r.perCampaignDaily, totalDailyBudget: r.totalDailyBudget,
-        found: r.items.length, status: 'done', finishedAt: new Date().toISOString(),
+        found: r.items.length, status: 'done', phase: 'done', finishedAt: new Date().toISOString(),
       });
     } catch (e) {
       job.status = 'error'; job.error = e.message; job.finishedAt = new Date().toISOString();

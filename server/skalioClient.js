@@ -339,6 +339,21 @@ export class SkalioClient {
   // Search the approved-article pool for a feed. `language` is the long name
   // ("English"/"Spanish"). Returns trimmed rows (no heavy articleContent body).
   async searchArticles({ search, feed, language = 'English', status = 'approved', limit = 10 }) {
+    // Prefer the documented public endpoint (GET /public/v1/articles, read bucket = 120/min). It's
+    // faster, rate-limit-known, and works for New-API-only buyers (the old /getAll needs an old token).
+    if (this.publicToken && !this.publicToken.startsWith('PASTE_')) {
+      const LANG_CODE = { english: 'en', spanish: 'es', german: 'de', french: 'fr', italian: 'it', portuguese: 'pt', dutch: 'nl' };
+      const l = String(language || '').trim().toLowerCase();
+      const code = LANG_CODE[l] || (l.length === 2 ? l : '');
+      const qs = buildQuery({ search: (search || '').trim(), feed, status, ...(code ? { language: code } : {}), page: 1, pageSize: Math.min(100, limit) });
+      const json = await this.#publicReq(`/public/v1/articles?${qs}`, { method: 'GET', category: 'read', timeoutMs: 30000 });
+      return (json.data || []).map((a) => ({
+        articleId: a.agrsaid,        // public field name
+        headline: a.headline || a.name || '',
+        mainKeyword: a.mainKeyword || '',
+        feed: a.feed,
+      }));
+    }
     const qs = buildQuery({
       dates: '', nameSearch: '', search: (search || '').trim(), buyer: '', vertical: '', country: '',
       status, feed, offset: 0, limit, sort: '', language, requestedFromDashboard: 'all',

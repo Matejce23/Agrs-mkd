@@ -214,6 +214,23 @@ test('background preview: onProgress streams items as they are found (non-decrea
   assert.equal(counts[counts.length - 1], r.items.length);            // final snapshot == total found
 });
 
+test('background preview: onPhase("articles") + onArticleTick fire during manual article matching', async () => {
+  const folders = [{ main_keyword: 'Foldable Mobility Devices', count: 20 }, { main_keyword: 'Reliable Family Sedans', count: 18 }];
+  const adsByKeyword = {
+    'Foldable Mobility Devices': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')],
+    'Reliable Family Sedans': [mkAd('b1', 'x', 'https://g/2.jpg', 'US')],
+  };
+  const searchArticles = async ({ search, feed }) => [{ articleId: `${feed}-1`, headline: search, mainKeyword: String(search).toLowerCase() }];
+  const phases = [];
+  let lastTick = 0;
+  const r = await previewBatch(fakeClient({ folders, adsByKeyword }),
+    { quantity: 5, feeds: ['predicto'], articleMode: 'manual', language: 'EN' },
+    { scanImage: null, searchArticles, onPhase: (p, total) => phases.push([p, total]), onArticleTick: (d) => { lastTick = d; } });
+  assert.deepEqual(phases, [['articles', r.items.length]]);   // one phase switch carrying the item count
+  assert.equal(lastTick, r.items.length);                      // ticked once per item
+  assert.ok(r.items[0].articleByFeed && r.items[0].articleByFeed.predicto);  // article actually matched
+});
+
 test('geo template overrides competitor geo', async () => {
   const folders = [{ main_keyword: 'Police Impound Suvs', count: 40 }];
   const adsByKeyword = { 'Police Impound Suvs': [mkAd('a1', 'x', 'https://g/1.jpg', 'DE, FR')] };

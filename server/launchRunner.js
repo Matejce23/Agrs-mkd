@@ -208,12 +208,19 @@ export async function collectTargets(client, params, ctx = {}) {
   // at a time. Reads burst up to the 120/min cap, and this happens at PREVIEW (not launch),
   // so it doesn't compete with the launch's rate budget. Same per-keyword search + best-of-N.
   if (manualFeeds.length && articleSearchFn && items.length) {
-    const POOL = Math.max(1, Number(process.env.ARTICLE_MATCH_CONCURRENCY) || 8);
-    let cursor = 0;
+    // Phase 2: keywords are all found; now match a manual article per feed. Tell the UI so it can
+    // show "Searching articles X/Y" instead of looking frozen. Article search is a READ (120/min
+    // per token); the limiter paces it, so we can run a healthy pool to stay cap-bound, not latency-bound.
+    ctx.onPhase?.('articles', items.length);
+    const POOL = Math.max(1, Number(process.env.ARTICLE_MATCH_CONCURRENCY) || 12);
+    let cursor = 0, done = 0;
     const worker = async () => {
       while (cursor < items.length) {
         const it = items[cursor++];
         try { it.articleByFeed = await matchArticles(it._cleaned); } catch { /* leave null */ }
+        done += 1;
+        ctx.onArticleTick?.(done);
+        ctx.onProgress?.(items, stats);   // stream the filled article into its card live
       }
     };
     await Promise.all(Array.from({ length: Math.min(POOL, items.length) }, worker));
@@ -235,6 +242,8 @@ export async function previewBatch(client, params, opts = {}) {
   if ('scanImage' in opts) ctx.scanImage = opts.scanImage;   // test injection / disable
   if ('searchArticles' in opts) ctx.searchArticles = opts.searchArticles;   // test injection / disable
   if (opts.onProgress) ctx.onProgress = opts.onProgress;     // background job: stream partial results
+  if (opts.onPhase) ctx.onPhase = opts.onPhase;              // 'scanning' -> 'articles' phase change
+  if (opts.onArticleTick) ctx.onArticleTick = opts.onArticleTick;   // article-match progress
   const { items, stats, blocked, duplicates } = await collectTargets(client, params, ctx);
   const feeds = params.feeds || DEFAULT_FEEDS;
   const perCampaignDaily = (opts.dailyBudget || 5) * feeds.length;
