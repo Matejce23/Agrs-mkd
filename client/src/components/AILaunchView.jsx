@@ -6,7 +6,7 @@ const FEED_LABEL = { predicto: 'Predicto', mine: 'Mine', tarzo: 'Tarzo', frontst
 
 // Landing domains per feed (auto = rotate). Mirror server/launchConfig.js.
 const PREDICTO_DOMAINS = ['therocketsscience.com', 'query-pilot.com', 'familylifespace.com', 'analogaudiohub.com', 'wealthyandstylish.com', 'traveler-door.com', 'butterflyarchive.com', 'normapproves.com', 'quizquests.com', 'instructseek.com', 'theinkforager.com', 'storyimagur.com', 'sportfoy.com'];
-const MINE_DOMAINS = ['www.owlsintel.com', 'www.sharpminute.com', 'www.insights-daily.com', 'www.wiserlens.com', 'www.trendspeaks.com', 'www.getdailyinsights.com', 'articlespeaks.com', 'www.trendy-topics.com', 'www.earlybullets.com', 'www.sharksmind.com', 'www.digestinsights.com', 'www.yourinsightvault.com', 'www.topinsightstoday.com', 'www.articlespeaks.com', 'www.whatpeoplesee.com', 'www.morningpools.com', 'www.all-you-search.com'];
+const MINE_DOMAINS = ['www.owlsintel.com', 'sharpminute.com', 'www.insights-daily.com', 'www.wiserlens.com', 'www.trendspeaks.com', 'www.getdailyinsights.com', 'articlespeaks.com', 'www.trendy-topics.com', 'www.earlybullets.com', 'www.sharksmind.com', 'www.digestinsights.com', 'www.yourinsightvault.com', 'www.topinsightstoday.com', 'www.whatpeoplesee.com', 'www.morningpools.com', 'www.all-you-search.com'];
 const MINE_STYLES = [['bluen', 'Blue (Image)'], ['blackn', 'Black (Image)'], ['ngreen', 'Green (Image)'], ['nred', 'Red (Image)'], ['nyellow', 'Yellow (Image)'], ['nbrown', 'Brown (Image)'], ['ngrey', 'Grey (Image)'], ['norange', 'Orange (Image)'], ['nwhite', 'White Blue (Image)'], ['nwhitey', 'White Yellow (Image)']];
 const MINE_ADS_CATEGORIES = [['l', 'Low (Default)'], ['m', 'Medium'], ['h', 'High']];
 

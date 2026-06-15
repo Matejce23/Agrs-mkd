@@ -22,13 +22,16 @@ export function dateRange(days = HISTORY_DAYS) {
 export function buildClient(username) {
   const user = getUserByUsername(username);
   if (!user) { const e = new Error('User not found'); e.status = 404; throw e; }
-  if (!user.skalioToken || user.skalioToken.startsWith('PASTE_')) { const e = new Error('No Skalio token configured for this user'); e.status = 400; throw e; }
-  // Public (skl_live_) token for file-manager uploads is SHARED across all buyers
-  // (everyone sees each other's files) — one global env token, with an optional
-  // per-user override in users.json if ever needed.
+  const hasOld = user.skalioToken && !user.skalioToken.startsWith('PASTE_');
+  const publicToken = user.skalioPublicToken || process.env.SKALIO_PUBLIC_TOKEN || '';
+  const hasNew = publicToken && !publicToken.startsWith('PASTE_');
+  // We're shifting to the New (public) API. A buyer with ONLY a skl_live_ token is valid —
+  // build a public-only client (token:'') instead of throwing. Old-API calls on such a client
+  // fail gracefully and callers degrade (empty presets, etc.) rather than erroring the dashboard.
+  if (!hasOld && !hasNew) { const e = new Error('No Skalio token configured for this user'); e.status = 400; throw e; }
   return new SkalioClient({
-    token: user.skalioToken,
-    publicToken: user.skalioPublicToken || process.env.SKALIO_PUBLIC_TOKEN || '',
+    token: hasOld ? user.skalioToken : '',
+    publicToken,
     buyerCode: user.buyerCode,
     adAccountIds: user.adAccountIds,
   });

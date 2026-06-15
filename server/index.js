@@ -149,7 +149,8 @@ function matchPresetForCategory(presets, cat) {
 async function buildPresetMap({ client, user, presetMode, presetId }) {
   const map = { none: null, credit: null, employment: null, housing: null };
   let presets = [];
-  if (user?.skalioUserId) { try { presets = await client.listPresets(user.skalioUserId, 'ai'); } catch (e) { console.warn('[presets]', e.message); } }
+  // listPresets uses the public API when there's no old-api token, so don't gate on skalioUserId.
+  try { presets = await client.listPresets(user?.skalioUserId, 'ai'); } catch (e) { console.warn('[presets]', e.message); }
 
   if (presetMode === 'auto') {
     for (const cat of Object.keys(map)) {
@@ -189,14 +190,12 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
     // which special-category $5 Troas100 presets the buyer has (so the UI can warn if missing)
     const user = getUserByUsername(req.user.sub);
     const presetCoverage = { none: true, credit: false, employment: false, housing: false };
-    if (user?.skalioUserId) {
-      try {
-        const presets = await client.listPresets(user.skalioUserId, 'ai');
-        presetCoverage.credit = !!matchPresetForCategory(presets, 'credit');
-        presetCoverage.employment = !!matchPresetForCategory(presets, 'employment');
-        presetCoverage.housing = !!matchPresetForCategory(presets, 'housing');
-      } catch (e) { console.warn('[preset-coverage]', e.message); }
-    }
+    try {
+      const presets = await client.listPresets(user?.skalioUserId, 'ai');
+      presetCoverage.credit = !!matchPresetForCategory(presets, 'credit');
+      presetCoverage.employment = !!matchPresetForCategory(presets, 'employment');
+      presetCoverage.housing = !!matchPresetForCategory(presets, 'housing');
+    } catch (e) { console.warn('[preset-coverage]', e.message); }
     res.json({
       feedProviders: (facets.feedProviders?.items || []).map((x) => ({ name: x.name, count: x.count })),
       languages: (facets.languages?.items || []).map((x) => ({ name: x.name, count: x.count })),
@@ -210,22 +209,22 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
 
 app.get('/api/launch/presets', requireAuth, async (req, res) => {
   const user = getUserByUsername(req.user.sub);
-  if (!user?.skalioUserId) return res.json({ presets: [] });
+  // listPresets uses the public API for New-API-only buyers; never 502 the dashboard — the launch
+  // still works with the default preset, so degrade to an empty list on any failure.
   try {
     const client = buildClient(req.user.sub);
-    const presets = await client.listPresets(user.skalioUserId, 'ai');
+    const presets = await client.listPresets(user?.skalioUserId, 'ai');
     res.json({ presets: presets.map((p) => ({ id: p.id, name: p.name })) });
-  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+  } catch (e) { console.warn('[launch/presets]', e.message); res.json({ presets: [] }); }
 });
 
 app.get('/api/launch/creative-presets', requireAuth, async (req, res) => {
   const user = getUserByUsername(req.user.sub);
-  if (!user?.skalioUserId) return res.json({ presets: [] });
   try {
     const client = buildClient(req.user.sub);
-    const presets = await client.listPresets(user.skalioUserId, 'ai-creative');
+    const presets = await client.listPresets(user?.skalioUserId, 'ai-creative');
     res.json({ presets: presets.map((p) => ({ id: p.id, name: p.name })) });
-  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+  } catch (e) { console.warn('[launch/creative-presets]', e.message); res.json({ presets: [] }); }
 });
 
 // Live API status for the launch screen: Old (internal) + New (public) Skalio + Facebook Graph.

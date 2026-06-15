@@ -154,7 +154,23 @@ export class SkalioClient {
   }
 
   // ---- AD SPY ----
+  // Public ads-spy GET. Same teaser/folder rows as the dashboard. Used as a fallback for buyers
+  // who only have a New (public) API token (no old-api token => this.token is empty).
+  async #publicAdsSpy(params) {
+    const qs = buildQuery(params);
+    return this.#publicReq(`/public/v1/ads-spy/teasers?${qs}`, { method: 'GET', category: 'read', timeoutMs: 45000 });
+  }
+
   async adSpyFacets({ date, urlCategoryIds = 1 }) {
+    if (!this.token) {
+      // New-API: derive feedProvider/language facets via grouped public ads-spy queries.
+      const [fp, lng] = await Promise.all([
+        this.#publicAdsSpy({ groupBy: 'feed_provider', date, urlCategoryIds, sortDir: 'desc', page: 1, limit: 50 }),
+        this.#publicAdsSpy({ groupBy: 'language', date, urlCategoryIds, sortDir: 'desc', page: 1, limit: 50 }),
+      ]);
+      const items = (rows, key) => (rows?.data || []).map((r) => ({ name: r[key], count: r.count })).filter((x) => x.name);
+      return { feedProviders: { items: items(fp, 'feed_provider') }, languages: { items: items(lng, 'language') } };
+    }
     const qs = buildQuery({ date, urlCategoryIds, paginated: 1, limit: 50, offset: 0 });
     return this.#req(`/api/ads-spy/static-facets-prefetch?${qs}`);
   }
@@ -162,6 +178,13 @@ export class SkalioClient {
   // Grouped keyword folders (ranked). Pass groupBy:'main_keyword'.
   // feedProvider omitted = all competitors. mainKeywordContains = keyword search.
   async adSpyKeywordFolders({ date, language, feedProvider, mediaType, daysRunning, mainKeywordContains, urlCategoryIds = 1, page = 1, limit = 50 }) {
+    if (!this.token) {
+      const json = await this.#publicAdsSpy({
+        groupBy: 'main_keyword', sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
+        date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
+      });
+      return json.data || [];
+    }
     const qs = buildQuery({
       page, limit, sortBy: 'date', sortDir: 'desc', groupBy: 'main_keyword', urlCategoryIds,
       date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
@@ -172,6 +195,14 @@ export class SkalioClient {
 
   // The ads inside one keyword folder.
   async adSpyKeywordAds({ keyword, date, language, feedProvider, mediaType, daysRunning, urlCategoryIds = 1, page = 1, limit = 50 }) {
+    if (!this.token) {
+      // Public has no folder cursor — filter by exact mainKeyword instead (same teaser rows).
+      const json = await this.#publicAdsSpy({
+        mainKeyword: keyword, sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
+        date, language, feedProvider, mediaType, days_running: daysRunningParam(daysRunning),
+      });
+      return json.data || [];
+    }
     const qs = buildQuery({
       page, limit, sortBy: 'date', sortDir: 'desc', folderMainKeyword: keyword, skipTotal: 1, urlCategoryIds,
       date, language, feedProvider, mediaType, days_running: daysRunningParam(daysRunning),
@@ -183,11 +214,22 @@ export class SkalioClient {
   // ---- LAUNCH ----
   // Available channel count per feed: { predicto, mine, frontstory, ... }
   async freeChannelsCount() {
+    if (!this.token) return {};   // not exposed on the public API — UI shows 0 channels, launch still works
     const json = await this.#req('/api/rsoc/campaign/free-channels-count');
     return json.data || json || {};
   }
 
   async listPresets(userId, presetType = 'ai') {
+    if (!this.token) {
+      // New-API: GET /public/v1/presets (token-scoped). Only campaign ('ai') presets are exposed;
+      // ai-creative isn't, so the UI falls back to the General + instructions creative.
+      if (presetType !== 'ai') return [];
+      const json = await this.#publicReq('/public/v1/presets', { method: 'GET', category: 'read', timeoutMs: 30000 });
+      return (json.data || [])
+        .filter((p) => !p.presetType || p.presetType === 'ai')
+        .map((p) => ({ id: p.id, name: p.name, feeds: p.feeds }));
+    }
+    if (!userId) return [];
     const qs = buildQuery({ presetType, userId, _t: Date.now() });
     const json = await this.#req(`/api/ai-campaign/presets?${qs}`);
     return json.data || [];

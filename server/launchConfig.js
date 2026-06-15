@@ -30,10 +30,10 @@ export const PREDICTO_DOMAINS = [
 
 // Mine landing domains (auto = rotate across these).
 export const MINE_DOMAINS = [
-  'www.owlsintel.com', 'www.sharpminute.com', 'www.insights-daily.com', 'www.wiserlens.com',
+  'www.owlsintel.com', 'sharpminute.com', 'www.insights-daily.com', 'www.wiserlens.com',
   'www.trendspeaks.com', 'www.getdailyinsights.com', 'articlespeaks.com', 'www.trendy-topics.com',
   'www.earlybullets.com', 'www.sharksmind.com', 'www.digestinsights.com', 'www.yourinsightvault.com',
-  'www.topinsightstoday.com', 'www.articlespeaks.com', 'www.whatpeoplesee.com', 'www.morningpools.com',
+  'www.topinsightstoday.com', 'www.whatpeoplesee.com', 'www.morningpools.com',
   'www.all-you-search.com',
 ];
 
