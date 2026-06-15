@@ -220,7 +220,16 @@ test('background preview: onPhase("articles") + onArticleTick fire during manual
     'Foldable Mobility Devices': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')],
     'Reliable Family Sedans': [mkAd('b1', 'x', 'https://g/2.jpg', 'US')],
   };
-  const searchArticles = async ({ search, feed }) => [{ articleId: `${feed}-1`, headline: search, mainKeyword: String(search).toLowerCase() }];
+  // Pool-fetch: matcher pulls the feed's article pool once (no per-keyword search), matches locally.
+  let poolCalls = 0;
+  const searchArticles = async ({ feed, search, page = 1 }) => {
+    poolCalls += 1;
+    assert.equal(search, undefined, 'pool fetch must NOT pass a per-keyword search');
+    return page > 1 ? [] : [
+      { articleId: `${feed}-fold`, headline: 'Foldable Mobility Devices Guide', mainKeyword: 'foldable mobility devices' },
+      { articleId: `${feed}-sedan`, headline: 'Reliable Family Sedans', mainKeyword: 'reliable family sedans' },
+    ];
+  };
   const phases = [];
   let lastTick = 0;
   const r = await previewBatch(fakeClient({ folders, adsByKeyword }),
@@ -228,7 +237,8 @@ test('background preview: onPhase("articles") + onArticleTick fire during manual
     { scanImage: null, searchArticles, onPhase: (p, total) => phases.push([p, total]), onArticleTick: (d) => { lastTick = d; } });
   assert.deepEqual(phases, [['articles', r.items.length]]);   // one phase switch carrying the item count
   assert.equal(lastTick, r.items.length);                      // ticked once per item
-  assert.ok(r.items[0].articleByFeed && r.items[0].articleByFeed.predicto);  // article actually matched
+  assert.ok(r.items[0].articleByFeed && r.items[0].articleByFeed.predicto);  // matched locally from the pool
+  assert.ok(poolCalls <= 2, 'fetched the pool a handful of times, not once per keyword');  // not N×M calls
 });
 
 test('geo template overrides competitor geo', async () => {

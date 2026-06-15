@@ -53,6 +53,13 @@ function filtersFor(params) {
 
 // Build editable launch items: top-N keywords after compliance + dedupe filtering,
 // each with up to 3 distinct competitor images, geo, headline, text, category.
+// Cross-preview cache of each feed's article pool, so the big fetch (up to ARTICLE_POOL_PAGES×100
+// articles) happens ONCE per buyer/feed/language and is reused by later previews instead of re-pulling
+// it every time. TTL-bounded so newly-approved articles eventually show up.
+const ARTICLE_POOL_CACHE = new Map();   // `${buyer}:${feed}:${lang}` -> { at, articles }
+const ARTICLE_POOL_TTL_MS = Number(process.env.ARTICLE_POOL_TTL_MS) || 15 * 60 * 1000;
+export function _clearArticlePoolCache() { ARTICLE_POOL_CACHE.clear(); }   // test hook
+
 export async function collectTargets(client, params, ctx = {}) {
   const launched = ctx.launched instanceof Set ? ctx.launched : new Set();
   const f = filtersFor(params);
@@ -85,21 +92,36 @@ export async function collectTargets(client, params, ctx = {}) {
   const { searchLang } = languageParts(launchLanguage(params.language));
   const articleSearchFn = ('searchArticles' in ctx) ? ctx.searchArticles
     : (typeof client.searchArticles === 'function' ? (a) => client.searchArticles(a) : null);
-  const articleCache = new Map();   // `${feed}::${normKw}` -> matched article|null
-  async function matchArticles(cleanedKw) {
-    const out = {};
-    await Promise.all(manualFeeds.map(async (feed) => {
-      const key = `${feed}::${normKeyword(cleanedKw)}`;
-      if (!articleCache.has(key)) {
-        let best = null;
-        try {
-          const results = await articleSearchFn({ search: cleanedKw, feed, language: searchLang, limit: 10 });
-          best = pickBestArticle(cleanedKw, results);
-        } catch { /* leave null -> user can search manually */ }
-        articleCache.set(key, best ? { articleId: best.articleId, articleName: best.headline } : null);
+  // Article matching is the slow part for manual feeds. Instead of one search per (keyword × feed)
+  // — which hammers the 120/min read cap and takes minutes — fetch each feed's article POOL ONCE
+  // (a few reads), then match every keyword against it LOCALLY (instant). N×M API calls -> M×(≤pages).
+  const articlePool = new Map();   // feed -> articles[] (this preview)
+  const injectedArticles = ('searchArticles' in ctx);   // tests inject -> skip the cross-preview cache
+  async function ensureArticlePool(feed) {
+    if (articlePool.has(feed)) return articlePool.get(feed);
+    const ckey = `${(client && client.buyerCode) || ''}:${feed}:${searchLang}`;
+    const cached = injectedArticles ? null : ARTICLE_POOL_CACHE.get(ckey);
+    if (cached && (Date.now() - cached.at) < ARTICLE_POOL_TTL_MS) { articlePool.set(feed, cached.articles); return cached.articles; }
+    const POOL_PAGES = Math.max(1, Number(process.env.ARTICLE_POOL_PAGES) || 100);   // ×100 = up to 10,000 articles
+    const all = [];
+    try {
+      for (let page = 1; page <= POOL_PAGES; page++) {
+        const batch = await articleSearchFn({ feed, language: searchLang, limit: 100, page });
+        all.push(...(batch || []));
+        if (!batch || batch.length < 100) break;   // reached the last page
       }
-      out[feed] = articleCache.get(key);
-    }));
+    } catch { /* keep whatever we fetched */ }
+    if (!injectedArticles) ARTICLE_POOL_CACHE.set(ckey, { at: Date.now(), articles: all });
+    articlePool.set(feed, all);
+    return all;
+  }
+  // Local match against the pre-fetched pool (no API call) — same scorer as before.
+  function matchArticles(cleanedKw) {
+    const out = {};
+    for (const feed of manualFeeds) {
+      const best = pickBestArticle(cleanedKw, articlePool.get(feed) || []);
+      out[feed] = best ? { articleId: best.articleId, articleName: best.headline } : null;
+    }
     return out;
   }
 
@@ -212,18 +234,16 @@ export async function collectTargets(client, params, ctx = {}) {
     // show "Searching articles X/Y" instead of looking frozen. Article search is a READ (120/min
     // per token); the limiter paces it, so we can run a healthy pool to stay cap-bound, not latency-bound.
     ctx.onPhase?.('articles', items.length);
-    const POOL = Math.max(1, Number(process.env.ARTICLE_MATCH_CONCURRENCY) || 12);
-    let cursor = 0, done = 0;
-    const worker = async () => {
-      while (cursor < items.length) {
-        const it = items[cursor++];
-        try { it.articleByFeed = await matchArticles(it._cleaned); } catch { /* leave null */ }
-        done += 1;
-        ctx.onArticleTick?.(done);
-        ctx.onProgress?.(items, stats);   // stream the filled article into its card live
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(POOL, items.length) }, worker));
+    // The only API cost now: fetch each manual feed's pool once (in parallel). Then match locally.
+    await Promise.all(manualFeeds.map((feed) => ensureArticlePool(feed)));
+    let done = 0;
+    for (const it of items) {
+      it.articleByFeed = matchArticles(it._cleaned);   // synchronous local scoring
+      done += 1;
+      ctx.onArticleTick?.(done);
+      if (done % 10 === 0) ctx.onProgress?.(items, stats);   // stream fills in batches
+    }
+    ctx.onProgress?.(items, stats);
   }
   for (const it of items) delete it._cleaned;   // strip the temp matching key
 
