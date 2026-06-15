@@ -43,6 +43,7 @@ export function getLaunchOptions() { return req('/api/launch/options'); }
 export function getLaunchPresets() { return req('/api/launch/presets'); }
 export function getLaunchCreativePresets() { return req('/api/launch/creative-presets'); }
 export function launchPreview(params) { return req('/api/launch/preview', { method: 'POST', body: JSON.stringify(params) }); }
+export function getPreviewStatus() { return req('/api/launch/preview/status'); }
 export function launchRun(params) { return req('/api/launch/run', { method: 'POST', body: JSON.stringify(params) }); }
 export function getLaunchLog() { return req('/api/launch/log'); }
 export function getActiveJob() { return req('/api/launch/job/active'); }

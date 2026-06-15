@@ -195,6 +195,25 @@ test('ai article mode: no article search, articleByFeed null', async () => {
   assert.equal(r.items[0].articleByFeed, null);
 });
 
+test('background preview: onProgress streams items as they are found (non-decreasing, ends at total)', async () => {
+  const folders = [
+    { main_keyword: 'Police Impound Suvs', count: 40 },
+    { main_keyword: 'Reliable Family Sedans', count: 30 },
+  ];
+  const adsByKeyword = {
+    'Police Impound Suvs': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')],
+    'Reliable Family Sedans': [mkAd('b1', 'x', 'https://g/2.jpg', 'US')],
+  };
+  const counts = [];
+  const r = await previewBatch(fakeClient({ folders, adsByKeyword }),
+    { quantity: 5, geoMode: 'competitor' },
+    { scanImage: null, onProgress: (items) => counts.push(items.length) });
+  assert.equal(r.items.length, 2);
+  assert.ok(counts.length >= r.items.length);                         // streamed at least once per item
+  assert.deepEqual(counts, [...counts].sort((a, b) => a - b));        // monotonically non-decreasing
+  assert.equal(counts[counts.length - 1], r.items.length);            // final snapshot == total found
+});
+
 test('geo template overrides competitor geo', async () => {
   const folders = [{ main_keyword: 'Police Impound Suvs', count: 40 }];
   const adsByKeyword = { 'Police Impound Suvs': [mkAd('a1', 'x', 'https://g/1.jpg', 'DE, FR')] };

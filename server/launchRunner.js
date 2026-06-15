@@ -199,6 +199,7 @@ export async function collectTargets(client, params, ctx = {}) {
         articleByFeed: null,   // filled in a parallel pass after the loop (manual feeds only)
         _cleaned: cleaned,     // un-padded keyword used for article matching (removed before return)
       });
+      ctx.onProgress?.(items, stats);   // stream partial results to the background preview job
     }
     if (folders.length < 50) break;
   }
@@ -219,6 +220,7 @@ export async function collectTargets(client, params, ctx = {}) {
   }
   for (const it of items) delete it._cleaned;   // strip the temp matching key
 
+  ctx.onProgress?.(items, stats);   // final snapshot (articleByFeed now filled)
   return { items, stats, blocked: blockedList, duplicates: dupeList };
 }
 
@@ -232,6 +234,7 @@ export async function previewBatch(client, params, opts = {}) {
   const ctx = { launched: opts.launched };
   if ('scanImage' in opts) ctx.scanImage = opts.scanImage;   // test injection / disable
   if ('searchArticles' in opts) ctx.searchArticles = opts.searchArticles;   // test injection / disable
+  if (opts.onProgress) ctx.onProgress = opts.onProgress;     // background job: stream partial results
   const { items, stats, blocked, duplicates } = await collectTargets(client, params, ctx);
   const feeds = params.feeds || DEFAULT_FEEDS;
   const perCampaignDaily = (opts.dailyBudget || 5) * feeds.length;

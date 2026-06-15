@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, launchRun, getLaunchLog, getActiveJob, clearDedupe, skipKeyword, searchArticles, getAiInstructions, saveAiInstructions, getApiStatus } from '../api.js';
+import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, getPreviewStatus, launchRun, getLaunchLog, getActiveJob, clearDedupe, skipKeyword, searchArticles, getAiInstructions, saveAiInstructions, getApiStatus } from '../api.js';
 import { countryName, GEO_TEMPLATE_LABELS } from '../countries.js';
 
 const FEED_LABEL = { predicto: 'Predicto', mine: 'Mine', tarzo: 'Tarzo', frontstory: 'FrontStory', mobitech: 'Mobitech', singular: 'Singular', tonic: 'Tonic' };
@@ -9,6 +9,7 @@ const PREDICTO_DOMAINS = ['therocketsscience.com', 'query-pilot.com', 'familylif
 const MINE_DOMAINS = ['www.owlsintel.com', 'sharpminute.com', 'www.insights-daily.com', 'www.wiserlens.com', 'www.trendspeaks.com', 'www.getdailyinsights.com', 'articlespeaks.com', 'www.trendy-topics.com', 'www.earlybullets.com', 'www.sharksmind.com', 'www.digestinsights.com', 'www.yourinsightvault.com', 'www.topinsightstoday.com', 'www.whatpeoplesee.com', 'www.morningpools.com', 'www.all-you-search.com'];
 const MINE_STYLES = [['bluen', 'Blue (Image)'], ['blackn', 'Black (Image)'], ['ngreen', 'Green (Image)'], ['nred', 'Red (Image)'], ['nyellow', 'Yellow (Image)'], ['nbrown', 'Brown (Image)'], ['ngrey', 'Grey (Image)'], ['norange', 'Orange (Image)'], ['nwhite', 'White Blue (Image)'], ['nwhitey', 'White Yellow (Image)']];
 const MINE_ADS_CATEGORIES = [['l', 'Low (Default)'], ['m', 'Medium'], ['h', 'High']];
+const INTRO_OPTIONS = ['Read More On', 'Guide To', 'Explore Information', 'Learn About', 'Find More About'];
 
 // Target languages for "Also launch in" (labeled "Name - code" form Skalio accepts).
 const LAUNCH_LANGUAGES = ['English - en', 'Spanish - es', 'French - fr', 'German - de', 'Italian - it', 'Portuguese - pt', 'Dutch - nl', 'Japanese - ja', 'Korean - ko', 'Swedish - sv', 'Arabic - ar', 'Turkish - tr', 'Russian - ru', 'Hindi - hi', 'Norwegian - no', 'Danish - da', 'Finnish - fi', 'Hebrew - he', 'Greek - el', 'Romanian - ro', 'Polish - pl', 'Hungarian - hu', 'Bulgarian - bg', 'Czech - cs'];
@@ -100,9 +101,10 @@ export default function AILaunchView() {
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide to', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
+  const [previewProg, setPreviewProg] = useState(null);   // { status, found, scanned, total } while a preview job runs
   const [busy, setBusy] = useState('');
   const [result, setResult] = useState(null);
   const [err, setErr] = useState('');
@@ -113,6 +115,7 @@ export default function AILaunchView() {
   const modalItem = (modalIndex != null && items) ? items[modalIndex] : null;
   // Custom geo builder
   const [customGeo, setCustomGeo] = useState([]);      // array of country codes
+  const [introOther, setIntroOther] = useState(false); // intro-text dropdown is on "Other" (free text)
   const [geoOpen, setGeoOpen] = useState(false);       // popup visible
   const [geoSearch, setGeoSearch] = useState('');
   // General AI-creative instructions (server-side per buyer)
@@ -127,6 +130,19 @@ export default function AILaunchView() {
     tick();
     const id = setInterval(tick, 5000);
     return () => { alive = false; clearInterval(id); };
+  }, []);
+
+  // On mount, re-attach to a preview job already running/finished on the server (survives refresh).
+  useEffect(() => {
+    (async () => {
+      try {
+        const { job } = await getPreviewStatus();
+        if (!job) return;
+        if (Array.isArray(job.items) && job.items.length) setItems(job.items);
+        if (job.status === 'running') { setBusy('preview'); setPreviewProg({ status: 'running', found: job.found || 0, scanned: job.scanned || 0, total: job.total || 0 }); pollPreview(); }
+        else if (job.status === 'done') setMeta(job);
+      } catch { /* */ }
+    })();
   }, []);
 
   // Poll live API status (Old + New Skalio + Facebook) every 30s.
@@ -190,11 +206,24 @@ export default function AILaunchView() {
     : [];
   function onGeoModeChange(v) { set('geoMode', v); if (v === 'custom') { setGeoOpen(true); } }
 
+  // Poll the background preview job. Recursive via setTimeout so it RESUMES after a page refresh
+  // (the job lives on the server) and streams partial items as they're found.
+  async function pollPreview() {
+    let job;
+    try { job = (await getPreviewStatus()).job; } catch { setTimeout(pollPreview, 4000); return; }
+    if (!job) { setBusy((b) => (b === 'preview' ? '' : b)); setPreviewProg(null); return; }
+    setPreviewProg({ status: job.status, found: job.found || 0, scanned: job.scanned || 0, total: job.total || 0 });
+    if (Array.isArray(job.items) && job.items.length) setItems(job.items);   // stream partial results
+    if (job.status === 'running') { setBusy('preview'); setTimeout(pollPreview, 1500); }
+    else if (job.status === 'error') { setBusy(''); setErr(job.error || 'Preview failed'); setPreviewProg(null); }
+    else { setBusy(''); setItems(job.items || []); setMeta(job); setPreviewProg(null); }   // done
+  }
   async function doPreview() {
     if (!p.feeds.length) { setErr('Select at least one feed to publish.'); return; }
     setBusy('preview'); setErr(''); setResult(null); setItems(null); setMeta(null);
-    try { const r = await launchPreview(baseParams()); setItems(r.items); setMeta(r); }
-    catch (e) { setErr(e.message); } finally { setBusy(''); }
+    setPreviewProg({ status: 'running', found: 0, scanned: 0, total: Number(p.quantity) || 1 });
+    try { await launchPreview(baseParams()); setTimeout(pollPreview, 800); }
+    catch (e) { setErr(e.message); setBusy(''); setPreviewProg(null); }
   }
   function removeItem(i) { setItems((xs) => xs.filter((_, j) => j !== i)); setModalIndex(null); }
   // Skip: record the keyword as a duplicate (so a refresh won't surface it again) and drop the card.
@@ -451,7 +480,13 @@ export default function AILaunchView() {
           <div style={field}><label style={lbl}>Campaign note (tracking tag)</label>
             <input style={inp} type="text" value={p.notes} onChange={(e) => set('notes', e.target.value)} /></div>
           <div style={field}><label style={lbl}>Intro text (top of image)</label>
-            <input style={inp} type="text" placeholder="Read more about" value={p.introText} onChange={(e) => set('introText', e.target.value)} /></div>
+            <select style={sel} value={introOther ? 'Other' : p.introText}
+              onChange={(e) => { const v = e.target.value; if (v === 'Other') { setIntroOther(true); set('introText', ''); } else { setIntroOther(false); set('introText', v); } }}>
+              {INTRO_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+              <option value="Other">Other…</option>
+            </select>
+            {introOther && <input style={{ ...inp, marginTop: 5 }} type="text" autoFocus placeholder="Type your intro text…" value={p.introText} onChange={(e) => set('introText', e.target.value)} />}
+          </div>
           {p.creativeMode === 'ai' && (
             <div style={field}><label style={lbl}>API version</label>
               <select style={sel} value={p.apiVersion} onChange={(e) => set('apiVersion', e.target.value)} title="Old Api = internal API (current, working). New Api = public /public/v1 API (skl_live token).">
@@ -487,9 +522,14 @@ export default function AILaunchView() {
             )}
           </div>
         )}
-        <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
-          <button className="btn" onClick={doPreview} disabled={!!busy}>{busy === 'preview' ? 'Loading…' : 'Preview'}</button>
+        <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button className="btn" onClick={doPreview} disabled={!!busy}>
+            {busy === 'preview' ? (previewProg ? `Scanning… ${previewProg.found}/${previewProg.total}` : 'Scanning…') : 'Preview'}
+          </button>
           {items && <button className="btn primary" onClick={doLaunch} disabled={!!busy || !items.length}>{busy === 'launch' ? 'Starting…' : (job?.status === 'running' ? `Add ${items.length} to batch` : `Launch all (${items.length})`)}</button>}
+          {busy === 'preview' && previewProg && (
+            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>found {previewProg.found} of {previewProg.total} · scanned {previewProg.scanned} — runs in the background, safe to leave or refresh</span>
+          )}
           <button className="btn" onClick={doClearDedupe} disabled={!!busy} title="Clear launched history so campaigns can be launched again" style={{ marginLeft: 'auto' }}>Remove duplicates</button>
         </div>
       </div>

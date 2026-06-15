@@ -186,6 +186,12 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
     const facets = await client.adSpyFacets({ date: `${ymd(start)},${ymd(end)}` });
     let channels = {};
     try { channels = await client.freeChannelsCount(); } catch (e) { console.warn('[channels]', e.message); }
+    // Channel counts are the same for every buyer (shared/public info). New-API-only buyers have no
+    // old-api token, so fall back to a shared buyer's old-api token (mat) to fetch them.
+    if (!channels || !Object.keys(channels).length) {
+      const sharedUser = process.env.SHARED_OLDAPI_USER || 'mat';
+      try { channels = await buildClient(sharedUser).freeChannelsCount(); } catch (e) { console.warn('[channels shared]', e.message); }
+    }
     const LAUNCH_FEEDS = ['predicto', 'mine', 'tarzo']; // publishable feeds
     // which special-category $5 Troas100 presets the buyer has (so the UI can warn if missing)
     const user = getUserByUsername(req.user.sub);
@@ -244,12 +250,52 @@ app.get('/api/launch/status', requireAuth, async (req, res) => {
   res.json({ skalioOld, skalioNew, facebook, checkedAt: new Date().toISOString() });
 });
 
+// Preview runs as a BACKGROUND job: scanning 100-200 keywords (one ad-spy call each + optional
+// vision scans) can take minutes and would blow the proxy timeout if done in the request. Returns
+// instantly; the UI polls GET /api/launch/preview/status, which streams partial items + progress
+// and SURVIVES a page refresh (the job lives here, keyed per user).
+const previewJobs = new Map();   // username -> preview job
+
 app.post('/api/launch/preview', requireAuth, async (req, res) => {
-  try {
-    const client = buildClient(req.user.sub);
-    const launched = getLaunchedKeywords(req.user.sub);
-    res.json(await previewBatch(client, req.body || {}, { launched }));
-  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+  const username = req.user.sub;
+  const params = req.body || {};
+  if (!Array.isArray(params.feeds) || !params.feeds.length) return res.status(400).json({ error: 'Select at least one feed to publish.' });
+  let client;
+  try { client = buildClient(username); } catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+  const launched = getLaunchedKeywords(username);
+  const total = Math.max(1, Math.min(Number(params.quantity) || 1, 200));
+
+  const job = {
+    status: 'running', total, found: 0, scanned: 0,
+    items: [], stats: {}, blocked: [], duplicates: [], categoryCounts: null,
+    perCampaignDaily: 0, totalDailyBudget: 0, error: null,
+    startedAt: new Date().toISOString(), finishedAt: null,
+  };
+  previewJobs.set(username, job);
+
+  (async () => {
+    try {
+      const r = await previewBatch(client, params, {
+        launched,
+        onProgress: (items, stats) => { job.items = items; job.stats = stats; job.found = items.length; job.scanned = stats?.scanned || 0; },
+      });
+      Object.assign(job, {
+        items: r.items, stats: r.stats, blocked: r.blocked, duplicates: r.duplicates,
+        categoryCounts: r.categoryCounts, perCampaignDaily: r.perCampaignDaily, totalDailyBudget: r.totalDailyBudget,
+        found: r.items.length, status: 'done', finishedAt: new Date().toISOString(),
+      });
+    } catch (e) {
+      job.status = 'error'; job.error = e.message; job.finishedAt = new Date().toISOString();
+    }
+    // keep the finished job around briefly so the UI can read the final result, then drop it
+    setTimeout(() => { if (previewJobs.get(username) === job) previewJobs.delete(username); }, 300000).unref?.();
+  })();
+
+  res.json({ started: true, total });
+});
+
+app.get('/api/launch/preview/status', requireAuth, (req, res) => {
+  res.json({ job: previewJobs.get(req.user.sub) || null });
 });
 
 app.post('/api/launch/run', requireAuth, async (req, res) => {
