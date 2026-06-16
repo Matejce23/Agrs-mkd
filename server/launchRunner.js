@@ -118,7 +118,9 @@ export async function collectTargets(client, params, ctx = {}) {
         const q = cleanedKw.split(/\s+/).filter(Boolean).slice(0, 3).join(' ') || cleanedKw;
         const results = (await articleSearchFn({ search: q, feed, language: searchLang, limit: 10 })) || [];
         const a = results[0];
-        result = a ? { articleId: a.articleId, articleName: a.headline } : null;
+        // Only attach articleUrl when present so the result shape is unchanged for callers that
+        // don't have it (keeps the auto-match output identical; URL is captured at launch for warming).
+        result = a ? { articleId: a.articleId, articleName: a.headline, ...(a.articleUrl ? { articleUrl: a.articleUrl } : {}) } : null;
       } catch (e) {
         // The misses are almost certainly FAILED calls (429/401/timeout), not 0-row searches — log them.
         if (process.env.LOG_ARTICLE_SEARCH !== 'off') console.log('[article-FAIL] kw=%j feed=%s status=%s: %s', cleanedKw, feed, e && e.status, e && e.message);
@@ -394,6 +396,7 @@ export async function launchOne(client, item, ctx) {
   const fixedGeo = resolveGeo(ctx.opts.geoMode, []);
   const scrapeGeo = (fixedGeo && fixedGeo.length) ? fixedGeo : spec.countries;
   const sent = [];   // [{ feeds, res }] — one entry per (language × group) call
+  const warmMap = new Map();   // articleUrl -> {articleUrl, agrsaid, feed, keyword} — manual landings to warm later (deduped)
   for (const lang of languages) {
     // Scrape language uses the UI geo (fixed template if chosen, else per-item); EXTRA languages
     // override to their own markets.
@@ -404,10 +407,19 @@ export async function launchOne(client, item, ctx) {
       const body = apiVersion === 'v1' ? buildPublicLaunchPayload(langSpec, o) : buildLaunchPayload(langSpec, o);
       const res = await send(() => (apiVersion === 'v1' ? client.createPublicAICampaign(body) : client.createAICampaign(body)));
       sent.push({ feeds: grp.feeds.length, res });
+      // Capture MANUAL landing URLs of successful launches so Auto Open Articles can warm them
+      // directly (covers older reused articles not in a today-only /articles pull).
+      if (res.ok && grp.articleMode === 'manual') {
+        for (const feed of grp.feeds) {
+          const art = (langSpec.articleByFeed || {})[feed];
+          if (art && art.articleUrl) warmMap.set(art.articleUrl, { articleUrl: art.articleUrl, agrsaid: art.articleId || '', feed, keyword: item.keyword });
+        }
+      }
       // Live progress: count this group's campaigns as soon as it submits (vs. when the whole keyword finishes).
       ctx.onCampaign?.(res.ok ? grp.feeds.length : 0, res.ok ? 0 : grp.feeds.length);
     }
   }
+  const warmArticles = [...warmMap.values()];
   const attempts = sent.reduce((s, x) => s + (x.res.attempts || 0), 0);
   // Campaigns = one per feed, per language. Launched counts feeds of calls that succeeded.
   const campaignsTotal = sent.reduce((s, x) => s + x.feeds, 0);
@@ -418,7 +430,7 @@ export async function launchOne(client, item, ctx) {
     const queued = sent.reduce((s, x) => s + (x.res.r?.data?.successful ?? 0), 0) || null;
     // Submitted via a Skalio gateway timeout (502/504) — created but not confirmed in the response.
     const unconfirmed = sent.some((x) => x.res.r?.unconfirmed) || undefined;
-    return { keyword: item.keyword, category: cat, ok: true, processId: sent[0].res.r?.processId, queued, attempts, campaignsLaunched, campaignsTotal, unconfirmed };
+    return { keyword: item.keyword, category: cat, ok: true, processId: sent[0].res.r?.processId, queued, attempts, campaignsLaunched, campaignsTotal, unconfirmed, ...(warmArticles.length ? { warmArticles } : {}) };
   }
   return { keyword: item.keyword, category: cat, ok: false, error: sent.find((x) => !x.res.ok)?.res?.error || 'failed', attempts, campaignsLaunched, campaignsTotal };
 }

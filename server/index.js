@@ -8,7 +8,8 @@ import { randomBytes } from 'node:crypto';
 import { verifyCredentials, getUserByUsername } from './store.js';
 import { issueSession, requireAuth } from './auth.js';
 import { RULE_TYPES, METRICS, OPS, ACTIONS } from './ruleEngine.js';
-import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords, appendRelaunchHistory, getRelaunchHistory } from './rulesStore.js';
+import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords, appendRelaunchHistory, getRelaunchHistory, recordWarmArticles, clearWarmArticles } from './rulesStore.js';
+import { gatherWarmUrls } from './autoOpen.js';
 import { getPromptStore, savePromptStore } from './promptStore.js';
 import { listGreenCampaigns, relaunchCampaign } from './relaunch.js';
 import { botConfigured, deepLink, sendTelegram, findChat } from './telegram.js';
@@ -338,6 +339,8 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     };
     const hooks = {
       onFailed: (kw) => { try { removeLaunchedKeywords(username, [kw]); } catch { /* */ } },
+      // Capture manual-article landing URLs as they launch (for Auto Open Articles warm-up).
+      onWarmArticles: (list) => { try { recordWarmArticles(username, list); } catch { /* */ } },
       onDone: (job) => {
         appendLaunchLog(username, {
           ts: new Date().toISOString(),
@@ -506,6 +509,49 @@ app.get('/api/relaunch/status', requireAuth, (req, res) => {
 });
 app.get('/api/relaunch/history', requireAuth, (req, res) => {
   res.json({ history: getRelaunchHistory(req.user.sub) });
+});
+
+// ---- Auto Open Articles (warm the RSOC widget) ----
+// Gathering URLs clone-templates every COMPLETED campaign in the range (can be 100s of reads, ~1-2
+// min), so it runs as a BACKGROUND job: POST starts it, the UI polls status, then opens the URLs in
+// real browser tabs (N at a time, auto-closing after a dwell) so each page's JS fires Google's widget.
+const autoOpenJobs = new Map();   // username -> { status, urls, counts, error, startedAt, finishedAt }
+const todayYmd = () => new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+
+app.post('/api/auto-open/run', requireAuth, async (req, res) => {
+  const username = req.user.sub;
+  const b = req.body || {};
+  const today = todayYmd();
+  const from = (typeof b.from === 'string' && b.from) ? b.from : today;
+  const to = (typeof b.to === 'string' && b.to) ? b.to : (from > today ? from : today);
+  const existing = autoOpenJobs.get(username);
+  if (existing && existing.status === 'running') return res.status(409).json({ error: 'Auto Open is already running.' });
+  let client;
+  try { client = buildClient(username); } catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+
+  const job = { status: 'running', from, to, urls: [], counts: null, error: null, startedAt: new Date().toISOString(), finishedAt: null };
+  autoOpenJobs.set(username, job);
+  (async () => {
+    try {
+      const { urls, counts } = await gatherWarmUrls(client, username, { from, to });
+      Object.assign(job, { urls, counts, status: 'done', finishedAt: new Date().toISOString() });
+    } catch (e) {
+      Object.assign(job, { status: 'error', error: e.message, finishedAt: new Date().toISOString() });
+    }
+    setTimeout(() => { if (autoOpenJobs.get(username) === job) autoOpenJobs.delete(username); }, 600000).unref?.();
+  })();
+  res.json({ started: true, from, to });
+});
+
+app.get('/api/auto-open/status', requireAuth, (req, res) => {
+  res.json({ job: autoOpenJobs.get(req.user.sub) || null });
+});
+
+// Clear captured manual-article URLs (optional housekeeping; the warm-up doesn't require it).
+app.post('/api/auto-open/clear', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const range = (b.from || b.to) ? { from: b.from, to: b.to } : {};
+  res.json(clearWarmArticles(req.user.sub, range));
 });
 
 // Manual article search for the per-feed card fields. Full results (no tight limit)

@@ -365,6 +365,20 @@ export class SkalioClient {
   // Clone-template: returns the campaign's data shaped as a POST /campaigns body (so we can edit
   // bid/budget and re-create it with the bid strategy set AT creation — no post-create PATCH).
   getCloneTemplate(id) { return this.#publicReq(`/public/v1/campaigns/${id}/clone-template`, { method: 'GET', category: 'read', timeoutMs: 45000 }); }
+
+  // ---- AUTO OPEN ARTICLES (new public API) ----
+  // Campaign creation logs (one row per launch process). status: STARTED|IN_PROGRESS|COMPLETED|FAILED.
+  // Returns { platform, data:[{ campaignId, status, feed, vertical, country, mainKeyword, createdAt, ... }], pagination }.
+  getCampaignLogs({ from, to, status, feedProvider, page = 1, pageSize = 100 } = {}) {
+    const qs = buildQuery({ from, to, status, feedProvider, page, pageSize, sortBy: 'createdAt', sortDir: 'desc' });
+    return this.#publicReq(`/public/v1/campaign-logs?${qs}`, { method: 'GET', category: 'read', timeoutMs: 45000 });
+  }
+  // List the buyer's articles (newest first). Each row carries the live landing `articleUrl`.
+  // Returns { platform, data:[{ agrsaid, articleUrl, feed, vertical, status, createdAt, ... }], pagination }.
+  listArticles({ from, to, status, feed, search, agrsaid, page = 1, pageSize = 100 } = {}) {
+    const qs = buildQuery({ from, to, status, feed, search, agrsaid, page, pageSize, sortBy: 'createdAt', sortDir: 'desc' });
+    return this.#publicReq(`/public/v1/articles?${qs}`, { method: 'GET', category: 'read', timeoutMs: 45000 });
+  }
   // Create a regular campaign (used for relaunch via clone-template). Creates on Meta -> slow.
   createPublicCampaign(body) { return this.#publicReq('/public/v1/campaigns', { method: 'POST', body, timeoutMs: 150000 }); }
   // Change an ad set's bid strategy + optimization goal (e.g. lowest_cost + value_optimization).
@@ -395,6 +409,9 @@ export class SkalioClient {
       headline: a.headline || a.name || '',
       mainKeyword: a.mainKeyword || '',
       feed: a.feed,
+      // Live landing URL — captured at launch so Auto Open Articles can warm manual articles
+      // (incl. older reused ones) without a per-campaign API lookup. Field name varies on the old API.
+      articleUrl: a.articleUrl || a.article_url || a.url || a.landingUrl || '',
     }));
   }
 

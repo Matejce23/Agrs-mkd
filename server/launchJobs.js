@@ -102,6 +102,9 @@ async function worker(job) {
       if (launched > 0) { const c = res.category || 'none'; job.categoryCounts[c] = (job.categoryCounts[c] || 0) + 1; }
     }
     if (!res.ok && job.hooks?.onFailed) { try { job.hooks.onFailed(item.sourceKey || item.keyword); } catch { /* */ } }
+    // Capture manual-article landing URLs as each campaign completes (NOT via onDone, which only
+    // sees the last 60 results) so Auto Open Articles can warm them later.
+    if (res.ok && res.warmArticles?.length && job.hooks?.onWarmArticles) { try { job.hooks.onWarmArticles(res.warmArticles); } catch { /* */ } }
   }
   job.active--;
   if (job.active === 0 && job.queue.length === 0) finish(job);

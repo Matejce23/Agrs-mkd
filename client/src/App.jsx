@@ -5,6 +5,7 @@ import SettingsView from './components/SettingsView.jsx';
 import AILaunchView from './components/AILaunchView.jsx';
 import PromptLibraryView from './components/PromptLibraryView.jsx';
 import RelaunchView from './components/RelaunchView.jsx';
+import AutoOpenView from './components/AutoOpenView.jsx';
 import { getToken, logout } from './api.js';
 
 export default function App() {
@@ -32,6 +33,7 @@ export default function App() {
       />
       {page === 'launch' && <AILaunchView />}
       {(page === 'relaunch' || page === 'relaunch-history') && <RelaunchView tab={page === 'relaunch-history' ? 'history' : 'list'} />}
+      {page === 'auto-open' && <AutoOpenView />}
       {page === 'prompts' && <PromptLibraryView />}
       {page === 'bot-settings' && <SettingsView />}
     </div>

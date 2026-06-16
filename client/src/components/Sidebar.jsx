@@ -3,6 +3,7 @@ import React from 'react';
 const NAV = [
   { id: 'launch', label: 'AI launch', ico: '🚀' },
   { id: 'relaunch', label: 'AI Relaunch', ico: '🔁', defaultChild: 'relaunch', children: [{ id: 'relaunch', label: 'Relaunch' }, { id: 'relaunch-history', label: 'History' }] },
+  { id: 'auto-open', label: 'Auto Open Articles', ico: '🌐' },
   { id: 'prompts', label: 'Prompt Library', ico: '🖼️' },
   { id: 'bot-settings', label: 'Settings', ico: '⚙️' },
 ];

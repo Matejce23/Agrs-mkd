@@ -39,6 +39,7 @@ function defaults() {
     launchedKeywords: {}, // normalized keyword -> last launch ISO date (dedupe)
     prompts: [],       // user's Prompt Library entries {id,name,category,text,images:[dataUrl]}
     relaunchHistory: [], // AI Relaunch actions {name, mode, at, ok, newCampaignId?}
+    warmArticles: [],  // manual-article launches captured for Auto Open Articles {articleUrl, agrsaid, feed, keyword, ts}
   };
 }
 
@@ -72,6 +73,7 @@ export function getState(username) {
       launchedKeywords: s.launchedKeywords || {},
       prompts: Array.isArray(s.prompts) ? s.prompts : [],
       relaunchHistory: Array.isArray(s.relaunchHistory) ? s.relaunchHistory : [],
+      warmArticles: Array.isArray(s.warmArticles) ? s.warmArticles : [],
     };
   } catch {
     return defaults();
@@ -122,6 +124,49 @@ export function appendRelaunchHistory(username, entries) {
   return write(username, s);
 }
 export function getRelaunchHistory(username) { return getState(username).relaunchHistory || []; }
+
+// ---- Auto Open Articles: manual-article launch capture ----
+// Record the live landing URL(s) of MANUAL-article campaigns at launch time, so Auto Open Articles
+// can warm them directly (no per-campaign API lookup) — and so OLD reused articles, which won't be in
+// a today-only /articles pull, are still covered. Each entry: { articleUrl, agrsaid, feed, keyword, ts }.
+export function recordWarmArticles(username, entries) {
+  const list = (Array.isArray(entries) ? entries : [entries]).filter((e) => e && e.articleUrl);
+  if (!list.length) return getState(username);
+  const s = getState(username);
+  const now = new Date().toISOString();
+  const stamped = list.map((e) => ({ articleUrl: e.articleUrl, agrsaid: e.agrsaid || '', feed: e.feed || '', keyword: e.keyword || '', ts: e.ts || now }));
+  s.warmArticles = [...stamped, ...(s.warmArticles || [])].slice(0, 5000);   // newest first, capped
+  write(username, s);
+  console.log('[warm] %s captured %d manual article URL(s), total now %d', username, stamped.length, s.warmArticles.length);
+  return s;
+}
+// Manual-article URLs captured within [from,to] (YYYY-MM-DD, inclusive). Omit range = all.
+export function getWarmArticles(username, { from, to } = {}) {
+  const all = getState(username).warmArticles || [];
+  if (!from && !to) return all;
+  const day = (iso) => (iso || '').slice(0, 10);
+  return all.filter((e) => {
+    const d = day(e.ts);
+    if (from && d < from) return false;
+    if (to && d > to) return false;
+    return true;
+  });
+}
+// Drop captured manual-article URLs within [from,to] (omit range = clear all).
+export function clearWarmArticles(username, { from, to } = {}) {
+  const s = getState(username);
+  const before = (s.warmArticles || []).length;
+  if (!from && !to) { s.warmArticles = []; }
+  else {
+    const day = (iso) => (iso || '').slice(0, 10);
+    s.warmArticles = (s.warmArticles || []).filter((e) => {
+      const d = day(e.ts);
+      return (from && d < from) || (to && d > to);   // keep only OUTSIDE the range
+    });
+  }
+  write(username, s);
+  return { cleared: before - (s.warmArticles || []).length };
+}
 export function recordLaunchedKeywords(username, keywords) {
   const s = getState(username);
   const map = s.launchedKeywords || {};

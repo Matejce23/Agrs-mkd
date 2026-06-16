@@ -76,7 +76,7 @@ function ArticleField({ feed, value, language, onPick }) {
         <div ref={dropRef} style={{ position: 'fixed', top: coords.top, left: coords.left, width: coords.width, zIndex: 4000, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, maxHeight: 460, overflow: 'auto', boxShadow: '0 12px 36px rgba(0,0,0,0.35)' }}>
           {!results.length && <div style={{ padding: '12px 14px', fontSize: 13, color: 'var(--text-muted)' }}>No articles found.</div>}
           {results.map((a) => (
-            <div key={a.articleId} onClick={() => { onPick({ articleId: a.articleId, articleName: a.headline }); setOpen(false); setQ(''); }}
+            <div key={a.articleId} onClick={() => { onPick({ articleId: a.articleId, articleName: a.headline, articleUrl: a.articleUrl || '' }); setOpen(false); setQ(''); }}
               style={{ padding: '11px 14px', cursor: 'pointer', borderBottom: '1px solid var(--border)' }}
               onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--surface-2)')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}>

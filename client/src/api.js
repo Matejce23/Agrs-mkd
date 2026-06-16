@@ -65,6 +65,10 @@ export function searchArticles({ feed, search, language }) {
   const qs = new URLSearchParams({ feed, search: search || '', language: language || 'English' });
   return req(`/api/launch/articles/search?${qs.toString()}`);
 }
+export function autoOpenRun({ from, to } = {}) { return req('/api/auto-open/run', { method: 'POST', body: JSON.stringify({ from, to }) }); }
+export function autoOpenStatus() { return req('/api/auto-open/status'); }
+export function autoOpenClear({ from, to } = {}) { return req('/api/auto-open/clear', { method: 'POST', body: JSON.stringify({ from, to }) }); }
+
 export function getAiInstructions() { return req('/api/launch/ai-instructions'); }
 export function saveAiInstructions(instructions) { return req('/api/launch/ai-instructions', { method: 'PUT', body: JSON.stringify({ instructions }) }); }
 
