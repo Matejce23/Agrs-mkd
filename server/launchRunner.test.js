@@ -185,26 +185,36 @@ test('dedupe source key: item carries sourceKey = system keyword; launched set d
   assert.equal(r2.stats.skippedDuplicate, 1);
 });
 
-test('manual article: auto-matches closest article per feed using cleaned keyword', async () => {
+test('manual article: takes the FIRST search result per feed (3-word search, no re-ranking)', async () => {
   const folders = [{ main_keyword: 'Foldable Mobility Devices', count: 20 }];
   const adsByKeyword = { 'Foldable Mobility Devices': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')] };
   const seen = [];
   const searchArticles = async ({ search, feed }) => {
     seen.push({ search, feed });
     if (feed === 'predicto') return [
-      { articleId: 'P-far', headline: 'Far', mainKeyword: 'foldable chairs outdoor' },
-      { articleId: 'P-best', headline: 'Foldable Mobility Devices Guide', mainKeyword: 'foldable mobility devices gwi' },
+      { articleId: 'P1', headline: 'Predicto Foldable Mobility', mainKeyword: 'foldable mobility devices' },
+      { articleId: 'P2', headline: 'Other', mainKeyword: 'unrelated' },
     ];
-    return [{ articleId: 'M1', headline: 'Mine Foldable Devices', mainKeyword: 'foldable mobility devices kyl' }];
+    return [{ articleId: 'M1', headline: 'Mine Foldable Devices', mainKeyword: 'foldable mobility devices' }];
   };
   const r = await previewBatch(fakeClient({ folders, adsByKeyword }),
     { quantity: 1, feeds: ['predicto', 'mine'], articleMode: 'manual', language: 'EN' }, { scanImage: null, searchArticles });
   const it = r.items[0];
-  assert.deepEqual(it.articleByFeed.predicto, { articleId: 'P-best', articleName: 'Foldable Mobility Devices Guide' });
+  assert.deepEqual(it.articleByFeed.predicto, { articleId: 'P1', articleName: 'Predicto Foldable Mobility' });   // FIRST result
   assert.deepEqual(it.articleByFeed.mine, { articleId: 'M1', articleName: 'Mine Foldable Devices' });
-  // searched the 3 most significant words (stopwords dropped, lowercased) — not the full keyword
+  // searched the first 3 significant words (stopwords dropped, lowercased) — not the full keyword
   assert.ok(seen.every((s) => s.search === 'foldable mobility devices'));
   assert.deepEqual(seen.map((s) => s.feed).sort(), ['mine', 'predicto']);
+});
+
+test('manual article: search drops "guide"/"complete" noise, keeps first 3 significant words', async () => {
+  const folders = [{ main_keyword: 'Police Impound Suvs Guide Complete', count: 20 }];
+  const adsByKeyword = { 'Police Impound Suvs Guide Complete': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')] };
+  const seen = [];
+  const searchArticles = async ({ search }) => { seen.push(search); return [{ articleId: 'A1', headline: 'H', mainKeyword: 'm' }]; };
+  await previewBatch(fakeClient({ folders, adsByKeyword }),
+    { quantity: 1, feeds: ['predicto'], articleMode: 'manual', language: 'EN' }, { scanImage: null, searchArticles });
+  assert.equal(seen[0], 'police impound suvs');   // "guide"/"complete" dropped, first 3 kept
 });
 
 test('ai article mode: no article search, articleByFeed null', async () => {

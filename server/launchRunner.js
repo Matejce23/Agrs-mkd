@@ -113,13 +113,13 @@ export async function collectTargets(client, params, ctx = {}) {
       }
       let result = null;
       try {
-        // Search with the 3 most SIGNIFICANT words (stopwords dropped), not the full padded keyword —
-        // the public `search` is too strict for a long phrase. Broad recall here, precise ranking below.
-        // limit 100 (max) because the endpoint sorts newest-first, not by relevance.
-        const q = tokens(cleanedKw).slice(0, 3).join(' ') || cleanedKw;
-        const results = await articleSearchFn({ search: q, feed, language: searchLang, limit: 100 });
-        const best = pickBestArticle(cleanedKw, results);   // rank candidates against the FULL keyword
-        result = best ? { articleId: best.articleId, articleName: best.headline } : null;
+        // Search with the first 3 significant words (drop stopwords + "guide"/"complete" noise) and
+        // just take the FIRST result the endpoint returns — no full-keyword re-ranking.
+        const NOISE = new Set(['guide', 'complete']);
+        const q = tokens(cleanedKw).filter((w) => !NOISE.has(w)).slice(0, 3).join(' ') || cleanedKw;
+        const results = await articleSearchFn({ search: q, feed, language: searchLang, limit: 10 });
+        const a = (results || [])[0];
+        result = a ? { articleId: a.articleId, articleName: a.headline } : null;
       } catch { /* leave null -> user can search manually */ }
       articleCache.set(runKey, result);
       if (!matchInjected) ARTICLE_MATCH_CACHE.set(ckey, { at: Date.now(), result });
