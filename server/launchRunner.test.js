@@ -151,7 +151,7 @@ test('keyword hygiene: skip 1-word, clean junk, pad 2-3 words with Guide 2026', 
   ];
   // ads are fetched with the UNPADDED competitor keyword (searchKw)
   const adsByKeyword = {
-    'Police Suvs': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')],
+    'Vev Police Suvs': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')],   // ads indexed under the ORIGINAL keyword
     'Reliable Family Sedan Models': [mkAd('b1', 'x', 'https://g/2.jpg', 'US')],
   };
   const r = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 10, geoMode: 'competitor' }, { scanImage: null });
@@ -160,6 +160,17 @@ test('keyword hygiene: skip 1-word, clean junk, pad 2-3 words with Guide 2026', 
   assert.ok(kws.includes('Police Suvs Guide 2026'));          // 2-word padded to 4
   assert.ok(kws.includes('Reliable Family Sedan Models'));    // 4-word untouched
   assert.equal(kws.includes('Cars'), false);
+});
+
+test('ad lookup uses the ORIGINAL keyword (trailing id/year); campaign keyword is cleaned', async () => {
+  const folders = [{ main_keyword: 'South Korea Scholarships For Students In 2026 884899', count: 30 }];
+  // Ad Spy indexes ads under the FULL original keyword (with the trailing junk id) — the lookup must match it.
+  const adsByKeyword = { 'South Korea Scholarships For Students In 2026 884899': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')] };
+  const r = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 1, geoMode: 'competitor' }, { scanImage: null });
+  assert.equal(r.stats.noImage, 0);                                                       // NOT dropped as "no image"
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].keyword, 'South Korea Scholarships For Students In 2026');      // 884899 stripped from the campaign kw
+  assert.equal(r.items[0].images.length, 1);
 });
 
 test('manual article: auto-matches closest article per feed using cleaned keyword', async () => {
@@ -179,9 +190,9 @@ test('manual article: auto-matches closest article per feed using cleaned keywor
   const it = r.items[0];
   assert.deepEqual(it.articleByFeed.predicto, { articleId: 'P-best', articleName: 'Foldable Mobility Devices Guide' });
   assert.deepEqual(it.articleByFeed.mine, { articleId: 'M1', articleName: 'Mine Foldable Devices' });
-  // searched the cleaned keyword (no padding) per feed
-  assert.ok(seen.every((s) => s.search === 'Foldable Mobility Devices'));
-  assert.deepEqual(seen.map((s) => s.feed).sort(), ['mine', 'predicto']);
+  // pool fetch pulls the whole feed (no per-keyword search); matching is then local
+  assert.ok(seen.every((s) => s.search === undefined));
+  assert.deepEqual([...new Set(seen.map((s) => s.feed))].sort(), ['mine', 'predicto']);
 });
 
 test('ai article mode: no article search, articleByFeed null', async () => {

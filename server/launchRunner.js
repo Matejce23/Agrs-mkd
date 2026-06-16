@@ -64,15 +64,17 @@ export async function collectTargets(client, params, ctx = {}) {
   const launched = ctx.launched instanceof Set ? ctx.launched : new Set();
   const f = filtersFor(params);
   const quantity = Math.max(1, Math.min(Number(params.quantity) || 1, 200));
-  // Scan depth scales with the requested quantity so a big dedupe set / heavy filtering can
-  // still be backfilled (each page = 50 folders). The loop early-stops once `quantity` items
-  // are collected, so this only digs deep when filtering eats folders. Env-tunable hard cap.
-  const maxPages = Math.min(Number(process.env.LAUNCH_MAX_PAGES) || 120, Math.max(8, Math.ceil(quantity / 2) + 8));
+  // Scan until we have `quantity` items OR Ad Spy runs out of pages — no artificial cap (duplicates
+  // are cheap: filtered BEFORE the per-folder ad fetch). High safety ceiling only guards a runaway.
+  // Folders within a page are processed CONCURRENTLY to saturate the 120/min read burst.
+  const MAX_PAGES = Math.max(1, Number(process.env.LAUNCH_MAX_PAGES) || 1000);
+  const SCAN_CONCURRENCY = Math.max(1, Number(process.env.SCAN_CONCURRENCY) || 12);
   const maxImages = Math.max(1, Math.min(Number(params.maxImages) || 2, 3));   // default 2 per campaign
   const stats = { scanned: 0, avoidedCompliance: 0, skippedDuplicate: 0, noImage: 0, oneWord: 0, imageScanned: 0, imageFixed: 0, imageRejected: 0 };
   const items = [];
   const blockedList = [];   // {keyword, term} — the auto-deleted keywords + trigger word
   const dupeList = [];       // keywords skipped because already launched
+  const seenThisRun = new Set();   // normalized keywords already taken this run (concurrency dedupe)
 
   // Vision scanner: inject ctx.scanImage (tests), else use Groq if configured,
   // else null (scanning skipped). params.scanImages === false disables it.
@@ -125,106 +127,116 @@ export async function collectTargets(client, params, ctx = {}) {
     return out;
   }
 
-  for (let page = 1; page <= maxPages && items.length < quantity; page++) {
-    const folders = await client.adSpyKeywordFolders({ ...f, page, limit: 50 });
-    if (!folders.length) break;
-    for (const folder of folders) {
-      if (items.length >= quantity) break;
-      stats.scanned++;
-      // clean junk tokens/numbers, then jobs->careers
-      const cleaned = cleanMainKeyword(normalizeMainKeyword(folder.main_keyword));
-      const words = cleaned.split(/\s+/).filter(Boolean);
-      if (words.length < 2) { stats.oneWord++; continue; }     // skip 1-word keywords
-      // article needs >=4 words: pad 2-3 word keywords with "Guide 2026".
-      // kw = the campaign/article main keyword (padded); searchKw = the real
-      // competitor keyword used to find ads (must NOT carry the padding).
-      const searchKw = cleaned;
-      const term = complianceBlock(cleaned);
-      if (term) { stats.avoidedCompliance++; blockedList.push({ keyword: cleaned, term }); continue; }
-      const kw = words.length <= 3 ? `${cleaned} Guide 2026` : cleaned;
-      if (launched.has(normKeyword(kw))) { stats.skippedDuplicate++; dupeList.push(kw); continue; }
+  // Process ONE folder -> a preview item (or a filtered-out stat). Shared state (items/stats/lists)
+  // is mutated directly; JS is single-threaded so each sync check+add before an `await` is atomic.
+  async function processFolder(folder) {
+    if (items.length >= quantity) return;
+    stats.scanned++;
+    // clean junk tokens/numbers, then jobs->careers — for the CAMPAIGN keyword only.
+    const cleaned = cleanMainKeyword(normalizeMainKeyword(folder.main_keyword));
+    const words = cleaned.split(/\s+/).filter(Boolean);
+    if (words.length < 2) { stats.oneWord++; return; }   // skip 1-word keywords
+    // Ad lookup MUST use the ORIGINAL keyword (the exact Ad Spy index key). Cleaning strips trailing
+    // ids/years ("… In 2026 884899" -> "… In 2026"), which would never match the folder -> "no image".
+    const searchKw = folder.main_keyword;
+    const term = complianceBlock(cleaned);
+    if (term) { stats.avoidedCompliance++; blockedList.push({ keyword: cleaned, term }); return; }
+    // article needs >=4 words: pad 2-3 word keywords with "Guide 2026".
+    const kw = words.length <= 3 ? `${cleaned} Guide 2026` : cleaned;
+    const nk = normKeyword(kw);
+    if (launched.has(nk)) { stats.skippedDuplicate++; dupeList.push(kw); return; }
+    if (seenThisRun.has(nk)) return;   // another folder this run already produced this keyword
+    seenThisRun.add(nk);
 
-      let ads = [];
-      try { ads = await client.adSpyKeywordAds({ keyword: searchKw, ...f }); } catch { /* */ }
-      let images = imagesFromAds(ads, maxImages);
-      if (!images.length) { stats.noImage++; continue; }
-      const primary = ads.find((a) => bestImageUrl(a) && parseGeo(a.geo).length) || ads.find((a) => bestImageUrl(a)) || ads[0];
+    let ads = [];
+    try { ads = await client.adSpyKeywordAds({ keyword: searchKw, ...f }); } catch { /* */ }
+    let images = imagesFromAds(ads, maxImages);
+    if (!images.length) { stats.noImage++; return; }
+    const primary = ads.find((a) => bestImageUrl(a) && parseGeo(a.geo).length) || ads.find((a) => bestImageUrl(a)) || ads[0];
 
-      // Vision compliance: compliant images stay manual; flagged images become
-      // gpt-image-2-low fix-creatives; scan-errors are dropped. Campaign dropped
-      // only if nothing usable remains. imageReview = per-image status for the UI.
-      let fixCreatives = [];
-      let imageReview;
-      if (scanFn) {
-        const verdicts = await Promise.all(images.map((img) => scanFn({ url: img.URL, keyword: kw })));
-        stats.imageScanned += images.length;
-        const kept = [];
-        const reasons = [];
-        imageReview = [];
-        verdicts.forEach((v, i) => {
-          const url = images[i].URL;
-          // scan error -> drop (never fix blindly)
-          if (v && v._error) { stats.imageRejected++; reasons.push(v.reasons?.[0] || 'scan error'); imageReview.push({ url, status: 'dropped', reason: v.reasons?.[0] || 'scan error' }); return; }
-          // compliant AND (already has intro OR has no text at all, e.g. a car) -> use as-is
-          if (v && v.compliant && (v.hasIntroText || !v.hasText)) { kept.push(images[i]); imageReview.push({ url, status: 'ok' }); return; }
-          // otherwise needs a fix-creative:
-          //   compliant but no intro text -> intro-only (just overlay intro text)
-          //   non-compliant            -> full fix (instructions + intro text)
-          const introOnly = !!(v && v.compliant);
-          stats.imageFixed++;
-          if (!introOnly && v?.reasons?.[0]) reasons.push(v.reasons[0]);
-          fixCreatives.push(buildFixCreative(images[i], v, fixCreatives.length, { introText: params.introText, introOnly, aspectRatio: params.aspectRatio }));
-          imageReview.push({ url, status: 'fix', reason: introOnly ? 'add intro text' : (v?.reasons?.[0] || 'non-compliant') });
-        });
-        if (!kept.length && !fixCreatives.length) {
-          blockedList.push({ keyword: kw, term: `image: ${reasons[0] || 'non-compliant'}` });
-          continue;
-        }
-        images = kept;
-      } else {
-        imageReview = images.map((im) => ({ url: im.URL, status: 'ok' }));
-      }
-
-      const category = classifyCategory(kw);
-      const { primaryText, headline } = buildAdText(kw, category);  // always-manual compliant text
-      const competitorGeo = parseGeo(primary?.geo);
-      let geo;
-      if (params.geoMode === 'ai') {
-        // Feed the model the campaign language + special category so it can apply the
-        // language gate + country-locked rules (e.g. US-only govt programs, local services).
-        const langName = launchLanguage(params.language).split(' - ')[0];
-        const ai = await geoForKeyword(kw, { language: langName, category });
-        geo = ai.length ? ai : competitorGeo;          // fall back to competitor geo
-      } else if (params.geoMode === 'custom') {
-        const custom = [...new Set(params.customGeo || [])];  // user-built country list, deduped
-        geo = custom.length ? custom : competitorGeo;         // fall back if somehow empty
-      } else {
-        geo = resolveGeo(params.geoMode, competitorGeo);
-      }
-      items.push({
-        keyword: kw,
-        bannerHeadline: kw,   // text the AI creative renders on the image (creativeSettings.headline); editable per card
-        competitors: folder.count,
-        category,
-        geo,
-        images,
-        fixCreatives,
-        imageReview,
-        imageCount: images.length + fixCreatives.length,
-        fixedCount: fixCreatives.length,
-        headline,
-        primaryText,
-        // competitor ad copy straight from ad-spy (description = headline, texts = primary text)
-        // -> used to populate aiGenerationSettings.headlines / primaryTexts
-        adHeadline: (primary && primary.description) || '',
-        adPrimaryText: (primary && primary.texts) || '',
-        articleByFeed: null,   // filled in a parallel pass after the loop (manual feeds only)
-        _cleaned: cleaned,     // un-padded keyword used for article matching (removed before return)
+    // Vision compliance: compliant images stay manual; flagged images become gpt-image-2-low
+    // fix-creatives; scan-errors are dropped. Campaign dropped only if nothing usable remains.
+    let fixCreatives = [];
+    let imageReview;
+    if (scanFn) {
+      const verdicts = await Promise.all(images.map((img) => scanFn({ url: img.URL, keyword: kw })));
+      stats.imageScanned += images.length;
+      const kept = [];
+      const reasons = [];
+      imageReview = [];
+      verdicts.forEach((v, i) => {
+        const url = images[i].URL;
+        if (v && v._error) { stats.imageRejected++; reasons.push(v.reasons?.[0] || 'scan error'); imageReview.push({ url, status: 'dropped', reason: v.reasons?.[0] || 'scan error' }); return; }
+        if (v && v.compliant && (v.hasIntroText || !v.hasText)) { kept.push(images[i]); imageReview.push({ url, status: 'ok' }); return; }
+        const introOnly = !!(v && v.compliant);
+        stats.imageFixed++;
+        if (!introOnly && v?.reasons?.[0]) reasons.push(v.reasons[0]);
+        fixCreatives.push(buildFixCreative(images[i], v, fixCreatives.length, { introText: params.introText, introOnly, aspectRatio: params.aspectRatio }));
+        imageReview.push({ url, status: 'fix', reason: introOnly ? 'add intro text' : (v?.reasons?.[0] || 'non-compliant') });
       });
-      ctx.onProgress?.(items, stats);   // stream partial results to the background preview job
+      if (!kept.length && !fixCreatives.length) {
+        blockedList.push({ keyword: kw, term: `image: ${reasons[0] || 'non-compliant'}` });
+        return;
+      }
+      images = kept;
+    } else {
+      imageReview = images.map((im) => ({ url: im.URL, status: 'ok' }));
     }
-    if (folders.length < 50) break;
+
+    const category = classifyCategory(kw);
+    const { primaryText, headline } = buildAdText(kw, category);   // always-manual compliant text
+    const competitorGeo = parseGeo(primary?.geo);
+    let geo;
+    if (params.geoMode === 'ai') {
+      const langName = launchLanguage(params.language).split(' - ')[0];
+      const ai = await geoForKeyword(kw, { language: langName, category });
+      geo = ai.length ? ai : competitorGeo;
+    } else if (params.geoMode === 'custom') {
+      const custom = [...new Set(params.customGeo || [])];
+      geo = custom.length ? custom : competitorGeo;
+    } else {
+      geo = resolveGeo(params.geoMode, competitorGeo);
+    }
+    if (items.length >= quantity) return;   // re-check after the awaits — another worker may have filled up
+    items.push({
+      keyword: kw,
+      bannerHeadline: kw,   // text the AI creative renders on the image (creativeSettings.headline); editable per card
+      competitors: folder.count,
+      category,
+      geo,
+      images,
+      fixCreatives,
+      imageReview,
+      imageCount: images.length + fixCreatives.length,
+      fixedCount: fixCreatives.length,
+      headline,
+      primaryText,
+      adHeadline: (primary && primary.description) || '',
+      adPrimaryText: (primary && primary.texts) || '',
+      articleByFeed: null,   // filled in a parallel pass after the loop (manual feeds only)
+      _cleaned: cleaned,     // un-padded keyword used for article matching (removed before return)
+    });
+    ctx.onProgress?.(items, stats);   // stream the new item to the background preview job
   }
+
+  // Scan pages until we have `quantity` items or Ad Spy is exhausted. Folders WITHIN a page run
+  // CONCURRENTLY (pool) so the per-folder ad fetches saturate the 120/min read burst.
+  let pagesScanned = 0, exhausted = false;
+  for (let page = 1; page <= MAX_PAGES && items.length < quantity && !exhausted; page++) {
+    let folders;
+    try { folders = await client.adSpyKeywordFolders({ ...f, page, limit: 50 }); }
+    catch { break; }
+    pagesScanned = page;
+    if (!folders || !folders.length) { exhausted = true; break; }
+    if (folders.length < 50) exhausted = true;   // short page = last page
+    let idx = 0;
+    const worker = async () => { while (idx < folders.length && items.length < quantity) await processFolder(folders[idx++]); };
+    await Promise.all(Array.from({ length: Math.min(SCAN_CONCURRENCY, folders.length) }, worker));
+    ctx.onProgress?.(items, stats);   // refresh scanned/found after each page
+  }
+  if (items.length > quantity) items.length = quantity;   // trim any small concurrency overshoot
+  stats.pagesScanned = pagesScanned;
+  stats.exhausted = exhausted;
 
   // Manual-article matching: run all keywords' lookups in parallel (bounded) instead of one
   // at a time. Reads burst up to the 120/min cap, and this happens at PREVIEW (not launch),

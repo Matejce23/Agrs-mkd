@@ -577,6 +577,7 @@ export default function AILaunchView() {
             {' · '}skipped duplicate {meta.stats.skippedDuplicate} · no image {meta.stats.noImage}{meta.stats.oneWord ? ` · 1-word kws ${meta.stats.oneWord}` : ''}
             {meta.stats.imageScanned > 0 ? ` · images ${meta.stats.imageScanned} scanned, ${meta.stats.imageFixed || 0} to fix, ${meta.stats.imageRejected} dropped` : ''}
             {' · '}{Object.entries(items.reduce((a, it) => { a[it.category] = (a[it.category] || 0) + 1; return a; }, {})).map(([k, v]) => `${CAT[k]?.[0] || k} ${v}`).join(' · ')}
+            {meta.stats.exhausted ? <span style={{ color: 'var(--text)' }}> · scanned all {meta.stats.pagesScanned} page(s) — Ad Spy has no more keywords</span> : ''}
           </div>
           {showBlocked && meta.blocked?.length > 0 && (
             <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', marginBottom: 12, background: 'var(--surface)', maxHeight: 220, overflow: 'auto' }}>
