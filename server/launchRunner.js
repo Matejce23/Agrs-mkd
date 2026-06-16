@@ -269,7 +269,7 @@ export async function collectTargets(client, params, ctx = {}) {
     ctx.onPhase?.('articles', items.length);
     // Match articles per keyword via server search, run CONCURRENTLY across keywords to saturate the
     // 120/min read burst (same idea as the scan). Cache + dedupe keep repeats instant.
-    const POOL = Math.max(1, Number(process.env.ARTICLE_MATCH_CONCURRENCY) || 60);   // high: public token bursts, limiter governs
+    const POOL = Math.max(1, Number(process.env.ARTICLE_MATCH_CONCURRENCY) || 12);   // gentle: the Old API article endpoint 500s ("timed out") under heavy concurrency
     let cursor = 0, done = 0;
     const worker = async () => {
       while (cursor < items.length) {

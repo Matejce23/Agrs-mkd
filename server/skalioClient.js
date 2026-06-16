@@ -77,9 +77,11 @@ export class SkalioClient {
         headers: { accept: 'application/json, text/plain, */*', authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
         body: body ? JSON.stringify(body) : undefined,
       });
-      if (res.status === 429 && attempt < 5) {
+      // Retry 429 (rate) and — for READS — transient 5xx (the article endpoint returns 500 "timed out"
+      // under load). Reads are idempotent so retrying is safe; writes only retry 429.
+      if ((res.status === 429 || (res.status >= 500 && category === 'read')) && attempt < 4) {
         const ra = Number(res.headers.get('retry-after'));
-        const waitMs = (Number.isFinite(ra) && ra > 0 ? ra : Math.min(60, 2 ** attempt)) * 1000;
+        const waitMs = (Number.isFinite(ra) && ra > 0 ? ra : Math.min(20, 2 ** attempt)) * 1000;
         await sleep(waitMs);
         continue;
       }
