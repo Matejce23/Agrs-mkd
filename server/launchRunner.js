@@ -113,15 +113,19 @@ export async function collectTargets(client, params, ctx = {}) {
       }
       let result = null;
       try {
-        // SAME call as our per-card manual search field: full keyword, public endpoint, limit 50. Take
-        // the FIRST result — no pickBestArticle re-ranking (it was rejecting matches the manual field
-        // clearly returns, which is why auto showed "No match" while manual found them).
-        const results = await articleSearchFn({ search: cleanedKw, feed, language: searchLang, limit: 50 });
+        // Search the FIRST 3 WORDS of the keyword (the full phrase finds nothing on the public search),
+        // public endpoint, limit 50, take the FIRST result — no re-ranking.
+        const q = cleanedKw.split(/\s+/).filter(Boolean).slice(0, 3).join(' ') || cleanedKw;
+        const results = await articleSearchFn({ search: q, feed, language: searchLang, limit: 50 });
         const a = (results || [])[0];
         result = a ? { articleId: a.articleId, articleName: a.headline } : null;
       } catch { /* leave null -> user can search manually */ }
-      articleCache.set(runKey, result);
-      if (!matchInjected) ARTICLE_MATCH_CACHE.set(ckey, { at: Date.now(), result });
+      // Cache ONLY successful matches — never cache a null, so a miss is retried fresh next time and a
+      // stale "no match" can't mask a fix or a transient error.
+      if (result) {
+        articleCache.set(runKey, result);
+        if (!matchInjected) ARTICLE_MATCH_CACHE.set(ckey, { at: Date.now(), result });
+      }
       out[feed] = result;
     }));
     return out;
