@@ -16,6 +16,7 @@ export default function AutoOpenView() {
   const [to, setTo] = useState(today);
   const [tabs, setTabs] = useState(5);
   const [dwell, setDwell] = useState(8);
+  const [foreground, setForeground] = useState(false);   // watch tabs (front) vs background
 
   const [phase, setPhase] = useState('idle');   // idle | gathering | opening | done | error
   const [counts, setCounts] = useState(null);
@@ -38,6 +39,10 @@ export default function AutoOpenView() {
       const wins = batch.map((u) => { try { return window.open(u, '_blank'); } catch { return null; } });
       const justBlocked = wins.filter((w) => !w).length;
       blk += justBlocked; setBlocked(blk);
+      // Foreground = bring each tab to the front so you can watch it load; background = pull focus
+      // back to the dashboard so the tabs warm quietly behind it.
+      if (foreground) wins.forEach((w) => { try { w && w.focus(); } catch { /* */ } });
+      else { try { window.focus(); } catch { /* */ } }
       setOpened((x) => x + batch.length);
       await sleep(dwellMs);
       wins.forEach((w) => { try { w && w.close(); } catch { /* */ } });
@@ -96,6 +101,10 @@ export default function AutoOpenView() {
           <Field label="Seconds per tab">
             <input type="number" min={1} max={60} value={dwell} onChange={(e) => setDwell(e.target.value)} disabled={busy} style={{ ...INPUT, width: 110 }} />
           </Field>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, cursor: busy ? 'default' : 'pointer', paddingBottom: 8 }}>
+            <input type="checkbox" checked={foreground} onChange={(e) => setForeground(e.target.checked)} disabled={busy} />
+            Watch tabs (bring to front)
+          </label>
           {!busy
             ? <button className="btn primary" onClick={run}>Run</button>
             : <button className="btn" onClick={stop}>Stop</button>}

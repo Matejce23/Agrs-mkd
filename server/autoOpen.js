@@ -48,7 +48,7 @@ async function buildArticleMap(client, { from, to }) {
   for (let page = 1; page <= MAX_ARTICLE_PAGES; page++) {
     let json;
     try { json = await client.listArticles({ from, to, page, pageSize: 100 }); }
-    catch { break; }
+    catch (e) { if (process.env.AUTO_OPEN_DEBUG !== 'off') console.log('[auto-open] listArticles FAIL page=%d status=%s %s', page, e.status, String(e.message).slice(0, 140)); break; }
     const rows = (json && json.data) || [];
     for (const a of rows) if (a.agrsaid && a.articleUrl) map.set(a.agrsaid, a.articleUrl);
     const total = json?.pagination?.total;
@@ -65,11 +65,14 @@ async function buildArticleMap(client, { from, to }) {
  * @returns { urls: string[], counts: {...} }
  */
 export async function gatherWarmUrls(client, username, { from, to } = {}) {
+  const log = (...a) => { if (process.env.AUTO_OPEN_DEBUG !== 'off') console.log('[auto-open]', ...a); };
   const urls = new Set();
   const counts = { manual: 0, ai: 0, completed: 0, resolved: 0, unresolved: 0, total: 0 };
+  log(`gather user=${username} from=${from} to=${to}`);
 
   // 1) Manual articles captured at launch.
   const manual = getWarmArticles(username, { from, to });
+  log(`manual store entries in range = ${manual.length}`);
   for (const m of manual) {
     if (!m.articleUrl) continue;
     if (!urls.has(m.articleUrl)) counts.manual++;
@@ -79,21 +82,28 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
   // 2) Completed campaigns -> resolve landing URL.
   let logs = [];
   try { logs = await fetchCompletedCampaigns(client, { from, to }); }
-  catch (e) { const err = new Error(`campaign-logs failed: ${e.message}`); err.status = e.status || 502; throw err; }
+  catch (e) { log(`campaign-logs FAILED: status=${e.status} ${e.message}`); const err = new Error(`campaign-logs failed: ${e.message}`); err.status = e.status || 502; throw err; }
   counts.completed = logs.length;
+  log(`completed campaigns = ${logs.length}; sample campaignId=${logs[0]?.campaignId} fbId=${logs[0]?.facebookCampaignId} feed=${logs[0]?.feed}`);
 
   if (logs.length) {
-    const [articleMap] = await Promise.all([buildArticleMap(client, { from, to })]);
+    const articleMap = await buildArticleMap(client, { from, to });
+    log(`articles map size = ${articleMap.size}; sample agrsaids=${[...articleMap.keys()].slice(0, 3).join(', ')}`);
     const storeMap = new Map();   // agrsaid -> url, for OLD reused manual articles not in the date window
     for (const m of manual) if (m.agrsaid && m.articleUrl) storeMap.set(m.agrsaid, m.articleUrl);
 
+    let firstTplLogged = false;
     await pooled(logs, CLONE_POOL, async (c) => {
-      const cid = c.campaignId;
-      if (!cid) { counts.unresolved++; return; }
-      let agrsaid = '';
-      try { agrsaid = agrsaidOf(await client.getCloneTemplate(cid)); }
-      catch { counts.unresolved++; return; }
-      if (!agrsaid) { counts.unresolved++; return; }
+      // clone-template expects the FACEBOOK campaign id (the "120…" value), NOT the Skalio
+      // campaignId uuid ("…-494888"). Fall back to campaignId only if fbId is missing.
+      const cid = c.facebookCampaignId || c.campaignId;
+      if (!cid) { counts.unresolved++; log(`no campaign id on log row: ${JSON.stringify(c).slice(0, 160)}`); return; }
+      let tpl;
+      try { tpl = await client.getCloneTemplate(cid); }
+      catch (e) { counts.unresolved++; log(`clone-template FAIL cid=${cid} status=${e.status} ${String(e.message).slice(0, 140)}`); return; }
+      if (!firstTplLogged) { firstTplLogged = true; log(`clone-template OK cid=${cid} keys=${Object.keys(tpl || {}).join(',')} agrsaid=${agrsaidOf(tpl)} domain=${tpl?.domain || tpl?.data?.domain}`); }
+      const agrsaid = agrsaidOf(tpl);
+      if (!agrsaid) { counts.unresolved++; log(`no agrsaid in clone-template cid=${cid}`); return; }
       const url = articleMap.get(agrsaid) || storeMap.get(agrsaid);
       if (url) {
         counts.resolved++;
@@ -101,10 +111,12 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
         urls.add(url);
       } else {
         counts.unresolved++;
+        log(`agrsaid not in articles map: cid=${cid} agrsaid=${agrsaid}`);
       }
     });
   }
 
   counts.total = urls.size;
+  log(`done: ${JSON.stringify(counts)}`);
   return { urls: [...urls], counts };
 }
