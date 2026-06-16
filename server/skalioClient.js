@@ -20,11 +20,14 @@ const METRICS = [
 ];
 
 export class SkalioClient {
-  constructor({ token, publicToken, buyerCode, adAccountIds, readTokenPool }) {
+  constructor({ token, publicToken, buyerCode, adAccountIds, readTokenPool, articleToken }) {
     this.token = token;
     this.publicToken = publicToken || '';
     this.buyerCode = buyerCode;
     this.adAccountIds = adAccountIds || [];
+    // Shared OLD-API token (mat's) used ONLY for article search, so all buyers match against the
+    // same article library via the Old API (which matches far better than the public endpoint).
+    this.articleToken = articleToken || '';
     // Shared pool of public tokens — only for SHARED reads (Ad Spy, article search), to borrow
     // idle buyers' read budget. Launches + per-buyer reads (performance, clone) never use it.
     this.readTokenPool = Array.isArray(readTokenPool) ? readTokenPool : [];
@@ -55,12 +58,13 @@ export class SkalioClient {
   // category: 'read' (120/min) | 'write' (20/min) | 'ai' (3/min). We self-throttle
   // per the token's bucket BEFORE sending, and still honor a server 429 + Retry-After
   // as a safety net (waits the header delay and retries, up to a few times).
-  async #req(path, { method = 'GET', body, category = 'read' } = {}) {
-    await acquireRate(this.token, category);
+  async #req(path, { method = 'GET', body, category = 'read', token } = {}) {
+    const tok = token || this.token;   // `token` override lets article search use the shared (mat) token
+    await acquireRate(tok, category);
     for (let attempt = 0; ; attempt++) {
       const res = await fetch(`${BASE}${path}`, {
         method,
-        headers: this.headers(),
+        headers: { accept: 'application/json, text/plain, */*', authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
         body: body ? JSON.stringify(body) : undefined,
       });
       if (res.status === 429 && attempt < 5) {
@@ -358,17 +362,19 @@ export class SkalioClient {
   // ---- MANUAL ARTICLE LOOKUP ----
   // Search the approved-article pool for a feed. `language` is the long name
   // ("English"/"Spanish"). Returns trimmed rows (no heavy articleContent body).
-  // Articles ALWAYS use the documented public endpoint (GET /public/v1/articles, read bucket = 120/min).
-  // Never the Old API. `page` lets the caller fetch the whole article pool to match locally.
-  async searchArticles({ search, feed, language = 'English', status = 'approved', limit = 100, page = 1 }) {
-    if (!this.publicToken || this.publicToken.startsWith('PASTE_')) return [];
-    const LANG_CODE = { english: 'en', spanish: 'es', german: 'de', french: 'fr', italian: 'it', portuguese: 'pt', dutch: 'nl' };
-    const l = String(language || '').trim().toLowerCase();
-    const code = LANG_CODE[l] || (l.length === 2 ? l : '');
-    const qs = buildQuery({ ...(search ? { search: String(search).trim() } : {}), feed, status, ...(code ? { language: code } : {}), page, pageSize: Math.min(100, limit) });
-    const json = await this.#publicReq(`/public/v1/articles?${qs}`, { method: 'GET', category: 'read', timeoutMs: 30000, shared: true });
+  // Article search uses the OLD API (/api/rsoc/articles/getAll) — it matches far better than the public
+  // endpoint (~99% vs lots of misses) — and ALWAYS via the shared article token (mat's old-api token),
+  // so every buyer matches against the same canonical article library. Articles ONLY use this token.
+  async searchArticles({ search, feed, language = 'English', status = 'approved', limit = 10 }) {
+    const token = this.articleToken || this.token;
+    if (!token) return [];
+    const qs = buildQuery({
+      dates: '', nameSearch: '', search: (search || '').trim(), buyer: '', vertical: '', country: '',
+      status, feed, offset: 0, limit, sort: '', language, requestedFromDashboard: 'all',
+    });
+    const json = await this.#req(`/api/rsoc/articles/getAll?${qs}`, { token });
     return (json.data || []).map((a) => ({
-      articleId: a.agrsaid,
+      articleId: a.AGRSAID,        // AGRSAID — the id the launch payload needs (NOT the numeric id)
       headline: a.headline || a.name || '',
       mainKeyword: a.mainKeyword || '',
       feed: a.feed,
