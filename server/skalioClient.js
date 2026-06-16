@@ -368,6 +368,7 @@ export class SkalioClient {
     const code = LANG_CODE[l] || (l.length === 2 ? l : '');
     const qs = buildQuery({ ...(search ? { search: String(search).trim() } : {}), feed, status, ...(code ? { language: code } : {}), page: 1, pageSize: Math.min(100, limit) });
     const json = await this.#publicReq(`/public/v1/articles?${qs}`, { method: 'GET', category: 'read', timeoutMs: 30000 });
+    if (process.env.LOG_ARTICLE_SEARCH !== 'off') console.log('[article-api] /public/v1/articles?%s -> %d rows', qs, (json.data || []).length);
     return (json.data || []).map((a) => ({
       articleId: a.agrsaid,
       headline: a.headline || a.name || '',
