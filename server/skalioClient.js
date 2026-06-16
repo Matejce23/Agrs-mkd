@@ -383,7 +383,11 @@ export class SkalioClient {
       status, feed, offset: 0, limit, sort: '', language, requestedFromDashboard: 'all',
     });
     const json = await this.#req(`/api/rsoc/articles/getAll?${qs}`, { token });
-    if (process.env.LOG_ARTICLE_SEARCH !== 'off') console.log('[article-api] getAll?%s -> %d rows', qs, (json.data || []).length);
+    if (process.env.LOG_ARTICLE_SEARCH !== 'off') {
+      const r0 = (json.data || [])[0];
+      console.log('[article-api] getAll?%s -> %d rows', qs, (json.data || []).length);
+      if (r0) console.log('[article-api] sample row keys=%j | AGRSAID=%j mainKeyword=%j headline=%j name=%j', Object.keys(r0), r0.AGRSAID, r0.mainKeyword, r0.headline, r0.name);
+    }
     return (json.data || []).map((a) => ({
       articleId: a.AGRSAID,
       headline: a.headline || a.name || '',
