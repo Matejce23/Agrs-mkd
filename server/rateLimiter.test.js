@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { _Bucket, acquireRate, _resetBuckets } from './rateLimiter.js';
+import { _Bucket, acquireRate, peekRate, _resetBuckets, RATE_LIMITS } from './rateLimiter.js';
 
 test('bucket allows a burst up to capacity, then paces', async () => {
   const b = new _Bucket(3, 300);   // 3 per 300ms -> ~100ms per token after burst
@@ -35,5 +35,25 @@ test('acquireRate is keyed per (token, category) — independent buckets', async
 test('unknown category falls back to read limit (no crash)', async () => {
   _resetBuckets();
   await acquireRate('tok', 'bogus');   // should not throw
+  _resetBuckets();
+});
+
+test('peekRate reports available budget WITHOUT consuming; acquireRate consumes', async () => {
+  _resetBuckets();
+  const tok = 'tok-peek';
+  const cap = RATE_LIMITS.read;
+  assert.ok(Math.abs(peekRate(tok, 'read') - cap) < 1, 'fresh bucket starts ~full');
+  peekRate(tok, 'read'); peekRate(tok, 'read');                 // peeking must not consume
+  assert.ok(Math.abs(peekRate(tok, 'read') - cap) < 1, 'peek did not consume');
+  await acquireRate(tok, 'read');                               // acquiring consumes a slot
+  assert.ok(peekRate(tok, 'read') <= cap - 0.5, 'acquire consumed ~1 slot');
+  _resetBuckets();
+});
+
+test('idlest token = highest peek: a drained token reports less budget than a fresh one', async () => {
+  _resetBuckets();
+  const busy = 'tok-busy', fresh = 'tok-fresh';
+  for (let i = 0; i < 50; i++) await acquireRate(busy, 'read');   // drain `busy`
+  assert.ok(peekRate(fresh, 'read') > peekRate(busy, 'read'), 'fresh token is the idler pick');
   _resetBuckets();
 });

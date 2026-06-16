@@ -37,6 +37,20 @@ export function listUsers() {
   return load().map((u) => u.username);
 }
 
+// All valid public (skl_live_) tokens across buyers + env — the shared read pool. Ad Spy and article
+// search are the same data for every buyer here, so preview READS can borrow idle tokens' budget.
+// Deduped; only used for shared reads (never for launches or per-buyer reads like performance).
+export function getPublicTokenPool() {
+  const out = new Set();
+  for (const u of load()) {
+    const t = u.skalioPublicToken;
+    if (t && t.startsWith('skl_live_')) out.add(t);
+  }
+  const env = process.env.SKALIO_PUBLIC_TOKEN;
+  if (env && env.startsWith('skl_live_')) out.add(env);
+  return [...out];
+}
+
 // Safe to send to the client.
 function publicUser(u) {
   return { username: u.username, displayName: u.displayName || u.username, buyerCode: u.buyerCode };

@@ -42,6 +42,12 @@ class Bucket {
       await sleep(waitMs);
     }
   }
+
+  // Current available budget WITHOUT consuming a slot — the live "how idle is this token" signal.
+  peek() {
+    const now = Date.now();
+    return Math.min(this.capacity, this.tokens + (now - this.last) * this.ratePerMs);
+  }
 }
 
 const buckets = new Map();   // `${token}:${category}` -> Bucket
@@ -57,6 +63,11 @@ function bucketFor(token, category) {
 // Block until a slot is free for this token + category ('read' | 'write' | 'ai').
 export function acquireRate(token, category = 'read') {
   return bucketFor(token, category).acquire();
+}
+
+// Available budget for a token+category right now (no consume) — used to pick the idlest token.
+export function peekRate(token, category = 'read') {
+  return bucketFor(token, category).peek();
 }
 
 // Test helpers

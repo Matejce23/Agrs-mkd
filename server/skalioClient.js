@@ -3,7 +3,7 @@
 // Budgets in the Skalio API are in CENTS (1300 = $13, 500 = $5). This client converts:
 // reads return dollars; writes accept dollars and send cents.
 
-import { acquireRate } from './rateLimiter.js';
+import { acquireRate, peekRate } from './rateLimiter.js';
 
 const BASE = process.env.SKALIO_BASE_URL || 'https://skalio-487118111089.europe-west1.run.app';
 // Public API (separate base + skl_live_ token) — used ONLY to upload reference images
@@ -20,11 +20,28 @@ const METRICS = [
 ];
 
 export class SkalioClient {
-  constructor({ token, publicToken, buyerCode, adAccountIds }) {
+  constructor({ token, publicToken, buyerCode, adAccountIds, readTokenPool }) {
     this.token = token;
     this.publicToken = publicToken || '';
     this.buyerCode = buyerCode;
     this.adAccountIds = adAccountIds || [];
+    // Shared pool of public tokens — only for SHARED reads (Ad Spy, article search), to borrow
+    // idle buyers' read budget. Launches + per-buyer reads (performance, clone) never use it.
+    this.readTokenPool = Array.isArray(readTokenPool) ? readTokenPool : [];
+  }
+
+  // Pick the idlest token for a SHARED read: own token + pool, whichever has the most budget right
+  // now (own is always a candidate, so you never lose your own 120/min floor). TOKEN_POOL=off disables.
+  #pickReadToken() {
+    if (process.env.TOKEN_POOL === 'off' || !this.readTokenPool.length) return this.publicToken;
+    let best = this.publicToken;
+    let bestAvail = this.publicToken ? peekRate(this.publicToken, 'read') : -1;
+    for (const t of this.readTokenPool) {
+      if (!t || t === this.publicToken) continue;
+      const a = peekRate(t, 'read');
+      if (a > bestAvail) { bestAvail = a; best = t; }
+    }
+    return best || this.publicToken;
   }
 
   headers() {
@@ -158,7 +175,7 @@ export class SkalioClient {
   // who only have a New (public) API token (no old-api token => this.token is empty).
   async #publicAdsSpy(params) {
     const qs = buildQuery(params);
-    return this.#publicReq(`/public/v1/ads-spy/teasers?${qs}`, { method: 'GET', category: 'read', timeoutMs: 45000 });
+    return this.#publicReq(`/public/v1/ads-spy/teasers?${qs}`, { method: 'GET', category: 'read', timeoutMs: 45000, shared: true });
   }
 
   async adSpyFacets({ date, urlCategoryIds = 1 }) {
@@ -280,12 +297,15 @@ export class SkalioClient {
   }
 
   // ---- NEW (public) API helper + relaunch operations (all use the skl_live_ token) ----
-  async #publicReq(path, { method = 'POST', body, category = 'write', timeoutMs = 30000 } = {}) {
+  async #publicReq(path, { method = 'POST', body, category = 'write', timeoutMs = 30000, shared = false } = {}) {
     if (!this.publicToken || this.publicToken.startsWith('PASTE_')) {
       const e = new Error('No Skalio public (skl_live_) token configured — needed for the New (public) API.');
       e.status = 400; throw e;
     }
-    await acquireRate(this.publicToken, category);
+    // SHARED reads (Ad Spy / article search = same data for everyone) borrow the idlest pool token;
+    // everything else uses this buyer's own token.
+    const token = (shared && category === 'read') ? this.#pickReadToken() : this.publicToken;
+    await acquireRate(token, category);
     for (let attempt = 0; ; attempt++) {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), timeoutMs);   // never hang forever
@@ -293,7 +313,7 @@ export class SkalioClient {
       try {
         res = await fetch(`${PUBLIC_BASE}${path}`, {
           method,
-          headers: { authorization: `Bearer ${this.publicToken}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+          headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
           body: body ? JSON.stringify(body) : undefined,
           signal: ctrl.signal,
         });
@@ -346,7 +366,7 @@ export class SkalioClient {
     const l = String(language || '').trim().toLowerCase();
     const code = LANG_CODE[l] || (l.length === 2 ? l : '');
     const qs = buildQuery({ ...(search ? { search: String(search).trim() } : {}), feed, status, ...(code ? { language: code } : {}), page, pageSize: Math.min(100, limit) });
-    const json = await this.#publicReq(`/public/v1/articles?${qs}`, { method: 'GET', category: 'read', timeoutMs: 30000 });
+    const json = await this.#publicReq(`/public/v1/articles?${qs}`, { method: 'GET', category: 'read', timeoutMs: 30000, shared: true });
     return (json.data || []).map((a) => ({
       articleId: a.agrsaid,
       headline: a.headline || a.name || '',
