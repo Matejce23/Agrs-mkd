@@ -113,11 +113,10 @@ export async function collectTargets(client, params, ctx = {}) {
       }
       let result = null;
       try {
-        // Search with the first 3 significant words (drop stopwords + "guide"/"complete" noise) and
-        // just take the FIRST result the endpoint returns — no full-keyword re-ranking.
-        const NOISE = new Set(['guide', 'complete']);
-        const q = tokens(cleanedKw).filter((w) => !NOISE.has(w)).slice(0, 3).join(' ') || cleanedKw;
-        const results = await articleSearchFn({ search: q, feed, language: searchLang, limit: 10 });
+        // SAME call as our per-card manual search field: full keyword, public endpoint, limit 50. Take
+        // the FIRST result — no pickBestArticle re-ranking (it was rejecting matches the manual field
+        // clearly returns, which is why auto showed "No match" while manual found them).
+        const results = await articleSearchFn({ search: cleanedKw, feed, language: searchLang, limit: 50 });
         const a = (results || [])[0];
         result = a ? { articleId: a.articleId, articleName: a.headline } : null;
       } catch { /* leave null -> user can search manually */ }

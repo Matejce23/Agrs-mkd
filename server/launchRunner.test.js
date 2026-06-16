@@ -185,7 +185,7 @@ test('dedupe source key: item carries sourceKey = system keyword; launched set d
   assert.equal(r2.stats.skippedDuplicate, 1);
 });
 
-test('manual article: takes the FIRST search result per feed (3-word search, no re-ranking)', async () => {
+test('manual article: takes the FIRST search result per feed (full keyword, no re-ranking)', async () => {
   const folders = [{ main_keyword: 'Foldable Mobility Devices', count: 20 }];
   const adsByKeyword = { 'Foldable Mobility Devices': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')] };
   const seen = [];
@@ -202,19 +202,9 @@ test('manual article: takes the FIRST search result per feed (3-word search, no 
   const it = r.items[0];
   assert.deepEqual(it.articleByFeed.predicto, { articleId: 'P1', articleName: 'Predicto Foldable Mobility' });   // FIRST result
   assert.deepEqual(it.articleByFeed.mine, { articleId: 'M1', articleName: 'Mine Foldable Devices' });
-  // searched the first 3 significant words (stopwords dropped, lowercased) — not the full keyword
-  assert.ok(seen.every((s) => s.search === 'foldable mobility devices'));
+  // searched the full cleaned keyword (same as the manual field)
+  assert.ok(seen.every((s) => s.search === 'Foldable Mobility Devices'));
   assert.deepEqual(seen.map((s) => s.feed).sort(), ['mine', 'predicto']);
-});
-
-test('manual article: search drops "guide"/"complete" noise, keeps first 3 significant words', async () => {
-  const folders = [{ main_keyword: 'Police Impound Suvs Guide Complete', count: 20 }];
-  const adsByKeyword = { 'Police Impound Suvs Guide Complete': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')] };
-  const seen = [];
-  const searchArticles = async ({ search }) => { seen.push(search); return [{ articleId: 'A1', headline: 'H', mainKeyword: 'm' }]; };
-  await previewBatch(fakeClient({ folders, adsByKeyword }),
-    { quantity: 1, feeds: ['predicto'], articleMode: 'manual', language: 'EN' }, { scanImage: null, searchArticles });
-  assert.equal(seen[0], 'police impound suvs');   // "guide"/"complete" dropped, first 3 kept
 });
 
 test('ai article mode: no article search, articleByFeed null', async () => {

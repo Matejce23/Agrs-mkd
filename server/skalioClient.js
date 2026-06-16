@@ -359,17 +359,15 @@ export class SkalioClient {
   // ---- MANUAL ARTICLE LOOKUP ----
   // Search the approved-article pool for a feed. `language` is the long name
   // ("English"/"Spanish"). Returns trimmed rows (no heavy articleContent body).
-  // Article search: public endpoint (GET /public/v1/articles) on THIS buyer's OWN token. Fast — it
-  // bursts (unlike the Old API, which serializes per token) — and returns this buyer's own article
-  // library (= the shared one, since all buyers have the same articles). NOT pooled: own token only,
-  // so it can never land on another buyer's library.
-  async searchArticles({ search, feed, language = 'English', status = 'approved', limit = 10 }) {
+  // Article search: public endpoint (GET /public/v1/articles) on THIS buyer's OWN token — the SAME
+  // call our per-card manual search field uses (which finds articles fine). Own token only (not pooled).
+  async searchArticles({ search, feed, language = 'English', status = 'approved', limit = 50 }) {
     if (!this.publicToken || this.publicToken.startsWith('PASTE_')) return [];
     const LANG_CODE = { english: 'en', spanish: 'es', german: 'de', french: 'fr', italian: 'it', portuguese: 'pt', dutch: 'nl' };
     const l = String(language || '').trim().toLowerCase();
     const code = LANG_CODE[l] || (l.length === 2 ? l : '');
     const qs = buildQuery({ ...(search ? { search: String(search).trim() } : {}), feed, status, ...(code ? { language: code } : {}), page: 1, pageSize: Math.min(100, limit) });
-    const json = await this.#publicReq(`/public/v1/articles?${qs}`, { method: 'GET', category: 'read', timeoutMs: 30000 });   // own token (NOT shared)
+    const json = await this.#publicReq(`/public/v1/articles?${qs}`, { method: 'GET', category: 'read', timeoutMs: 30000 });
     return (json.data || []).map((a) => ({
       articleId: a.agrsaid,
       headline: a.headline || a.name || '',
