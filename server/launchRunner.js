@@ -113,12 +113,18 @@ export async function collectTargets(client, params, ctx = {}) {
       }
       let result = null;
       try {
-        // Search the FIRST 3 WORDS of the keyword (the full phrase finds nothing on the public search),
-        // public endpoint, limit 50, take the FIRST result — no re-ranking.
-        const q = cleanedKw.split(/\s+/).filter(Boolean).slice(0, 3).join(' ') || cleanedKw;
-        const results = await articleSearchFn({ search: q, feed, language: searchLang, limit: 50 });
-        const a = (results || [])[0];
-        result = a ? { articleId: a.articleId, articleName: a.headline } : null;
+        // The public `search` is an AND-match: the full keyword phrase usually matches NOTHING ("Remote
+        // Medical Scheduler" -> 0 rows). So use the DISTINCTIVE words (drop stopwords + generic noise)
+        // and BACK OFF 3 -> 2 -> 1 words until rows come back, then take the FIRST (most-specific) one.
+        const NOISE = new Set(['guide', 'complete', 'info']);
+        const sig = tokens(cleanedKw).filter((w) => !NOISE.has(w));
+        for (let n = Math.min(3, sig.length); n >= 1 && !result; n--) {
+          const q = sig.slice(0, n).join(' ');
+          if (!q) break;
+          const results = await articleSearchFn({ search: q, feed, language: searchLang, limit: 50 });
+          const a = (results || [])[0];
+          if (a) result = { articleId: a.articleId, articleName: a.headline };
+        }
       } catch { /* leave null -> user can search manually */ }
       // Cache ONLY successful matches — never cache a null, so a miss is retried fresh next time and a
       // stale "no match" can't mask a fix or a transient error.
