@@ -173,6 +173,18 @@ test('ad lookup uses the ORIGINAL keyword (trailing id/year); campaign keyword i
   assert.equal(r.items[0].images.length, 1);
 });
 
+test('dedupe source key: item carries sourceKey = system keyword; launched set dedupes by it', async () => {
+  const folders = [{ main_keyword: 'Police Impound Suvs', count: 40 }];
+  const adsByKeyword = { 'Police Impound Suvs': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')] };
+  const r1 = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 1, geoMode: 'competitor' }, { scanImage: null });
+  assert.equal(r1.items[0].sourceKey, r1.items[0].keyword);   // stable source key = the system-derived keyword
+  // a launched set holding that source key dedupes it — independent of any later edit to `keyword`
+  const r2 = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 1, geoMode: 'competitor' },
+    { scanImage: null, launched: new Set([r1.items[0].sourceKey.toLowerCase()]) });
+  assert.equal(r2.items.length, 0);
+  assert.equal(r2.stats.skippedDuplicate, 1);
+});
+
 test('manual article: auto-matches closest article per feed using cleaned keyword', async () => {
   const folders = [{ main_keyword: 'Foldable Mobility Devices', count: 20 }];
   const adsByKeyword = { 'Foldable Mobility Devices': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')] };
@@ -190,9 +202,9 @@ test('manual article: auto-matches closest article per feed using cleaned keywor
   const it = r.items[0];
   assert.deepEqual(it.articleByFeed.predicto, { articleId: 'P-best', articleName: 'Foldable Mobility Devices Guide' });
   assert.deepEqual(it.articleByFeed.mine, { articleId: 'M1', articleName: 'Mine Foldable Devices' });
-  // pool fetch pulls the whole feed (no per-keyword search); matching is then local
-  assert.ok(seen.every((s) => s.search === undefined));
-  assert.deepEqual([...new Set(seen.map((s) => s.feed))].sort(), ['mine', 'predicto']);
+  // searched the cleaned keyword (no padding) per feed
+  assert.ok(seen.every((s) => s.search === 'Foldable Mobility Devices'));
+  assert.deepEqual(seen.map((s) => s.feed).sort(), ['mine', 'predicto']);
 });
 
 test('ai article mode: no article search, articleByFeed null', async () => {
@@ -231,16 +243,8 @@ test('background preview: onPhase("articles") + onArticleTick fire during manual
     'Foldable Mobility Devices': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')],
     'Reliable Family Sedans': [mkAd('b1', 'x', 'https://g/2.jpg', 'US')],
   };
-  // Pool-fetch: matcher pulls the feed's article pool once (no per-keyword search), matches locally.
-  let poolCalls = 0;
-  const searchArticles = async ({ feed, search, page = 1 }) => {
-    poolCalls += 1;
-    assert.equal(search, undefined, 'pool fetch must NOT pass a per-keyword search');
-    return page > 1 ? [] : [
-      { articleId: `${feed}-fold`, headline: 'Foldable Mobility Devices Guide', mainKeyword: 'foldable mobility devices' },
-      { articleId: `${feed}-sedan`, headline: 'Reliable Family Sedans', mainKeyword: 'reliable family sedans' },
-    ];
-  };
+  // per-keyword server search: returns an article matching the searched keyword
+  const searchArticles = async ({ search, feed }) => [{ articleId: `${feed}-1`, headline: search, mainKeyword: String(search || '').toLowerCase() }];
   const phases = [];
   let lastTick = 0;
   const r = await previewBatch(fakeClient({ folders, adsByKeyword }),
@@ -248,8 +252,7 @@ test('background preview: onPhase("articles") + onArticleTick fire during manual
     { scanImage: null, searchArticles, onPhase: (p, total) => phases.push([p, total]), onArticleTick: (d) => { lastTick = d; } });
   assert.deepEqual(phases, [['articles', r.items.length]]);   // one phase switch carrying the item count
   assert.equal(lastTick, r.items.length);                      // ticked once per item
-  assert.ok(r.items[0].articleByFeed && r.items[0].articleByFeed.predicto);  // matched locally from the pool
-  assert.ok(poolCalls <= 2, 'fetched the pool a handful of times, not once per keyword');  // not N×M calls
+  assert.ok(r.items[0].articleByFeed && r.items[0].articleByFeed.predicto);  // matched via per-keyword search
 });
 
 test('geo template overrides competitor geo', async () => {

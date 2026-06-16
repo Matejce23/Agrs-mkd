@@ -53,12 +53,11 @@ function filtersFor(params) {
 
 // Build editable launch items: top-N keywords after compliance + dedupe filtering,
 // each with up to 3 distinct competitor images, geo, headline, text, category.
-// Cross-preview cache of each feed's article pool, so the big fetch (up to ARTICLE_POOL_PAGES×100
-// articles) happens ONCE per buyer/feed/language and is reused by later previews instead of re-pulling
-// it every time. TTL-bounded so newly-approved articles eventually show up.
-const ARTICLE_POOL_CACHE = new Map();   // `${buyer}:${feed}:${lang}` -> { at, articles }
-const ARTICLE_POOL_TTL_MS = Number(process.env.ARTICLE_POOL_TTL_MS) || 15 * 60 * 1000;
-export function _clearArticlePoolCache() { ARTICLE_POOL_CACHE.clear(); }   // test hook
+// Cross-preview cache of per-keyword article matches, so re-previewing the same keyword doesn't
+// re-hit the search API. Keyed by buyer+feed+language+keyword, TTL-bounded.
+const ARTICLE_MATCH_CACHE = new Map();   // `${buyer}:${feed}:${lang}:${normKw}` -> { at, result }
+const ARTICLE_MATCH_TTL_MS = Number(process.env.ARTICLE_MATCH_TTL_MS) || 15 * 60 * 1000;
+export function _clearArticleMatchCache() { ARTICLE_MATCH_CACHE.clear(); }   // test hook
 
 export async function collectTargets(client, params, ctx = {}) {
   const launched = ctx.launched instanceof Set ? ctx.launched : new Set();
@@ -68,7 +67,9 @@ export async function collectTargets(client, params, ctx = {}) {
   // are cheap: filtered BEFORE the per-folder ad fetch). High safety ceiling only guards a runaway.
   // Folders within a page are processed CONCURRENTLY to saturate the 120/min read burst.
   const MAX_PAGES = Math.max(1, Number(process.env.LAUNCH_MAX_PAGES) || 1000);
-  const SCAN_CONCURRENCY = Math.max(1, Number(process.env.SCAN_CONCURRENCY) || 12);
+  // High concurrency on purpose: the per-token rate limiter is the ONLY governor (120 reads/min,
+  // burst 120). We want enough workers in flight to drain that burst instantly, never our own cap.
+  const SCAN_CONCURRENCY = Math.max(1, Number(process.env.SCAN_CONCURRENCY) || 50);
   const maxImages = Math.max(1, Math.min(Number(params.maxImages) || 2, 3));   // default 2 per campaign
   const stats = { scanned: 0, avoidedCompliance: 0, skippedDuplicate: 0, noImage: 0, oneWord: 0, imageScanned: 0, imageFixed: 0, imageRejected: 0 };
   const items = [];
@@ -94,36 +95,32 @@ export async function collectTargets(client, params, ctx = {}) {
   const { searchLang } = languageParts(launchLanguage(params.language));
   const articleSearchFn = ('searchArticles' in ctx) ? ctx.searchArticles
     : (typeof client.searchArticles === 'function' ? (a) => client.searchArticles(a) : null);
-  // Article matching is the slow part for manual feeds. Instead of one search per (keyword × feed)
-  // — which hammers the 120/min read cap and takes minutes — fetch each feed's article POOL ONCE
-  // (a few reads), then match every keyword against it LOCALLY (instant). N×M API calls -> M×(≤pages).
-  const articlePool = new Map();   // feed -> articles[] (this preview)
-  const injectedArticles = ('searchArticles' in ctx);   // tests inject -> skip the cross-preview cache
-  async function ensureArticlePool(feed) {
-    if (articlePool.has(feed)) return articlePool.get(feed);
-    const ckey = `${(client && client.buyerCode) || ''}:${feed}:${searchLang}`;
-    const cached = injectedArticles ? null : ARTICLE_POOL_CACHE.get(ckey);
-    if (cached && (Date.now() - cached.at) < ARTICLE_POOL_TTL_MS) { articlePool.set(feed, cached.articles); return cached.articles; }
-    const POOL_PAGES = Math.max(1, Number(process.env.ARTICLE_POOL_PAGES) || 100);   // ×100 = up to 10,000 articles
-    const all = [];
-    try {
-      for (let page = 1; page <= POOL_PAGES; page++) {
-        const batch = await articleSearchFn({ feed, language: searchLang, limit: 100, page });
-        all.push(...(batch || []));
-        if (!batch || batch.length < 100) break;   // reached the last page
-      }
-    } catch { /* keep whatever we fetched */ }
-    if (!injectedArticles) ARTICLE_POOL_CACHE.set(ckey, { at: Date.now(), articles: all });
-    articlePool.set(feed, all);
-    return all;
-  }
-  // Local match against the pre-fetched pool (no API call) — same scorer as before.
-  function matchArticles(cleanedKw) {
+  // Per-keyword SERVER search: Skalio ranks by relevance over your FULL article pool, which gives far
+  // better matches than local scoring over a fetched slice. It's a READ (120/min) — so we parallelize
+  // across keywords (below) and cache results within the run AND cross-preview (TTL) to stay fast.
+  const articleCache = new Map();   // `${feed}::${normKw}` -> matched|null (within this run)
+  const matchInjected = ('searchArticles' in ctx);   // tests inject -> skip the cross-preview cache
+  async function matchArticles(cleanedKw) {
     const out = {};
-    for (const feed of manualFeeds) {
-      const best = pickBestArticle(cleanedKw, articlePool.get(feed) || []);
-      out[feed] = best ? { articleId: best.articleId, articleName: best.headline } : null;
-    }
+    const nk = normKeyword(cleanedKw);
+    await Promise.all(manualFeeds.map(async (feed) => {
+      const runKey = `${feed}::${nk}`;
+      if (articleCache.has(runKey)) { out[feed] = articleCache.get(runKey); return; }
+      const ckey = `${(client && client.buyerCode) || ''}:${feed}:${searchLang}:${nk}`;
+      if (!matchInjected) {
+        const cached = ARTICLE_MATCH_CACHE.get(ckey);
+        if (cached && (Date.now() - cached.at) < ARTICLE_MATCH_TTL_MS) { articleCache.set(runKey, cached.result); out[feed] = cached.result; return; }
+      }
+      let result = null;
+      try {
+        const results = await articleSearchFn({ search: cleanedKw, feed, language: searchLang, limit: 10 });
+        const best = pickBestArticle(cleanedKw, results);
+        result = best ? { articleId: best.articleId, articleName: best.headline } : null;
+      } catch { /* leave null -> user can search manually */ }
+      articleCache.set(runKey, result);
+      if (!matchInjected) ARTICLE_MATCH_CACHE.set(ckey, { at: Date.now(), result });
+      out[feed] = result;
+    }));
     return out;
   }
 
@@ -200,6 +197,10 @@ export async function collectTargets(client, params, ctx = {}) {
     if (items.length >= quantity) return;   // re-check after the awaits — another worker may have filled up
     items.push({
       keyword: kw,
+      // Stable dedupe identity = the SYSTEM-derived keyword (pre-edit). Editing `keyword` in the UI
+      // won't bypass dedupe, and the same Ad Spy topic with a different trailing id maps here too
+      // (cleaning strips the id). Recorded as launched + checked on the next scan.
+      sourceKey: kw,
       bannerHeadline: kw,   // text the AI creative renders on the image (creativeSettings.headline); editable per card
       competitors: folder.count,
       category,
@@ -219,20 +220,30 @@ export async function collectTargets(client, params, ctx = {}) {
     ctx.onProgress?.(items, stats);   // stream the new item to the background preview job
   }
 
-  // Scan pages until we have `quantity` items or Ad Spy is exhausted. Folders WITHIN a page run
-  // CONCURRENTLY (pool) so the per-folder ad fetches saturate the 120/min read burst.
-  let pagesScanned = 0, exhausted = false;
-  for (let page = 1; page <= MAX_PAGES && items.length < quantity && !exhausted; page++) {
-    let folders;
-    try { folders = await client.adSpyKeywordFolders({ ...f, page, limit: 50 }); }
-    catch { break; }
-    pagesScanned = page;
-    if (!folders || !folders.length) { exhausted = true; break; }
-    if (folders.length < 50) exhausted = true;   // short page = last page
+  // Scan pages until we have `quantity` items or Ad Spy is exhausted. Folders within a page run
+  // CONCURRENTLY, and we PREFETCH the next page WHILE processing the current one — so there's never
+  // an idle gap waiting on a page fetch and the per-folder ad reads stay pinned to the 120/min burst.
+  const fetchPage = async (page) => { try { return await client.adSpyKeywordFolders({ ...f, page, limit: 50 }); } catch { return null; } };
+  const runPage = async (folders) => {
     let idx = 0;
     const worker = async () => { while (idx < folders.length && items.length < quantity) await processFolder(folders[idx++]); };
     await Promise.all(Array.from({ length: Math.min(SCAN_CONCURRENCY, folders.length) }, worker));
-    ctx.onProgress?.(items, stats);   // refresh scanned/found after each page
+  };
+  let pagesScanned = 0, exhausted = false, page = 1;
+  let pending = fetchPage(1);   // current page's folders (a promise, already in flight)
+  while (true) {
+    const folders = await pending;
+    if (!folders || folders.length === 0) { exhausted = true; break; }   // Ad Spy ran out
+    pagesScanned = page;
+    const isLast = folders.length < 50;
+    // start the NEXT page fetch BEFORE processing the current page → fully overlapped, no gap
+    pending = (!isLast && page < MAX_PAGES) ? fetchPage(page + 1) : null;
+    await runPage(folders);
+    ctx.onProgress?.(items, stats);
+    if (items.length >= quantity) break;   // got enough (a dangling prefetch just resolves & is discarded)
+    if (isLast) { exhausted = true; break; }   // short page = last page in Ad Spy
+    if (page >= MAX_PAGES) break;               // safety ceiling (not true exhaustion)
+    page += 1;
   }
   if (items.length > quantity) items.length = quantity;   // trim any small concurrency overshoot
   stats.pagesScanned = pagesScanned;
@@ -246,15 +257,20 @@ export async function collectTargets(client, params, ctx = {}) {
     // show "Searching articles X/Y" instead of looking frozen. Article search is a READ (120/min
     // per token); the limiter paces it, so we can run a healthy pool to stay cap-bound, not latency-bound.
     ctx.onPhase?.('articles', items.length);
-    // The only API cost now: fetch each manual feed's pool once (in parallel). Then match locally.
-    await Promise.all(manualFeeds.map((feed) => ensureArticlePool(feed)));
-    let done = 0;
-    for (const it of items) {
-      it.articleByFeed = matchArticles(it._cleaned);   // synchronous local scoring
-      done += 1;
-      ctx.onArticleTick?.(done);
-      if (done % 10 === 0) ctx.onProgress?.(items, stats);   // stream fills in batches
-    }
+    // Match articles per keyword via server search, run CONCURRENTLY across keywords to saturate the
+    // 120/min read burst (same idea as the scan). Cache + dedupe keep repeats instant.
+    const POOL = Math.max(1, Number(process.env.ARTICLE_MATCH_CONCURRENCY) || 30);
+    let cursor = 0, done = 0;
+    const worker = async () => {
+      while (cursor < items.length) {
+        const it = items[cursor++];
+        try { it.articleByFeed = await matchArticles(it._cleaned); } catch { /* leave null */ }
+        done += 1;
+        ctx.onArticleTick?.(done);
+        if (done % 5 === 0) ctx.onProgress?.(items, stats);   // stream fills as they resolve
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(POOL, items.length) }, worker));
     ctx.onProgress?.(items, stats);
   }
   for (const it of items) delete it._cleaned;   // strip the temp matching key
@@ -388,7 +404,7 @@ export async function launchOne(client, item, ctx) {
   const campaignsLaunched = sent.reduce((s, x) => s + (x.res.ok ? x.feeds : 0), 0);
   const allOk = sent.length > 0 && sent.every((x) => x.res.ok);
   if (allOk) {
-    ctx.opts.onLaunched?.(item.keyword);
+    ctx.opts.onLaunched?.(item.sourceKey || item.keyword);
     const queued = sent.reduce((s, x) => s + (x.res.r?.data?.successful ?? 0), 0) || null;
     // Submitted via a Skalio gateway timeout (502/504) — created but not confirmed in the response.
     const unconfirmed = sent.some((x) => x.res.r?.unconfirmed) || undefined;

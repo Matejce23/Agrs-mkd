@@ -314,7 +314,7 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
 
     // Record dedupe UPFRONT so a refresh immediately shows different campaigns and a
     // second batch can't re-launch these. Failed/skipped ones are un-recorded as they go.
-    recordLaunchedKeywords(req.user.sub, items.map((x) => x.keyword));
+    recordLaunchedKeywords(req.user.sub, items.map((x) => x.sourceKey || x.keyword));   // dedupe by stable source key, not the editable keyword
 
     const username = req.user.sub;
     const ctx = {

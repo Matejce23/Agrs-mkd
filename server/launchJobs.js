@@ -101,7 +101,7 @@ async function worker(job) {
       job.failed += Math.max(0, failed - incFailed);
       if (launched > 0) { const c = res.category || 'none'; job.categoryCounts[c] = (job.categoryCounts[c] || 0) + 1; }
     }
-    if (!res.ok && job.hooks?.onFailed) { try { job.hooks.onFailed(item.keyword); } catch { /* */ } }
+    if (!res.ok && job.hooks?.onFailed) { try { job.hooks.onFailed(item.sourceKey || item.keyword); } catch { /* */ } }
   }
   job.active--;
   if (job.active === 0 && job.queue.length === 0) finish(job);

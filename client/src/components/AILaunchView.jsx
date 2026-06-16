@@ -229,7 +229,7 @@ export default function AILaunchView() {
   // Skip: record the keyword as a duplicate (so a refresh won't surface it again) and drop the card.
   function skipItem(i) {
     setItems((xs) => {
-      const kw = xs[i]?.keyword;
+      const kw = xs[i]?.sourceKey || xs[i]?.keyword;   // dedupe by the stable source key
       if (kw) skipKeyword(kw).catch(() => {});
       return xs.filter((_, j) => j !== i);
     });
