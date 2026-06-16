@@ -39,10 +39,12 @@ export default function AutoOpenView() {
       const wins = batch.map((u) => { try { return window.open(u, '_blank'); } catch { return null; } });
       const justBlocked = wins.filter((w) => !w).length;
       blk += justBlocked; setBlocked(blk);
-      // Foreground = bring each tab to the front so you can watch it load; background = pull focus
-      // back to the dashboard so the tabs warm quietly behind it.
-      if (foreground) wins.forEach((w) => { try { w && w.focus(); } catch { /* */ } });
-      else { try { window.focus(); } catch { /* */ } }
+      // Don't sit on each new tab: blur it so Chrome doesn't keep you focused on the article page.
+      wins.forEach((w) => { try { w && w.blur(); } catch { /* */ } });
+      // "Watch tabs" = you're watching from the dashboard: snap focus back to the dashboard so the
+      // tabs appear in the tab strip (visible, clickable) but Chrome never jumps you INTO each one.
+      // Unchecked = you're in another window (YouTube etc.): leave focus alone entirely.
+      if (foreground) { try { window.focus(); } catch { /* */ } }
       setOpened((x) => x + batch.length);
       await sleep(dwellMs);
       wins.forEach((w) => { try { w && w.close(); } catch { /* */ } });
@@ -103,7 +105,7 @@ export default function AutoOpenView() {
           </Field>
           <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, cursor: busy ? 'default' : 'pointer', paddingBottom: 8 }}>
             <input type="checkbox" checked={foreground} onChange={(e) => setForeground(e.target.checked)} disabled={busy} />
-            Watch tabs (bring to front)
+            Watch from dashboard (don't switch into each tab)
           </label>
           {!busy
             ? <button className="btn primary" onClick={run}>Run</button>
