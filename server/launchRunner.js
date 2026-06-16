@@ -113,11 +113,12 @@ export async function collectTargets(client, params, ctx = {}) {
       }
       let result = null;
       try {
-        // Old API (dashboard call) — searches the full keyword and matches ~99%. pickBestArticle ranks
-        // the candidates to pick the closest.
-        const results = await articleSearchFn({ search: cleanedKw, feed, language: searchLang, limit: 10 });
-        const best = pickBestArticle(cleanedKw, results);
-        result = best ? { articleId: best.articleId, articleName: best.headline } : null;
+        // Search the FIRST 3 WORDS of the keyword on the Old API (most articles start with those words),
+        // take the FIRST result. No ranking.
+        const q = cleanedKw.split(/\s+/).filter(Boolean).slice(0, 3).join(' ') || cleanedKw;
+        const results = (await articleSearchFn({ search: q, feed, language: searchLang, limit: 10 })) || [];
+        const a = results[0];
+        result = a ? { articleId: a.articleId, articleName: a.headline } : null;
       } catch { /* leave null -> user can search manually */ }
       // Cache ONLY successful matches — never cache a null, so a miss is retried fresh next time and a
       // stale "no match" can't mask a fix or a transient error.
