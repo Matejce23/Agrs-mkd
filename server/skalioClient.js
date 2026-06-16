@@ -20,14 +20,27 @@ const METRICS = [
 ];
 
 export class SkalioClient {
-  constructor({ token, publicToken, buyerCode, adAccountIds, readTokenPool }) {
+  constructor({ token, publicToken, buyerCode, adAccountIds, readTokenPool, articleTokenPool }) {
     this.token = token;
     this.publicToken = publicToken || '';
     this.buyerCode = buyerCode;
     this.adAccountIds = adAccountIds || [];
-    // Shared pool of public tokens — only for SHARED reads (Ad Spy), to borrow idle buyers' read
-    // budget. Launches, per-buyer reads (performance/clone), and ARTICLE search never use it.
+    // Shared pool of public tokens — only for SHARED reads (Ad Spy), to borrow idle buyers' read budget.
     this.readTokenPool = Array.isArray(readTokenPool) ? readTokenPool : [];
+    // Shared pool of OLD-API tokens — only for article search (Old API), to parallelize across buyers.
+    this.articleTokenPool = Array.isArray(articleTokenPool) ? articleTokenPool : [];
+  }
+
+  // Idlest OLD-API token for article search (least-loaded, like the read pool). ARTICLE_POOL=off disables.
+  #pickArticleToken() {
+    const pool = this.articleTokenPool;
+    if (process.env.ARTICLE_POOL === 'off' || !pool.length) return this.token || '';
+    let best = pool[0], bestAvail = peekRate(pool[0], 'read');
+    for (let i = 1; i < pool.length; i++) {
+      const a = peekRate(pool[i], 'read');
+      if (a > bestAvail) { bestAvail = a; best = pool[i]; }
+    }
+    return best;
   }
 
   // Pick the idlest token for a SHARED read: own token + pool, whichever has the most budget right
@@ -359,18 +372,20 @@ export class SkalioClient {
   // ---- MANUAL ARTICLE LOOKUP ----
   // Search the approved-article pool for a feed. `language` is the long name
   // ("English"/"Spanish"). Returns trimmed rows (no heavy articleContent body).
-  // Article search: public endpoint (GET /public/v1/articles) on THIS buyer's OWN token — the SAME
-  // call our per-card manual search field uses (which finds articles fine). Own token only (not pooled).
-  async searchArticles({ search, feed, language = 'English', status = 'approved', limit = 50 }) {
-    if (!this.publicToken || this.publicToken.startsWith('PASTE_')) return [];
-    const LANG_CODE = { english: 'en', spanish: 'es', german: 'de', french: 'fr', italian: 'it', portuguese: 'pt', dutch: 'nl' };
-    const l = String(language || '').trim().toLowerCase();
-    const code = LANG_CODE[l] || (l.length === 2 ? l : '');
-    const qs = buildQuery({ ...(search ? { search: String(search).trim() } : {}), feed, status, ...(code ? { language: code } : {}), page: 1, pageSize: Math.min(100, limit) });
-    const json = await this.#publicReq(`/public/v1/articles?${qs}`, { method: 'GET', category: 'read', timeoutMs: 30000 });
-    if (process.env.LOG_ARTICLE_SEARCH !== 'off') console.log('[article-api] /public/v1/articles?%s -> %d rows', qs, (json.data || []).length);
+  // Article search = the OLD API (/api/rsoc/articles/getAll), the same call the dashboard makes (~99%
+  // match; the public /articles endpoint couldn't match by keyword). Spread across the OLD-API token
+  // POOL (mat/tale/ap) for ~3× throughput. Articles ONLY use this pool.
+  async searchArticles({ search, feed, language = 'English', status = 'approved', limit = 10 }) {
+    const token = this.#pickArticleToken();
+    if (!token) return [];
+    const qs = buildQuery({
+      dates: '', nameSearch: '', search: (search || '').trim(), buyer: '', vertical: '', country: '',
+      status, feed, offset: 0, limit, sort: '', language, requestedFromDashboard: 'all',
+    });
+    const json = await this.#req(`/api/rsoc/articles/getAll?${qs}`, { token });
+    if (process.env.LOG_ARTICLE_SEARCH !== 'off') console.log('[article-api] getAll?%s -> %d rows', qs, (json.data || []).length);
     return (json.data || []).map((a) => ({
-      articleId: a.agrsaid,
+      articleId: a.AGRSAID,
       headline: a.headline || a.name || '',
       mainKeyword: a.mainKeyword || '',
       feed: a.feed,

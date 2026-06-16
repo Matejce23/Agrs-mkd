@@ -202,8 +202,8 @@ test('manual article: takes the FIRST search result per feed (full keyword, no r
   const it = r.items[0];
   assert.deepEqual(it.articleByFeed.predicto, { articleId: 'P1', articleName: 'Predicto Foldable Mobility' });   // FIRST result
   assert.deepEqual(it.articleByFeed.mine, { articleId: 'M1', articleName: 'Mine Foldable Devices' });
-  // searched the distinctive words (lowercased via tokens), starting at 3
-  assert.ok(seen.every((s) => s.search === 'foldable mobility devices'));
+  // searched the full cleaned keyword (Old API)
+  assert.ok(seen.every((s) => s.search === 'Foldable Mobility Devices'));
   assert.deepEqual(seen.map((s) => s.feed).sort(), ['mine', 'predicto']);
 });
 

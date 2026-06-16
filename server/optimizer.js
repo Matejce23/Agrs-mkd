@@ -2,7 +2,7 @@
 // Pure reads (computeSuggestions) and report formatting live here so there is
 // exactly one implementation of "what would the bot do".
 
-import { getUserByUsername, getPublicTokenPool } from './store.js';
+import { getUserByUsername, getPublicTokenPool, getOldApiTokenPool } from './store.js';
 import { getState } from './rulesStore.js';
 import { SkalioClient } from './skalioClient.js';
 import { evaluateCampaign } from './ruleEngine.js';
@@ -35,6 +35,7 @@ export function buildClient(username) {
     buyerCode: user.buyerCode,
     adAccountIds: user.adAccountIds,
     readTokenPool: getPublicTokenPool(),   // shared pool for preview reads (Ad Spy only)
+    articleTokenPool: getOldApiTokenPool(), // shared OLD-API pool for article search (mat/tale/ap)
   });
 }
 

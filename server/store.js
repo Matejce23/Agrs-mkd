@@ -40,6 +40,18 @@ export function listUsers() {
 // All valid public (skl_live_) tokens across buyers + env — the shared read pool. Ad Spy and article
 // search are the same data for every buyer here, so preview READS can borrow idle tokens' budget.
 // Deduped; only used for shared reads (never for launches or per-buyer reads like performance).
+// All valid OLD-API tokens (skalioToken JWTs) across users — the ARTICLE-search pool. All buyers share
+// the same article library, so article reads spread across these tokens for ~3× throughput (each token
+// is a separate serial lane on the Old API). Deduped. Used ONLY for article search.
+export function getOldApiTokenPool() {
+  const out = new Set();
+  for (const u of load()) {
+    const t = u.skalioToken;
+    if (t && !t.startsWith('PASTE_') && String(t).split('.').length === 3) out.add(t);   // looks like a JWT
+  }
+  return [...out];
+}
+
 export function getPublicTokenPool() {
   const out = new Set();
   for (const u of load()) {
