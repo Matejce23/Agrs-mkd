@@ -20,16 +20,13 @@ const METRICS = [
 ];
 
 export class SkalioClient {
-  constructor({ token, publicToken, buyerCode, adAccountIds, readTokenPool, articleToken }) {
+  constructor({ token, publicToken, buyerCode, adAccountIds, readTokenPool }) {
     this.token = token;
     this.publicToken = publicToken || '';
     this.buyerCode = buyerCode;
     this.adAccountIds = adAccountIds || [];
-    // Shared OLD-API token (mat's) used ONLY for article search, so all buyers match against the
-    // same article library via the Old API (which matches far better than the public endpoint).
-    this.articleToken = articleToken || '';
-    // Shared pool of public tokens — only for SHARED reads (Ad Spy, article search), to borrow
-    // idle buyers' read budget. Launches + per-buyer reads (performance, clone) never use it.
+    // Shared pool of public tokens — only for SHARED reads (Ad Spy), to borrow idle buyers' read
+    // budget. Launches, per-buyer reads (performance/clone), and ARTICLE search never use it.
     this.readTokenPool = Array.isArray(readTokenPool) ? readTokenPool : [];
   }
 
@@ -362,19 +359,19 @@ export class SkalioClient {
   // ---- MANUAL ARTICLE LOOKUP ----
   // Search the approved-article pool for a feed. `language` is the long name
   // ("English"/"Spanish"). Returns trimmed rows (no heavy articleContent body).
-  // Article search uses the OLD API (/api/rsoc/articles/getAll) — it matches far better than the public
-  // endpoint (~99% vs lots of misses) — and ALWAYS via the shared article token (mat's old-api token),
-  // so every buyer matches against the same canonical article library. Articles ONLY use this token.
+  // Article search: public endpoint (GET /public/v1/articles) on THIS buyer's OWN token. Fast — it
+  // bursts (unlike the Old API, which serializes per token) — and returns this buyer's own article
+  // library (= the shared one, since all buyers have the same articles). NOT pooled: own token only,
+  // so it can never land on another buyer's library.
   async searchArticles({ search, feed, language = 'English', status = 'approved', limit = 10 }) {
-    const token = this.articleToken || this.token;
-    if (!token) return [];
-    const qs = buildQuery({
-      dates: '', nameSearch: '', search: (search || '').trim(), buyer: '', vertical: '', country: '',
-      status, feed, offset: 0, limit, sort: '', language, requestedFromDashboard: 'all',
-    });
-    const json = await this.#req(`/api/rsoc/articles/getAll?${qs}`, { token });
+    if (!this.publicToken || this.publicToken.startsWith('PASTE_')) return [];
+    const LANG_CODE = { english: 'en', spanish: 'es', german: 'de', french: 'fr', italian: 'it', portuguese: 'pt', dutch: 'nl' };
+    const l = String(language || '').trim().toLowerCase();
+    const code = LANG_CODE[l] || (l.length === 2 ? l : '');
+    const qs = buildQuery({ ...(search ? { search: String(search).trim() } : {}), feed, status, ...(code ? { language: code } : {}), page: 1, pageSize: Math.min(100, limit) });
+    const json = await this.#publicReq(`/public/v1/articles?${qs}`, { method: 'GET', category: 'read', timeoutMs: 30000 });   // own token (NOT shared)
     return (json.data || []).map((a) => ({
-      articleId: a.AGRSAID,        // AGRSAID — the id the launch payload needs (NOT the numeric id)
+      articleId: a.agrsaid,
       headline: a.headline || a.name || '',
       mainKeyword: a.mainKeyword || '',
       feed: a.feed,

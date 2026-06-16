@@ -29,17 +29,12 @@ export function buildClient(username) {
   // build a public-only client (token:'') instead of throwing. Old-API calls on such a client
   // fail gracefully and callers degrade (empty presets, etc.) rather than erroring the dashboard.
   if (!hasOld && !hasNew) { const e = new Error('No Skalio token configured for this user'); e.status = 400; throw e; }
-  // Article search ALWAYS uses the shared buyer's OLD-API token (mat) so every buyer matches against
-  // the same article library via the Old API (matches far better than the public endpoint).
-  const sharedUser = process.env.SHARED_OLDAPI_USER || 'mat';
-  const articleToken = getUserByUsername(sharedUser)?.skalioToken || (hasOld ? user.skalioToken : '');
   return new SkalioClient({
     token: hasOld ? user.skalioToken : '',
     publicToken,
     buyerCode: user.buyerCode,
     adAccountIds: user.adAccountIds,
     readTokenPool: getPublicTokenPool(),   // shared pool for preview reads (Ad Spy only)
-    articleToken,                           // shared mat old-api token — article search only
   });
 }
 
