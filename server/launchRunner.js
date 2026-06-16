@@ -119,7 +119,10 @@ export async function collectTargets(client, params, ctx = {}) {
         const results = (await articleSearchFn({ search: q, feed, language: searchLang, limit: 10 })) || [];
         const a = results[0];
         result = a ? { articleId: a.articleId, articleName: a.headline } : null;
-      } catch { /* leave null -> user can search manually */ }
+      } catch (e) {
+        // The misses are almost certainly FAILED calls (429/401/timeout), not 0-row searches — log them.
+        if (process.env.LOG_ARTICLE_SEARCH !== 'off') console.log('[article-FAIL] kw=%j feed=%s status=%s: %s', cleanedKw, feed, e && e.status, e && e.message);
+      }
       // Cache ONLY successful matches — never cache a null, so a miss is retried fresh next time and a
       // stale "no match" can't mask a fix or a transient error.
       if (result) {
