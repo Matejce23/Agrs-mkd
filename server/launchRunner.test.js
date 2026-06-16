@@ -202,8 +202,8 @@ test('manual article: auto-matches closest article per feed using cleaned keywor
   const it = r.items[0];
   assert.deepEqual(it.articleByFeed.predicto, { articleId: 'P-best', articleName: 'Foldable Mobility Devices Guide' });
   assert.deepEqual(it.articleByFeed.mine, { articleId: 'M1', articleName: 'Mine Foldable Devices' });
-  // searched the cleaned keyword (no padding) per feed
-  assert.ok(seen.every((s) => s.search === 'Foldable Mobility Devices'));
+  // searched the 3 most significant words (stopwords dropped, lowercased) — not the full keyword
+  assert.ok(seen.every((s) => s.search === 'foldable mobility devices'));
   assert.deepEqual(seen.map((s) => s.feed).sort(), ['mine', 'predicto']);
 });
 

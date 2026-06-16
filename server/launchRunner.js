@@ -9,7 +9,7 @@ import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normaliz
 import { buildAdText } from './launchText.js';
 import { scanImage as realScanImage, visionConfigured } from './complianceVision.js';
 import { geoForKeyword, geoAIConfigured } from './geoAI.js';
-import { pickBestArticle, languageParts } from './articleMatch.js';
+import { pickBestArticle, languageParts, tokens } from './articleMatch.js';
 
 const LANG = { EN: 'English - en', ES: 'Spanish - es', DE: 'German - de', FR: 'French - fr', IT: 'Italian - it', PT: 'Portuguese - pt' };
 export const launchLanguage = (code) => LANG[(code || 'EN').toUpperCase()] || 'English - en';
@@ -113,8 +113,12 @@ export async function collectTargets(client, params, ctx = {}) {
       }
       let result = null;
       try {
-        const results = await articleSearchFn({ search: cleanedKw, feed, language: searchLang, limit: 10 });
-        const best = pickBestArticle(cleanedKw, results);
+        // Search with the 3 most SIGNIFICANT words (stopwords dropped), not the full padded keyword —
+        // the public `search` is too strict for a long phrase. Broad recall here, precise ranking below.
+        // limit 100 (max) because the endpoint sorts newest-first, not by relevance.
+        const q = tokens(cleanedKw).slice(0, 3).join(' ') || cleanedKw;
+        const results = await articleSearchFn({ search: q, feed, language: searchLang, limit: 100 });
+        const best = pickBestArticle(cleanedKw, results);   // rank candidates against the FULL keyword
         result = best ? { articleId: best.articleId, articleName: best.headline } : null;
       } catch { /* leave null -> user can search manually */ }
       articleCache.set(runKey, result);
