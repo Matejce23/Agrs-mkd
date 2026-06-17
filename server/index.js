@@ -18,7 +18,7 @@ import { runForUser, startScheduler } from './botRunner.js';
 import { previewBatch, launchLanguage, launchLanguageSet } from './launchRunner.js';
 import { enqueueLaunch, getActiveJob } from './launchJobs.js';
 import { DEFAULT_PRESET_DATA, DEFAULT_PRESET_ID, DEFAULT_FEEDS } from './launchConfig.js';
-import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL, GEO_TEMPLATES } from './launchClassify.js';
+import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL, GEO_TEMPLATES, classifyCategory } from './launchClassify.js';
 import { DEFAULT_AI_CREATIVE_INSTRUCTIONS } from './launchConfig.js';
 import { pingFacebook } from './skalioClient.js';
 
@@ -320,7 +320,9 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
 
     // Record dedupe UPFRONT so a refresh immediately shows different campaigns and a
     // second batch can't re-launch these. Failed/skipped ones are un-recorded as they go.
-    recordLaunchedKeywords(req.user.sub, items.map((x) => x.sourceKey || x.keyword));   // dedupe by stable source key, not the editable keyword
+    // CSV launches pass skipDedupe (the rows are deliberate, pre-reviewed) — don't touch dedupe.
+    const skipDedupe = !!body.skipDedupe;
+    if (!skipDedupe) recordLaunchedKeywords(req.user.sub, items.map((x) => x.sourceKey || x.keyword));   // dedupe by stable source key, not the editable keyword
 
     const username = req.user.sub;
     const ctx = {
@@ -347,7 +349,7 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
       languages: launchLanguageSet(body.language, body.extraLanguages),
     };
     const hooks = {
-      onFailed: (kw) => { try { removeLaunchedKeywords(username, [kw]); } catch { /* */ } },
+      onFailed: (kw) => { if (skipDedupe) return; try { removeLaunchedKeywords(username, [kw]); } catch { /* */ } },
       // Capture manual-article landing URLs as they launch (for Auto Open Articles warm-up).
       onWarmArticles: (list) => { try { recordWarmArticles(username, list); } catch { /* */ } },
       onDone: (job) => {
@@ -561,6 +563,56 @@ app.post('/api/auto-open/clear', requireAuth, (req, res) => {
   const b = req.body || {};
   const range = (b.from || b.to) ? { from: b.from, to: b.to } : {};
   res.json(clearWarmArticles(req.user.sub, range));
+});
+
+// ---- Launch from a CSV (no ad-spy scan) ----
+// Two modes:
+//   fresh    — rows are { keyword, headline } fresh main keywords -> AI-article items (articleMode ai).
+//   existing — rows are { keyword (exact article keyword), headline } -> resolve each to an EXISTING
+//              article in the chosen feed via the SAME manual-article search the preview uses, and
+//              attach it as a manual article. Returns loaded/notFound so the UI can show readiness.
+// Builds the SAME `items` shape the preview produces, so the unchanged /api/launch/run path launches them.
+const LANG_LONG = { EN: 'English', ES: 'Spanish', DE: 'German', FR: 'French', IT: 'Italian', PT: 'Portuguese' };
+app.post('/api/launch/csv/prepare', requireAuth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const mode = b.mode === 'existing' ? 'existing' : 'fresh';
+    const feed = b.feed;
+    const language = LANG_LONG[(b.language || 'EN').toUpperCase()] || (b.language || 'English');
+    const rows = (Array.isArray(b.rows) ? b.rows : []).map((r) => ({ keyword: String(r.keyword || '').trim(), headline: String(r.headline || '').trim() })).filter((r) => r.keyword);
+    if (!rows.length) return res.status(400).json({ error: 'No valid rows (need keyword;headline).' });
+    if (mode === 'existing' && !feed) return res.status(400).json({ error: 'Select which feed the articles belong to.' });
+
+    // Item shape mirrors a preview item (no images — creative comes from the chosen prompts).
+    const mkItem = (keyword, headline, extra = {}) => ({
+      keyword, sourceKey: keyword, bannerHeadline: headline || keyword,
+      category: classifyCategory(keyword),
+      competitors: 0, geo: [], images: [], fixCreatives: [], imageReview: [], imageCount: 0, fixedCount: 0,
+      headline: '', primaryText: '', adHeadline: '', adPrimaryText: '',
+      articleByFeed: null, articleModeByFeed: {}, ...extra,
+    });
+
+    if (mode === 'fresh') {
+      const items = rows.map((r) => mkItem(r.keyword, r.headline));
+      return res.json({ mode, items, total: items.length, loaded: items.length, notFound: [] });
+    }
+
+    // existing: resolve each keyword to an article in the feed (sequential — gentle on the old API).
+    const client = buildClient(req.user.sub);
+    const items = []; const notFound = [];
+    for (const r of rows) {
+      let art = null;
+      try {
+        const results = (await client.searchArticles({ search: r.keyword, feed, language, limit: 10 })) || [];
+        const exact = results.find((x) => (x.mainKeyword || '').trim().toLowerCase() === r.keyword.toLowerCase() || (x.headline || '').trim().toLowerCase() === r.keyword.toLowerCase());
+        const a = exact || results[0];
+        if (a) art = { articleId: a.articleId, articleName: a.headline, ...(a.articleUrl ? { articleUrl: a.articleUrl } : {}) };
+      } catch { /* treated as not found */ }
+      if (art && art.articleId) items.push(mkItem(r.keyword, r.headline, { articleByFeed: { [feed]: art }, articleModeByFeed: { [feed]: 'manual' } }));
+      else notFound.push(r.keyword);
+    }
+    return res.json({ mode, feed, items, total: rows.length, loaded: items.length, notFound });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
 });
 
 // Manual article search for the per-feed card fields. Full results (no tight limit)

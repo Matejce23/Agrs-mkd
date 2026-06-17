@@ -69,6 +69,8 @@ export function autoOpenRun({ from, to } = {}) { return req('/api/auto-open/run'
 export function autoOpenStatus() { return req('/api/auto-open/status'); }
 export function autoOpenClear({ from, to } = {}) { return req('/api/auto-open/clear', { method: 'POST', body: JSON.stringify({ from, to }) }); }
 
+export function csvPrepare({ mode, feed, language, rows }) { return req('/api/launch/csv/prepare', { method: 'POST', body: JSON.stringify({ mode, feed, language, rows }) }); }
+
 export function getAiInstructions() { return req('/api/launch/ai-instructions'); }
 export function saveAiInstructions(instructions) { return req('/api/launch/ai-instructions', { method: 'PUT', body: JSON.stringify({ instructions }) }); }
 

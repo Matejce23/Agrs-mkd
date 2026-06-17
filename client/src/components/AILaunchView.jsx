@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, getPreviewStatus, launchRun, getLaunchLog, getActiveJob, clearDedupe, skipKeyword, searchArticles, getAiInstructions, saveAiInstructions, getApiStatus } from '../api.js';
 import { countryName, GEO_TEMPLATE_LABELS } from '../countries.js';
 import PromptPicker from './PromptPicker.jsx';
+import CsvLaunchModal from './CsvLaunchModal.jsx';
 
 const FEED_LABEL = { predicto: 'Predicto', mine: 'Mine', tarzo: 'Tarzo', frontstory: 'FrontStory', mobitech: 'Mobitech', singular: 'Singular', tonic: 'Tonic' };
 
@@ -103,6 +104,7 @@ export default function AILaunchView() {
   const [creativePresets, setCreativePresets] = useState([]);
   const [chosenPrompts, setChosenPrompts] = useState([]);   // prompts-mode: selected Prompt-Library prompts
   const [promptPickerOpen, setPromptPickerOpen] = useState(false);
+  const [csvOpen, setCsvOpen] = useState(false);   // Launch-from-CSV modal
   // Custom Preset: per-feed bid strategy + budget + target ROAS (%). targetRoas is sent as a percent
   // and converted to a decimal server-side.
   const [customByFeed, setCustomByFeed] = useState({
@@ -293,6 +295,30 @@ export default function AILaunchView() {
       const r = await launchRun({ ...baseParams(), items, presetMode, presetId, creativeMode: p.creativeMode, creativePresetId: p.creativePresetId || undefined, concurrency: Number(p.concurrency) || undefined, customByFeed: p.presetSel === 'custom' ? customByFeed : undefined });
       setJob(r.job || { status: 'running', total: r.total, launched: 0, failed: 0, skipped: 0, processed: 0, remaining: r.total });
       setItems(null); setMeta(null); setResult(null); await loadLog();
+    } catch (e) { setErr(e.message); } finally { setBusy(''); }
+  }
+  // Launch the items prepared from a CSV — reuses the exact same run path + current launch settings
+  // (geo/language/preset/creative). Overrides feeds/articleMode per mode; dedupe off.
+  async function doCsvLaunch(csvItems, { mode, feed }) {
+    if (!csvItems?.length) return;
+    if (p.apiVersion !== 'v1') { setErr('CSV launch runs on the New Api — set API version to New Api.'); return; }
+    if (!(p.creativeMode === 'ai' && p.creativePresetId === 'prompts' && chosenPrompts.length)) {
+      setErr('CSV launch needs Creative = AI-generated + Choose prompts (pick at least one prompt).'); return;
+    }
+    const feeds = mode === 'existing' ? [feed] : p.feeds;
+    if (!feeds.length) { setErr('Select at least one feed.'); return; }
+    if (p.presetSel === 'custom' && p.apiVersion !== 'v1') { setErr('Custom Preset runs on the New Api.'); return; }
+    const articleModeByFeed = mode === 'existing' ? { [feed]: 'manual' } : {};
+    const presetMode = p.presetSel === 'auto' ? 'auto' : (p.presetSel === 'custom' ? 'custom' : 'static');
+    const presetId = (p.presetSel === 'auto' || p.presetSel === 'default' || p.presetSel === 'custom') ? undefined : p.presetSel;
+    setBusy('launch'); setErr('');
+    try {
+      const r = await launchRun({ ...baseParams(), items: csvItems, feeds, articleModeByFeed, presetMode, presetId,
+        creativeMode: p.creativeMode, creativePresetId: p.creativePresetId || undefined,
+        concurrency: Number(p.concurrency) || undefined, customByFeed: p.presetSel === 'custom' ? customByFeed : undefined,
+        skipDedupe: true });
+      setJob(r.job || { status: 'running', total: r.total, launched: 0, failed: 0, skipped: 0, processed: 0, remaining: r.total });
+      setCsvOpen(false); await loadLog();
     } catch (e) { setErr(e.message); } finally { setBusy(''); }
   }
   async function doClearDedupe() {
@@ -591,6 +617,7 @@ export default function AILaunchView() {
               ? (previewProg?.phase === 'articles' ? `Searching articles… ${previewProg.articlesDone}/${previewProg.articlesTotal}` : (previewProg ? `Scanning… ${previewProg.found}/${previewProg.total}` : 'Scanning…'))
               : 'Preview'}
           </button>
+          <button className="btn" onClick={() => setCsvOpen(true)} disabled={!!busy} title="Launch from a CSV of keywords/articles (no ad-spy scan)">Launch with CSV</button>
           {items && <button className="btn primary" onClick={doLaunch} disabled={!!busy || !items.length}>{busy === 'launch' ? 'Starting…' : (job?.status === 'running' ? `Add ${items.length} to batch` : `Launch all (${items.length})`)}</button>}
           {busy === 'preview' && previewProg && (
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
@@ -903,6 +930,13 @@ export default function AILaunchView() {
           initialSelectedIds={chosenPrompts.map((x) => x.id)}
           onClose={() => setPromptPickerOpen(false)}
           onDone={(chosen) => { setChosenPrompts(chosen); setPromptPickerOpen(false); }}
+        />
+      )}
+
+      {csvOpen && (
+        <CsvLaunchModal
+          feeds={p.feeds} langCount={1 + (p.extraLanguages?.length || 0)} language={p.language} busy={busy}
+          onClose={() => setCsvOpen(false)} onLaunch={doCsvLaunch}
         />
       )}
     </div>
