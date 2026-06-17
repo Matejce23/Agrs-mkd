@@ -13,7 +13,8 @@
 
 import { getWarmArticles } from './rulesStore.js';
 
-const CLONE_POOL = Math.max(1, Number(process.env.AUTO_OPEN_CLONE_CONCURRENCY) || 4);
+const CLONE_POOL = Math.max(1, Number(process.env.AUTO_OPEN_CLONE_CONCURRENCY) || 2);   // low: clone-template 504s under contention
+const CLONE_TIMEOUT_MS = Number(process.env.AUTO_OPEN_CLONE_TIMEOUT_MS) || 120000;       // give the slow endpoint room to respond
 const MAX_LOG_PAGES = 60;
 const MAX_ARTICLE_PAGES = 200;
 const MAX_PERF_PAGES = 80;
@@ -21,6 +22,39 @@ const PERF_PAGE_SIZE = 200;
 
 const pickPerfUrl = (r) => r.rsoc_link || r.article_link || r.rsoc_article_link || r.rsoc_redirect_link || r.rsoc_url || '';
 const agrsaidOf = (tpl) => (tpl && (tpl.agrsaid || (tpl.data && tpl.data.agrsaid))) || '';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// clone-template with a couple of retries — the endpoint 504s/timeouts under load (GET = safe to retry).
+async function cloneTemplate(client, id) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await client.getCloneTemplate(id, CLONE_TIMEOUT_MS); }
+    catch (e) {
+      const retriable = e.status === 429 || (e.status >= 500 && e.status < 600);
+      if (retriable && attempt < 2) { await sleep(2000 * (attempt + 1)); continue; }
+      throw e;
+    }
+  }
+}
+
+// agrsaid -> articleUrl: date-ranged map (fresh) -> manual store -> direct /articles?search=<agrsaid>
+// (covers OLDER reused articles not in the date window). Cached so shared agrsaids resolve once.
+async function resolveUrl(client, agrsaid, articleMap, storeMap, cache, log) {
+  if (!agrsaid) return '';
+  if (articleMap.has(agrsaid)) return articleMap.get(agrsaid);
+  if (storeMap.has(agrsaid)) return storeMap.get(agrsaid);
+  // Cache the in-flight PROMISE so concurrent campaigns that share an agrsaid only search once.
+  if (cache.has(agrsaid)) return cache.get(agrsaid);
+  const p = (async () => {
+    try {
+      const json = await client.listArticles({ search: agrsaid, pageSize: 10 });
+      const rows = (json && json.data) || [];
+      const hit = rows.find((a) => a.agrsaid === agrsaid) || (rows.length === 1 ? rows[0] : null);
+      return hit ? (hit.articleUrl || '') : '';
+    } catch (e) { log(`articles search FAIL agrsaid=${agrsaid} ${String(e.message).slice(0, 80)}`); return ''; }
+  })();
+  cache.set(agrsaid, p);
+  return p;
+}
 
 async function pooled(list, size, fn) {
   let cursor = 0;
@@ -99,10 +133,11 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
   // 1) Resolve via the performance report (batched).
   const perf = await fetchPerfLinks(client, { from, to }, log);
   log(`perf links = ${perf.size}`);
+  if (completed[0]) { const c0 = completed[0]; log(`sample completed: campaignId=${c0.campaignId} fbId=${c0.facebookCampaignId} | perf has uuid=${perf.has(String(c0.campaignId))} fb=${perf.has(String(c0.facebookCampaignId))}`); }
   const needFallback = [];
   for (const c of completed) {
-    const id = c.facebookCampaignId || c.campaignId;
-    const url = id ? perf.get(String(id)) : '';
+    // performance keys rows by the SKALIO campaign uuid; try that first, then the fb id.
+    const url = perf.get(String(c.campaignId)) || perf.get(String(c.facebookCampaignId)) || '';
     if (url) { if (!urls.has(url)) counts.perf++; urls.add(url); }
     else needFallback.push(c);
   }
@@ -113,16 +148,17 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
     const articleMap = await buildArticleMap(client, { from, to }, log);
     const storeMap = new Map();
     for (const m of getWarmArticles(username, { from, to })) if (m.agrsaid && m.articleUrl) storeMap.set(m.agrsaid, m.articleUrl);
+    const urlCache = new Map();   // agrsaid -> url (shared agrsaids resolve once)
     await pooled(needFallback, CLONE_POOL, async (c) => {
       const fbId = c.facebookCampaignId;   // clone-template needs the fb id ("120…")
       if (!fbId) { counts.unresolved++; return; }
       let tpl;
-      try { tpl = await client.getCloneTemplate(fbId); }
+      try { tpl = await cloneTemplate(client, fbId); }
       catch (e) { counts.unresolved++; log(`clone-template FAIL cid=${fbId} status=${e.status}`); return; }
       const agrsaid = agrsaidOf(tpl);
-      const url = agrsaid ? (articleMap.get(agrsaid) || storeMap.get(agrsaid)) : '';
+      const url = await resolveUrl(client, agrsaid, articleMap, storeMap, urlCache, log);
       if (url) { if (!urls.has(url)) counts.template++; urls.add(url); }
-      else counts.unresolved++;
+      else { counts.unresolved++; log(`no article for agrsaid=${agrsaid} cid=${fbId}`); }
     });
   }
 

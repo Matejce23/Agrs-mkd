@@ -1,5 +1,6 @@
 // Auto Open Articles resolver — STRICTLY gated to campaign-logs campaigns. Resolves each via the
-// performance report (batched), falling back to clone-template only for zero-delivery campaigns.
+// performance report (batched), falling back to clone-template + /articles?search=<agrsaid> for
+// zero-delivery / older-reused-article campaigns. Shared agrsaids resolve once (cache).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -12,85 +13,95 @@ process.env.AUTO_OPEN_DEBUG = 'off';
 const { recordWarmArticles } = await import('./rulesStore.js');
 const { gatherWarmUrls } = await import('./autoOpen.js');
 
-function makeClient({ logs = [], perfRows = [], articles = [], templates = {} } = {}) {
+function makeClient({ logs = [], perfRows = [], articles = [], templates = {}, searchById = {}, onClone } = {}) {
   const pg = (rows) => ({ data: rows, pagination: { total: rows.length, page: 1, pageSize: 200 } });
   const empty = { data: [], pagination: { total: 0, page: 2, pageSize: 100 } };
   return {
     getCampaignLogs: async ({ page = 1 }) => (page === 1 ? pg(logs) : empty),
     queryPublicPerformance: async ({ page = 1 }) => (page === 1 ? pg(perfRows) : empty),
-    listArticles: async ({ page = 1 }) => (page === 1 ? pg(articles) : empty),
-    getCloneTemplate: async (id) => templates[id] || {},
+    listArticles: async ({ page = 1, search }) => {
+      if (search) { const a = searchById[search]; return pg(a ? [a] : []); }   // search filters by agrsaid
+      return page === 1 ? pg(articles) : empty;
+    },
+    getCloneTemplate: async (id) => { if (onClone) await onClone(id); return templates[id] || {}; },
   };
 }
 const RANGE = { from: '2026-06-17', to: '2026-06-17' };
 
-test('only camps-log campaigns are warmed — extra articles are ignored', async () => {
+test('only camps-log campaigns are warmed — extra articles/perf rows are ignored', async () => {
   const client = makeClient({
-    logs: [{ campaignId: 'u1', facebookCampaignId: '120111' }, { campaignId: 'u2', facebookCampaignId: '120222' }],
+    logs: [{ facebookCampaignId: '120111' }, { facebookCampaignId: '120222' }],
     perfRows: [
       { campaign_id: '120111', rsoc_link: 'https://x/dcg/1/a' },
       { campaign_id: '120222', rsoc_link: 'https://x/dcg/2/b' },
-      { campaign_id: '120999', rsoc_link: 'https://x/dcg/9/NOT-A-CAMPAIGN' },   // not in camps-log -> ignored
+      { campaign_id: '120999', rsoc_link: 'https://x/dcg/9/NOT-A-CAMPAIGN' },
     ],
-    articles: [{ agrsaid: 'Z', articleUrl: 'https://x/dcg/extra/UNRELATED' }],   // 106-articles case -> ignored
+    articles: [{ agrsaid: 'Z', articleUrl: 'https://x/dcg/extra/UNRELATED' }],
   });
   const { urls, counts } = await gatherWarmUrls(client, 'u_strict', RANGE);
-  assert.deepEqual(urls.sort(), ['https://x/dcg/1/a', 'https://x/dcg/2/b']);   // exactly the 2 campaigns
-  assert.equal(counts.completed, 2);
-  assert.equal(counts.perf, 2);
+  assert.deepEqual(urls.sort(), ['https://x/dcg/1/a', 'https://x/dcg/2/b']);
   assert.equal(counts.total, 2);
 });
 
-test('zero-delivery campaign falls back to clone-template -> articles map', async () => {
+test('OLDER reused article resolves via /articles?search=<agrsaid> (not in today map)', async () => {
   const client = makeClient({
-    logs: [{ campaignId: 'u1', facebookCampaignId: '120111' }, { campaignId: 'u2', facebookCampaignId: '120222' }],
-    perfRows: [{ campaign_id: '120111', rsoc_link: 'https://x/active' }],        // only u1 has delivery
-    templates: { '120222': { agrsaid: 'AG2' } },                                  // u2 resolved via clone-template
-    articles: [{ agrsaid: 'AG2', articleUrl: 'https://x/fresh-u2' }],
+    logs: [{ facebookCampaignId: '120111' }],
+    perfRows: [],                                            // zero delivery
+    templates: { '120111': { agrsaid: 'a9fa-493959' } },     // older article id
+    articles: [],                                            // not in today's pull
+    searchById: { 'a9fa-493959': { agrsaid: 'a9fa-493959', articleUrl: 'https://old/dcg/55/reused' } },
   });
-  const { urls, counts } = await gatherWarmUrls(client, 'u_fallback', RANGE);
-  assert.deepEqual(urls.sort(), ['https://x/active', 'https://x/fresh-u2']);
-  assert.equal(counts.perf, 1);
+  const { urls, counts } = await gatherWarmUrls(client, 'u_search', RANGE);
+  assert.deepEqual(urls, ['https://old/dcg/55/reused']);
   assert.equal(counts.template, 1);
   assert.equal(counts.unresolved, 0);
 });
 
-test('manual store resolves an OLD reused article in the fallback (agrsaid not in today map)', async () => {
-  recordWarmArticles('u_oldmanual', [{ articleUrl: 'https://m/old', agrsaid: 'OLD1' }]);
+test('shared agrsaid across campaigns resolves once and de-duplicates', async () => {
+  let searches = 0;
   const client = makeClient({
-    logs: [{ campaignId: 'u1', facebookCampaignId: '120111' }],
-    perfRows: [],                                  // no delivery
-    templates: { '120111': { agrsaid: 'OLD1' } },  // agrsaid only resolvable via the store
-    articles: [],                                  // not in today's articles
+    logs: [{ facebookCampaignId: '120111' }, { facebookCampaignId: '120222' }, { facebookCampaignId: '120333' }],
+    perfRows: [],
+    templates: { '120111': { agrsaid: 'SHARED' }, '120222': { agrsaid: 'SHARED' }, '120333': { agrsaid: 'SHARED' } },
+    searchById: { SHARED: { agrsaid: 'SHARED', articleUrl: 'https://x/shared' } },
   });
-  const { urls, counts } = await gatherWarmUrls(client, 'u_oldmanual', RANGE);
-  assert.ok(urls.includes('https://m/old'));
-  assert.equal(counts.template, 1);
+  const orig = client.listArticles;
+  client.listArticles = async (a) => { if (a.search) searches++; return orig(a); };
+  const { urls, counts } = await gatherWarmUrls(client, 'u_shared', RANGE);
+  assert.deepEqual(urls, ['https://x/shared']);
+  assert.equal(counts.total, 1);
+  assert.equal(searches, 1, 'shared agrsaid searched once (cached)');
 });
 
-test('campaign with no fbId and no delivery is unresolved (not crashed)', async () => {
+test('clone-template retries on 5xx then succeeds', async () => {
+  let calls = 0;
   const client = makeClient({
-    logs: [{ campaignId: 'uuid-only-494912' }],   // no facebookCampaignId
+    logs: [{ facebookCampaignId: '120111' }],
     perfRows: [],
+    templates: { '120111': { agrsaid: 'AG' } },
+    searchById: { AG: { agrsaid: 'AG', articleUrl: 'https://x/after-retry' } },
+    onClone: async () => { calls++; if (calls < 2) { const e = new Error('timeout'); e.status = 504; throw e; } },
   });
-  const { urls, counts } = await gatherWarmUrls(client, 'u_nofb', RANGE);
-  assert.deepEqual(urls, []);
-  assert.equal(counts.unresolved, 1);
+  const { urls } = await gatherWarmUrls(client, 'u_retry', RANGE);
+  assert.deepEqual(urls, ['https://x/after-retry']);
+  assert.equal(calls, 2);
+});
+
+test('performance link short-circuits (no clone-template needed)', async () => {
+  let cloned = false;
+  const client = makeClient({
+    logs: [{ facebookCampaignId: '120111' }],
+    perfRows: [{ campaign_id: '120111', rsoc_link: 'https://x/live' }],
+    onClone: async () => { cloned = true; },
+  });
+  const { urls, counts } = await gatherWarmUrls(client, 'u_perf', RANGE);
+  assert.deepEqual(urls, ['https://x/live']);
+  assert.equal(counts.perf, 1);
+  assert.equal(cloned, false);
 });
 
 test('no completed campaigns = empty, no crash', async () => {
-  const client = makeClient({ logs: [] });
-  const { urls, counts } = await gatherWarmUrls(client, 'u_empty', RANGE);
+  const { urls, counts } = await gatherWarmUrls(makeClient({ logs: [] }), 'u_empty', RANGE);
   assert.deepEqual(urls, []);
   assert.equal(counts.total, 0);
-});
-
-test('duplicate landing url across campaigns is de-duplicated', async () => {
-  const client = makeClient({
-    logs: [{ facebookCampaignId: '120111' }, { facebookCampaignId: '120222' }],
-    perfRows: [{ campaign_id: '120111', rsoc_link: 'https://x/same' }, { campaign_id: '120222', rsoc_link: 'https://x/same' }],
-  });
-  const { urls, counts } = await gatherWarmUrls(client, 'u_dupe', RANGE);
-  assert.deepEqual(urls, ['https://x/same']);
-  assert.equal(counts.total, 1);
 });

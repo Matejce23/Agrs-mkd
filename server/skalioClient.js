@@ -364,7 +364,7 @@ export class SkalioClient {
   duplicatePublicCampaign(id, body) { return this.#publicReq(`/public/v1/campaigns/${id}/duplicate`, { method: 'POST', body, timeoutMs: 150000 }); }
   // Clone-template: returns the campaign's data shaped as a POST /campaigns body (so we can edit
   // bid/budget and re-create it with the bid strategy set AT creation — no post-create PATCH).
-  getCloneTemplate(id) { return this.#publicReq(`/public/v1/campaigns/${id}/clone-template`, { method: 'GET', category: 'read', timeoutMs: 45000 }); }
+  getCloneTemplate(id, timeoutMs = 45000) { return this.#publicReq(`/public/v1/campaigns/${id}/clone-template`, { method: 'GET', category: 'read', timeoutMs }); }
 
   // ---- AUTO OPEN ARTICLES (new public API) ----
   // Campaign creation logs (one row per launch process). status: STARTED|IN_PROGRESS|COMPLETED|FAILED.
