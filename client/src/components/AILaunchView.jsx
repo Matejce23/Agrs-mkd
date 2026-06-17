@@ -450,38 +450,7 @@ export default function AILaunchView() {
               <option value="custom">Custom Preset</option>
               <option value="default">Default ($5 No Special)</option>
               {presets.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
-            </select>
-            {p.presetSel === 'custom' && (
-              <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {p.apiVersion !== 'v1' && <div style={{ fontSize: 11.5, color: 'var(--danger)' }}>Custom Preset runs on New Api only — set API version to New Api.</div>}
-                {(p.feeds || []).map((f) => {
-                  const c = customByFeed[f] || { bidStrategy: 'lowest_cost', dailyBudget: 1, targetRoas: 100 };
-                  const upd = (patch) => setCustomByFeed((x) => ({ ...x, [f]: { ...c, ...patch } }));
-                  return (
-                    <div key={f} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10 }}>
-                      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 7 }}>{FEED_LABEL[f] || f} — Custom Preset</div>
-                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                        <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>Bid strategy
-                          <select style={{ ...sel, width: 150 }} value={c.bidStrategy} onChange={(e) => upd({ bidStrategy: e.target.value })}>
-                            <option value="lowest_cost">Lowest Cost</option>
-                            <option value="min_roas">Target ROAS</option>
-                          </select>
-                        </label>
-                        <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>Daily budget ($)
-                          <input style={{ ...inp, width: 90 }} type="number" min="1" value={c.dailyBudget} onChange={(e) => upd({ dailyBudget: e.target.value })} />
-                        </label>
-                        {c.bidStrategy === 'min_roas' && (
-                          <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>Target ROAS (%)
-                            <input style={{ ...inp, width: 90 }} type="number" min="1" value={c.targetRoas} onChange={(e) => upd({ targetRoas: e.target.value })} />
-                          </label>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+            </select></div>
           <div style={field}><label style={lbl}>Creative</label>
             <select style={sel} value={p.creativeMode} onChange={(e) => set('creativeMode', e.target.value)}><option value="manual">Competitor image (1:1)</option><option value="ai">AI-generated</option></select></div>
           <div style={field}><label style={lbl}>Aspect ratio (AI image)</label>
@@ -573,6 +542,41 @@ export default function AILaunchView() {
             </div>
           )}
         </div>
+
+        {p.presetSel === 'custom' && (
+          <div style={{ marginTop: 12, padding: 12, border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface)' }}>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Custom Preset — per feed</div>
+            {p.apiVersion !== 'v1' && <div style={{ fontSize: 11.5, color: 'var(--danger)', marginBottom: 8 }}>Custom Preset runs on New Api only — set API version to New Api.</div>}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+              {(p.feeds || []).map((f) => {
+                const c = customByFeed[f] || { bidStrategy: 'lowest_cost', dailyBudget: 1, targetRoas: 100 };
+                const upd = (patch) => setCustomByFeed((x) => ({ ...x, [f]: { ...c, ...patch } }));
+                return (
+                  <div key={f} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, minWidth: 220 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 7 }}>{FEED_LABEL[f] || f}</div>
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>Bid strategy
+                        <select style={{ ...sel, width: 150 }} value={c.bidStrategy} onChange={(e) => upd({ bidStrategy: e.target.value })}>
+                          <option value="lowest_cost">Lowest Cost</option>
+                          <option value="min_roas">Target ROAS</option>
+                        </select>
+                      </label>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>Daily budget ($)
+                        <input style={{ ...inp, width: 90 }} type="number" min="1" value={c.dailyBudget} onChange={(e) => upd({ dailyBudget: e.target.value })} />
+                      </label>
+                      {c.bidStrategy === 'min_roas' && (
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>Target ROAS (%)
+                          <input style={{ ...inp, width: 90 }} type="number" min="1" value={c.targetRoas} onChange={(e) => upd({ targetRoas: e.target.value })} />
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {opts.presetCoverage && p.presetSel === 'auto' && (
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
             Auto-tROAS presets: {['none', 'credit', 'employment', 'housing'].map((c) => `${CAT[c][0]} ${opts.presetCoverage[c] ? '✓' : '✗'}`).join('  ·  ')}
