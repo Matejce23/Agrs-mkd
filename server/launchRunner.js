@@ -324,9 +324,12 @@ export async function previewBatch(client, params, opts = {}) {
  */
 export async function launchOne(client, item, ctx) {
   const cat = item.category || 'none';
-  const preset = ctx.presetFor[cat];
+  // Custom Preset (New API only): no saved preset — the per-feed config + hardcoded fields drive the
+  // payload, so skip the category-preset lookup/guard entirely.
+  const customPreset = !!ctx.opts.customPreset && ctx.opts.apiVersion === 'v1';
+  const preset = customPreset ? null : ctx.presetFor[cat];
   // ban-safety: never launch a special-category keyword under the wrong preset
-  if (!preset) return { keyword: item.keyword, category: cat, ok: false, skipped: `no ${CATEGORY_LABEL[cat]} preset configured` };
+  if (!customPreset && !preset) return { keyword: item.keyword, category: cat, ok: false, skipped: `no ${CATEGORY_LABEL[cat]} preset configured` };
   // re-derive text from the final (possibly user-edited) keyword + category
   const { primaryText, headline } = buildAdText(item.keyword, cat);
   // headlines/primaryTexts come from the competitor ad-spy copy when available
@@ -348,7 +351,8 @@ export async function launchOne(client, item, ctx) {
   const baseOpts = {
     buyer: ctx.opts.buyer, language: ctx.language, notes: ctx.opts.notes,
     keywordProvider: ctx.opts.keywordProvider, textTemplate: ctx.opts.textTemplate,
-    presetId: preset.presetId, presetData: preset.presetData,
+    presetId: preset?.presetId, presetData: preset?.presetData,
+    customPreset, customByFeed: ctx.opts.customByFeed, category: cat,   // Custom Preset: no-preset config + per-card category
     creativeMode: ctx.opts.creativeMode || 'manual', creatives: ctx.opts.creatives || [],
     creativePreset: ctx.opts.creativePreset, creativeInstructions: ctx.opts.creativeInstructions, introText: ctx.opts.introText,
     creativePrompts: ctx.opts.creativePrompts,   // prompts-mode: chosen prompt instructions (one creative each)
@@ -367,9 +371,11 @@ export async function launchOne(client, item, ctx) {
   const apiVersion = ctx.opts.apiVersion === 'v1' ? 'v1' : 'v2';
   // The public API takes a single article.id, so a multi-feed MANUAL group must become one
   // call per feed (each feed has its own article). AI groups stay multi-feed (feed array OK).
+  // Manual articles split per feed (single article.id per call); Custom Preset also splits per feed
+  // so each feed gets its OWN pixel + bid/budget config.
   if (apiVersion === 'v1') {
-    groups = groups.flatMap((g) => (g.articleMode === 'manual' && g.feeds.length > 1)
-      ? g.feeds.map((f) => ({ articleMode: 'manual', feeds: [f] }))
+    groups = groups.flatMap((g) => (((g.articleMode === 'manual') || customPreset) && g.feeds.length > 1)
+      ? g.feeds.map((f) => ({ articleMode: g.articleMode, feeds: [f] }))
       : [g]);
   }
   // NEVER auto-retry New (public) API creates: ai-campaigns queues a non-idempotent pipeline,

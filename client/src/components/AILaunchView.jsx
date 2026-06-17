@@ -103,6 +103,13 @@ export default function AILaunchView() {
   const [creativePresets, setCreativePresets] = useState([]);
   const [chosenPrompts, setChosenPrompts] = useState([]);   // prompts-mode: selected Prompt-Library prompts
   const [promptPickerOpen, setPromptPickerOpen] = useState(false);
+  // Custom Preset: per-feed bid strategy + budget + target ROAS (%). targetRoas is sent as a percent
+  // and converted to a decimal server-side.
+  const [customByFeed, setCustomByFeed] = useState({
+    mine: { bidStrategy: 'lowest_cost', dailyBudget: 1, targetRoas: 100 },
+    predicto: { bidStrategy: 'lowest_cost', dailyBudget: 1, targetRoas: 100 },
+    tarzo: { bidStrategy: 'lowest_cost', dailyBudget: 1, targetRoas: 100 },
+  });
   const [log, setLog] = useState([]);
   const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
   const [items, setItems] = useState(null);
@@ -271,6 +278,7 @@ export default function AILaunchView() {
       if (!chosenPrompts.length) { setErr('Choose at least one prompt for the creative (or switch the creative preset).'); return; }
       if (p.apiVersion !== 'v1') { setErr('Prompts-mode creatives run on the New Api only — set API version to New Api.'); return; }
     }
+    if (p.presetSel === 'custom' && p.apiVersion !== 'v1') { setErr('Custom Preset runs on the New Api only — set API version to New Api.'); return; }
     const cc = items.reduce((a, it) => { a[it.category] = (a[it.category] || 0) + 1; return a; }, {});
     const langCount = 1 + (p.extraLanguages?.length || 0);   // scrape language + extras
     const breakdown = Object.entries(cc).map(([k, v]) => `${CAT[k][0]}: ${v}`).join(', ');
@@ -279,10 +287,10 @@ export default function AILaunchView() {
     const verb = running ? `Add ${items.length} keyword(s) to the running batch` : `Launch ${items.length} keyword(s)${langNote}`;
     if (!window.confirm(`${verb}?\n${breakdown}\nContinue?`)) return;
     setBusy('launch'); setErr('');
-    const presetMode = p.presetSel === 'auto' ? 'auto' : 'static';
-    const presetId = (p.presetSel === 'auto' || p.presetSel === 'default') ? undefined : p.presetSel;
+    const presetMode = p.presetSel === 'auto' ? 'auto' : (p.presetSel === 'custom' ? 'custom' : 'static');
+    const presetId = (p.presetSel === 'auto' || p.presetSel === 'default' || p.presetSel === 'custom') ? undefined : p.presetSel;
     try {
-      const r = await launchRun({ ...baseParams(), items, presetMode, presetId, creativeMode: p.creativeMode, creativePresetId: p.creativePresetId || undefined, concurrency: Number(p.concurrency) || undefined });
+      const r = await launchRun({ ...baseParams(), items, presetMode, presetId, creativeMode: p.creativeMode, creativePresetId: p.creativePresetId || undefined, concurrency: Number(p.concurrency) || undefined, customByFeed: p.presetSel === 'custom' ? customByFeed : undefined });
       setJob(r.job || { status: 'running', total: r.total, launched: 0, failed: 0, skipped: 0, processed: 0, remaining: r.total });
       setItems(null); setMeta(null); setResult(null); await loadLog();
     } catch (e) { setErr(e.message); } finally { setBusy(''); }
@@ -439,9 +447,41 @@ export default function AILaunchView() {
           <div style={field}><label style={lbl}>Preset</label>
             <select style={sel} value={p.presetSel} onChange={(e) => set('presetSel', e.target.value)}>
               <option value="auto">Auto tROAS (by category)</option>
+              <option value="custom">Custom Preset</option>
               <option value="default">Default ($5 No Special)</option>
               {presets.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
-            </select></div>
+            </select>
+            {p.presetSel === 'custom' && (
+              <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {p.apiVersion !== 'v1' && <div style={{ fontSize: 11.5, color: 'var(--danger)' }}>Custom Preset runs on New Api only — set API version to New Api.</div>}
+                {(p.feeds || []).map((f) => {
+                  const c = customByFeed[f] || { bidStrategy: 'lowest_cost', dailyBudget: 1, targetRoas: 100 };
+                  const upd = (patch) => setCustomByFeed((x) => ({ ...x, [f]: { ...c, ...patch } }));
+                  return (
+                    <div key={f} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10 }}>
+                      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 7 }}>{FEED_LABEL[f] || f} — Custom Preset</div>
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>Bid strategy
+                          <select style={{ ...sel, width: 150 }} value={c.bidStrategy} onChange={(e) => upd({ bidStrategy: e.target.value })}>
+                            <option value="lowest_cost">Lowest Cost</option>
+                            <option value="min_roas">Target ROAS</option>
+                          </select>
+                        </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>Daily budget ($)
+                          <input style={{ ...inp, width: 90 }} type="number" min="1" value={c.dailyBudget} onChange={(e) => upd({ dailyBudget: e.target.value })} />
+                        </label>
+                        {c.bidStrategy === 'min_roas' && (
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>Target ROAS (%)
+                            <input style={{ ...inp, width: 90 }} type="number" min="1" value={c.targetRoas} onChange={(e) => upd({ targetRoas: e.target.value })} />
+                          </label>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <div style={field}><label style={lbl}>Creative</label>
             <select style={sel} value={p.creativeMode} onChange={(e) => set('creativeMode', e.target.value)}><option value="manual">Competitor image (1:1)</option><option value="ai">AI-generated</option></select></div>
           <div style={field}><label style={lbl}>Aspect ratio (AI image)</label>

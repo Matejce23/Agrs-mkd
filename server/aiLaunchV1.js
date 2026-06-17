@@ -14,7 +14,10 @@
 //   • article: { mode:'ai' } or { mode:'manual', id:<AGRSAID> }.
 //   • keywords/texts: AI-generated server-side (provider from the UI; gemini default).
 
-import { DEFAULT_FEEDS, DEFAULT_PRESET_ID, DEFAULT_AI_CREATIVE_INSTRUCTIONS, buildFeedSetup } from './launchConfig.js';
+import { DEFAULT_FEEDS, DEFAULT_PRESET_ID, DEFAULT_AI_CREATIVE_INSTRUCTIONS, buildFeedSetup, CUSTOM_PIXEL_BY_FEED } from './launchConfig.js';
+
+// Custom Preset: target ROAS comes from the UI as a PERCENT (100 = 1.0). The API wants a decimal.
+const roasDecimal = (pct) => { const n = Number(pct); return (Number.isFinite(n) && n > 0) ? n / 100 : 0.7; };
 
 // Public API image model. The public docs list gemini-* but gpt-image-2-low is ALSO accepted
 // (just undocumented) and is the only model we use — same as the Old API.
@@ -101,17 +104,18 @@ export function buildPublicLaunchPayload(spec, opts = {}) {
       if (a && a.articleId) { articleId = a.articleId; break; }
     }
   }
-  return {
+  const base = {
     platform: 'Facebook',
     mediaBuyer: opts.buyer,
     feed: feeds,
-    vertical: opts.vertical || 'general',
+    // Tarzo (dynamic feed) has no "general" vertical — use the keyword (its dynamic articles are
+    // keyed by it). Other feeds keep "general".
+    vertical: opts.vertical || (feeds.includes('tarzo') ? (spec.keyword || 'general') : 'general'),
     language: opts.language || 'English - en',
     mainKeyword: spec.keyword,
     country: countries,
     notes: opts.notes || '',
     campaignsAmount: 1,
-    presetId: opts.presetId || DEFAULT_PRESET_ID,
     ...(feedSetup ? { feedSetupConfig: feedSetup } : {}),
     article: manualArticle ? { mode: 'manual', ...(articleId ? { id: articleId } : {}) } : { mode: 'ai' },
     keywords: { mode: 'ai', provider: opts.keywordProvider || 'openai' },
@@ -119,4 +123,33 @@ export function buildPublicLaunchPayload(spec, opts = {}) {
     texts: { mode: 'ai', amount: 1, ...(opts.textTemplate && !/custom/i.test(opts.textTemplate) ? { template: opts.textTemplate } : {}) },
     creative: buildPublicCreative(spec, opts),
   };
+
+  // Custom Preset: NO presetId — send the campaign/adset config directly. The runner splits to one
+  // feed per call, so feeds[0] picks this feed's pixel + its bid/budget config. Everything else is
+  // hardcoded except specialCategory (from the card's category) and optimization (single-country).
+  if (opts.customPreset) {
+    const feed = feeds[0];
+    const cfg = (opts.customByFeed && opts.customByFeed[feed]) || {};
+    const bidStrategy = cfg.bidStrategy === 'min_roas' ? 'min_roas' : 'lowest_cost';
+    // Target ROAS always uses Value Optimization. Lowest Cost uses Max Conversions ONLY when the
+    // target is a single specific country (not WW/multi); otherwise Value Optimization.
+    const singleCountry = countries.length === 1 && countries[0] !== 'WW';
+    const optimization = (bidStrategy === 'lowest_cost' && singleCountry) ? 'conversions' : 'value';
+    const cat = (opts.category && opts.category !== 'none') ? opts.category : undefined;
+    return {
+      ...base,
+      minAge: 18, maxAge: 65, gender: 'all',
+      platforms: ['facebook', 'instagram'], placements: 'all', device: 'mobile', os: 'all', format: 'single',
+      dailyBudget: Number(cfg.dailyBudget) || 1,
+      bidStrategy,
+      ...(bidStrategy === 'min_roas' ? { targetRoas: roasDecimal(cfg.targetRoas) } : {}),
+      optimization,
+      pixelId: CUSTOM_PIXEL_BY_FEED[feed] || '',
+      pixelEvent: 'purchase',
+      startTime: 'tomorrow',
+      ...(cat ? { specialCategory: cat } : {}),
+    };
+  }
+
+  return { ...base, presetId: opts.presetId || DEFAULT_PRESET_ID };
 }

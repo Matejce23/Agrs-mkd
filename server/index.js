@@ -314,7 +314,8 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     const items = body.items || [];
     if (!items.length) return res.status(400).json({ error: 'No campaigns to launch.' });
 
-    const presetForCategory = await buildPresetMap({ client, user, presetMode: body.presetMode || 'auto', presetId: body.presetId });
+    const customPreset = body.presetMode === 'custom';
+    const presetForCategory = customPreset ? {} : await buildPresetMap({ client, user, presetMode: body.presetMode || 'auto', presetId: body.presetId });
     const creatives = await resolveCreatives({ client, user, creativeMode: body.creativeMode, creativePresetId: body.creativePresetId });
 
     // Record dedupe UPFRONT so a refresh immediately shows different campaigns and a
@@ -329,6 +330,8 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
         articleModeByFeed: body.articleModeByFeed || null,   // per-feed AI/manual article (overrides articleMode)
         creativePreset: body.creativePreset, introText: body.introText, aspectRatio: body.aspectRatio,
         creativePrompts: Array.isArray(body.creativePrompts) ? body.creativePrompts : undefined,   // prompts-mode: chosen prompt instructions
+        customPreset,                                                          // Custom Preset: no-preset launch (per-feed bid/budget + hardcoded fields)
+        customByFeed: customPreset && body.customByFeed && typeof body.customByFeed === 'object' ? body.customByFeed : undefined,
 
         textSource: body.textSource === 'keyword' ? 'keyword' : 'reference',   // AI-creative text source (default reference)
         apiVersion: body.apiVersion === 'v1' ? 'v1' : 'v2',                     // V1 = public API, V2 = internal (default)

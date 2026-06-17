@@ -30,7 +30,7 @@ export const PREDICTO_DOMAINS = [
 
 // Mine landing domains (auto = rotate across these).
 export const MINE_DOMAINS = [
-  'www.owlsintel.com', 'sharpminute.com', 'www.insights-daily.com', 'www.wiserlens.com',
+  'www.owlsintel.com', 'www.sharpminute.com', 'www.insights-daily.com', 'www.wiserlens.com',
   'www.trendspeaks.com', 'www.getdailyinsights.com', 'articlespeaks.com', 'www.trendy-topics.com',
   'www.earlybullets.com', 'www.sharksmind.com', 'www.digestinsights.com', 'www.yourinsightvault.com',
   'www.topinsightstoday.com', 'www.whatpeoplesee.com', 'www.morningpools.com',
@@ -39,6 +39,13 @@ export const MINE_DOMAINS = [
 
 // Auto-rotate domains per feed. List per feed; falls back to the feed's default domain.
 export const DOMAINS_BY_FEED = { predicto: PREDICTO_DOMAINS, mine: MINE_DOMAINS, tarzo: TARZO_DOMAINS };
+
+// Custom Preset (no-preset launch) pixels per feed — hardcoded per buyer request.
+export const CUSTOM_PIXEL_BY_FEED = {
+  mine: '4312473092232443',
+  predicto: '1766844510712985',
+  tarzo: '2300469987129864',
+};
 
 // Mine article styles — only the "(Image)" variants (embed an image header on the landing page).
 // label -> API code. Default 'bluen' (Blue (Image)).
