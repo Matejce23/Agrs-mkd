@@ -115,9 +115,9 @@ export default function AutoOpenView() {
           {counts && (
             <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 13, marginBottom: phase === 'opening' || phase === 'done' ? 12 : 0 }}>
               <Stat label="Completed campaigns" value={counts.completed} />
+              <Stat label="From articles" value={counts.articles} />
+              <Stat label="From performance" value={counts.perf} />
               <Stat label="Manual (stored)" value={counts.manual} />
-              <Stat label="AI (resolved)" value={counts.ai} />
-              <Stat label="Unresolved" value={counts.unresolved} />
               <Stat label="URLs to warm" value={counts.total} />
             </div>
           )}
