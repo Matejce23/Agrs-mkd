@@ -184,7 +184,11 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
     const client = buildClient(req.user.sub);
     const end = new Date(); const start = new Date(end.getTime() - 6 * 86400000);
     const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
-    const facets = await client.adSpyFacets({ date: `${ymd(start)},${ymd(end)}` });
+    // Facets feed only the filter-dropdown counts — never let a slow/failed facets call 502 the
+    // whole launch screen. Degrade to empty facets (no counts) and carry on.
+    let facets = {};
+    try { facets = await client.adSpyFacets({ date: `${ymd(start)},${ymd(end)}` }); }
+    catch (e) { console.warn('[launch/options facets]', e.message); }
     let channels = {};
     try { channels = await client.freeChannelsCount(); } catch (e) { console.warn('[channels]', e.message); }
     // Channel counts are the same for every buyer (shared/public info). New-API-only buyers have no

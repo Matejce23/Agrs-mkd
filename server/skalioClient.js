@@ -189,17 +189,23 @@ export class SkalioClient {
   // ---- AD SPY ----
   // Public ads-spy GET. Same teaser/folder rows as the dashboard. Used as a fallback for buyers
   // who only have a New (public) API token (no old-api token => this.token is empty).
-  async #publicAdsSpy(params) {
+  async #publicAdsSpy(params, { timeoutMs = 45000 } = {}) {
     const qs = buildQuery(params);
-    return this.#publicReq(`/public/v1/ads-spy/teasers?${qs}`, { method: 'GET', category: 'read', timeoutMs: 45000, shared: true });
+    return this.#publicReq(`/public/v1/ads-spy/teasers?${qs}`, { method: 'GET', category: 'read', timeoutMs, shared: true });
   }
 
   async adSpyFacets({ date, urlCategoryIds = 1 }) {
     if (!this.token) {
-      // New-API: derive feedProvider/language facets via grouped public ads-spy queries.
+      // New-API: derive feedProvider/language facets via grouped public ads-spy queries. The public
+      // ads-spy endpoint is slow for New-API-only buyers — give it a longer timeout and DEGRADE
+      // GRACEFULLY (empty facets) on failure so a slow facets call never breaks the launch screen.
+      const safe = async (params) => {
+        try { return await this.#publicAdsSpy(params, { timeoutMs: 90000 }); }
+        catch (e) { console.warn('[adSpyFacets]', e.message); return { data: [] }; }
+      };
       const [fp, lng] = await Promise.all([
-        this.#publicAdsSpy({ groupBy: 'feed_provider', date, urlCategoryIds, sortDir: 'desc', page: 1, limit: 50 }),
-        this.#publicAdsSpy({ groupBy: 'language', date, urlCategoryIds, sortDir: 'desc', page: 1, limit: 50 }),
+        safe({ groupBy: 'feed_provider', date, urlCategoryIds, sortDir: 'desc', page: 1, limit: 50 }),
+        safe({ groupBy: 'language', date, urlCategoryIds, sortDir: 'desc', page: 1, limit: 50 }),
       ]);
       const items = (rows, key) => (rows?.data || []).map((r) => ({ name: r[key], count: r.count })).filter((x) => x.name);
       return { feedProviders: { items: items(fp, 'feed_provider') }, languages: { items: items(lng, 'language') } };
