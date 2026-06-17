@@ -351,6 +351,7 @@ export async function launchOne(client, item, ctx) {
     presetId: preset.presetId, presetData: preset.presetData,
     creativeMode: ctx.opts.creativeMode || 'manual', creatives: ctx.opts.creatives || [],
     creativePreset: ctx.opts.creativePreset, creativeInstructions: ctx.opts.creativeInstructions, introText: ctx.opts.introText,
+    creativePrompts: ctx.opts.creativePrompts,   // prompts-mode: chosen prompt instructions (one creative each)
     aspectRatio: ctx.opts.aspectRatio, textSource: ctx.opts.textSource,
     domainByFeed, mineStyle: ctx.opts.mineStyle, mineAdsCategory: ctx.opts.mineAdsCategory,
     // tarzoDomain kept for any older callers/tests that read it directly.

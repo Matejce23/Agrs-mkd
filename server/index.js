@@ -172,7 +172,7 @@ async function buildPresetMap({ client, user, presetMode, presetId }) {
 async function resolveCreatives({ client, user, creativeMode, creativePresetId }) {
   // 'general' is our synthetic reference-template option; its creatives are built
   // per-item from the campaign images, not from a Skalio preset.
-  if (creativeMode !== 'ai' || !creativePresetId || creativePresetId === 'general' || !user?.skalioUserId) return [];
+  if (creativeMode !== 'ai' || !creativePresetId || creativePresetId === 'general' || creativePresetId === 'prompts' || !user?.skalioUserId) return [];
   try {
     const presets = await client.listPresets(user.skalioUserId, 'ai-creative');
     return presets.find((x) => x.id === creativePresetId)?.feeds?.creatives || [];
@@ -324,6 +324,8 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
         creativeMode: body.creativeMode || 'manual', creatives, articleMode: body.articleMode || 'ai',
         articleModeByFeed: body.articleModeByFeed || null,   // per-feed AI/manual article (overrides articleMode)
         creativePreset: body.creativePreset, introText: body.introText, aspectRatio: body.aspectRatio,
+        creativePrompts: Array.isArray(body.creativePrompts) ? body.creativePrompts : undefined,   // prompts-mode: chosen prompt instructions
+
         textSource: body.textSource === 'keyword' ? 'keyword' : 'reference',   // AI-creative text source (default reference)
         apiVersion: body.apiVersion === 'v1' ? 'v1' : 'v2',                     // V1 = public API, V2 = internal (default)
         creativeInstructions: body.creativeInstructions || getState(req.user.sub).settings.aiCreativeInstructions || '',

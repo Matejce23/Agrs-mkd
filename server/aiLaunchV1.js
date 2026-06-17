@@ -22,6 +22,24 @@ const PUBLIC_IMAGE_MODEL = 'gpt-image-2-low';
 
 export function buildPublicCreative(spec, opts = {}) {
   const images = spec.images || [];
+  // Prompts mode: each chosen Prompt-Library prompt becomes ONE creative, generated purely from its
+  // instructions via templateMode:'template' (NO reference image, NO saved-layout `template` id).
+  // Count of prompts = count of creatives. Banner text (headline) + intro + aspect are untouched.
+  const promptsAi = opts.creativeMode === 'ai' && opts.creativePreset === 'prompts'
+    && Array.isArray(opts.creativePrompts) && opts.creativePrompts.length;
+  if (promptsAi) {
+    const prompts = opts.creativePrompts.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 10);
+    if (prompts.length) {
+      const headline = (opts.textSource === 'reference') ? '' : (spec.bannerHeadline || '');
+      const intro = opts.introText || '';
+      const introFields = intro ? { textStyle: 'intro', introText: intro } : { textStyle: 'no_intro' };
+      const aspect = opts.aspectRatio ? { aspectRatio: opts.aspectRatio } : {};
+      const base = { mode: 'ai', model: PUBLIC_IMAGE_MODEL, templateMode: 'template', headline, instructions: prompts[0], ...introFields, ...aspect };
+      // One ad per prompt. When >1, variations REPLACE the inline creative (so the count = prompts.length).
+      if (prompts.length > 1) base.variations = prompts.map((instructions) => ({ templateMode: 'template', headline, instructions, ...introFields, ...aspect }));
+      return base;
+    }
+  }
   const generalAi = opts.creativeMode === 'ai' && opts.creativePreset === 'general';
   // AI reference creative: each competitor image is a style reference; gpt-image-2-low
   // regenerates it under the saved instructions. One ad per image (via `variations` when >1).

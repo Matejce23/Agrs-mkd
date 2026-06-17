@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, getPreviewStatus, launchRun, getLaunchLog, getActiveJob, clearDedupe, skipKeyword, searchArticles, getAiInstructions, saveAiInstructions, getApiStatus } from '../api.js';
 import { countryName, GEO_TEMPLATE_LABELS } from '../countries.js';
+import PromptPicker from './PromptPicker.jsx';
 
 const FEED_LABEL = { predicto: 'Predicto', mine: 'Mine', tarzo: 'Tarzo', frontstory: 'FrontStory', mobitech: 'Mobitech', singular: 'Singular', tonic: 'Tonic' };
 
@@ -100,6 +101,8 @@ export default function AILaunchView() {
   const [opts, setOpts] = useState({ feedProviders: [], languages: [], feeds: [] });
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
+  const [chosenPrompts, setChosenPrompts] = useState([]);   // prompts-mode: selected Prompt-Library prompts
+  const [promptPickerOpen, setPromptPickerOpen] = useState(false);
   const [log, setLog] = useState([]);
   const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
   const [items, setItems] = useState(null);
@@ -178,6 +181,8 @@ export default function AILaunchView() {
     creativeMode: p.creativeMode,
     creativePreset: p.creativeMode === 'ai' ? p.creativePresetId : undefined,
     creativeInstructions: (p.creativeMode === 'ai' && p.creativePresetId === 'general') ? aiInstr : undefined,
+    // Prompts mode: send the chosen prompts' instructions — one creative per prompt.
+    creativePrompts: (p.creativeMode === 'ai' && p.creativePresetId === 'prompts') ? chosenPrompts.map((x) => x.text) : undefined,
     aspectRatio: p.aspectRatio,
     tarzoDomain: p.feeds.includes('tarzo') ? p.tarzoDomain : undefined,
     mineDomain: p.feeds.includes('mine') ? p.mineDomain : undefined,
@@ -262,6 +267,10 @@ export default function AILaunchView() {
   async function doLaunch() {
     if (!items?.length) return;
     if (!p.feeds.length) { setErr('Select at least one feed.'); return; }
+    if (p.creativeMode === 'ai' && p.creativePresetId === 'prompts') {
+      if (!chosenPrompts.length) { setErr('Choose at least one prompt for the creative (or switch the creative preset).'); return; }
+      if (p.apiVersion !== 'v1') { setErr('Prompts-mode creatives run on the New Api only — set API version to New Api.'); return; }
+    }
     const cc = items.reduce((a, it) => { a[it.category] = (a[it.category] || 0) + 1; return a; }, {});
     const langCount = 1 + (p.extraLanguages?.length || 0);   // scrape language + extras
     const breakdown = Object.entries(cc).map(([k, v]) => `${CAT[k][0]}: ${v}`).join(', ');
@@ -505,11 +514,21 @@ export default function AILaunchView() {
             <div style={field}><label style={lbl}>Creative preset</label>
               <select style={sel} value={p.creativePresetId} onChange={(e) => set('creativePresetId', e.target.value)}>
                 <option value="general">General (reference + instructions)</option>
+                <option value="prompts">Choose prompts (templates)</option>
                 {creativePresets.map((cp) => <option key={cp.id} value={cp.id}>{cp.name}</option>)}
               </select>
               {p.creativePresetId === 'general' && (
                 <button type="button" onClick={() => setAiInstrOpen(true)} title="Edit the gpt-image instructions sent with every creative"
                   style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left' }}>Instructions — edit</button>
+              )}
+              {p.creativePresetId === 'prompts' && (
+                <>
+                  <button type="button" onClick={() => setPromptPickerOpen(true)} title="Pick prompts from the Prompt Library — one creative per prompt"
+                    style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left' }}>
+                    {chosenPrompts.length ? `${chosenPrompts.length} prompt${chosenPrompts.length === 1 ? '' : 's'} chosen — ${chosenPrompts.length} creative${chosenPrompts.length === 1 ? '' : 's'}` : 'Choose prompts…'}
+                  </button>
+                  {p.apiVersion !== 'v1' && <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 4 }}>Prompts mode runs on New Api only — set API version to New Api.</div>}
+                </>
               )}
             </div>
           )}
@@ -833,6 +852,14 @@ export default function AILaunchView() {
             </div>
           </div>
         </div>
+      )}
+
+      {promptPickerOpen && (
+        <PromptPicker
+          initialSelectedIds={chosenPrompts.map((x) => x.id)}
+          onClose={() => setPromptPickerOpen(false)}
+          onDone={(chosen) => { setChosenPrompts(chosen); setPromptPickerOpen(false); }}
+        />
       )}
     </div>
   );

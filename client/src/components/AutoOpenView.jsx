@@ -16,7 +16,6 @@ export default function AutoOpenView() {
   const [to, setTo] = useState(today);
   const [tabs, setTabs] = useState(5);
   const [dwell, setDwell] = useState(8);
-  const [foreground, setForeground] = useState(false);   // watch tabs (front) vs background
 
   const [phase, setPhase] = useState('idle');   // idle | gathering | opening | done | error
   const [counts, setCounts] = useState(null);
@@ -35,16 +34,10 @@ export default function AutoOpenView() {
     let blk = 0;
     for (let i = 0; i < list.length && !cancelRef.current; i += N) {
       const batch = list.slice(i, i + N);
-      // NOTE: no 'noopener' — we need the handle to close the tab after it loads.
+      // window.open gives a handle so each tab auto-closes after the dwell. NOTE: no 'noopener' —
+      // we need the handle to close it. Chrome switches to each tab as it opens (expected).
       const wins = batch.map((u) => { try { return window.open(u, '_blank'); } catch { return null; } });
-      const justBlocked = wins.filter((w) => !w).length;
-      blk += justBlocked; setBlocked(blk);
-      // Don't sit on each new tab: blur it so Chrome doesn't keep you focused on the article page.
-      wins.forEach((w) => { try { w && w.blur(); } catch { /* */ } });
-      // "Watch tabs" = you're watching from the dashboard: snap focus back to the dashboard so the
-      // tabs appear in the tab strip (visible, clickable) but Chrome never jumps you INTO each one.
-      // Unchecked = you're in another window (YouTube etc.): leave focus alone entirely.
-      if (foreground) { try { window.focus(); } catch { /* */ } }
+      blk += wins.filter((w) => !w).length; setBlocked(blk);
       setOpened((x) => x + batch.length);
       await sleep(dwellMs);
       wins.forEach((w) => { try { w && w.close(); } catch { /* */ } });
@@ -103,17 +96,13 @@ export default function AutoOpenView() {
           <Field label="Seconds per tab">
             <input type="number" min={1} max={60} value={dwell} onChange={(e) => setDwell(e.target.value)} disabled={busy} style={{ ...INPUT, width: 110 }} />
           </Field>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, cursor: busy ? 'default' : 'pointer', paddingBottom: 8 }}>
-            <input type="checkbox" checked={foreground} onChange={(e) => setForeground(e.target.checked)} disabled={busy} />
-            Watch from dashboard (don't switch into each tab)
-          </label>
           {!busy
             ? <button className="btn primary" onClick={run}>Run</button>
             : <button className="btn" onClick={stop}>Stop</button>}
         </div>
 
         <div style={{ marginTop: 14, fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-          ⚠️ Your browser must <b>allow pop-ups for this site</b> (one-time): when prompted, choose “Always allow”. Otherwise only the first tab opens. Tabs are normal (not incognito) and close themselves automatically.
+          ⚠️ Your browser must <b>allow pop-ups for this site</b> (one-time): when prompted, choose “Always allow”. Otherwise only the first tab opens. Tabs are normal (not incognito), open {tabs} at a time, and close themselves after {dwell}s.
         </div>
       </div>
 
