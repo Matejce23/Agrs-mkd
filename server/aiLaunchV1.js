@@ -115,7 +115,8 @@ export function buildPublicLaunchPayload(spec, opts = {}) {
     ...(feedSetup ? { feedSetupConfig: feedSetup } : {}),
     article: manualArticle ? { mode: 'manual', ...(articleId ? { id: articleId } : {}) } : { mode: 'ai' },
     keywords: { mode: 'ai', provider: opts.keywordProvider || 'openai' },
-    texts: { mode: 'ai', amount: 1 },
+    // Pass the chosen RSOC text template through (default "RSOC Template 1" if omitted/Custom).
+    texts: { mode: 'ai', amount: 1, ...(opts.textTemplate && !/custom/i.test(opts.textTemplate) ? { template: opts.textTemplate } : {}) },
     creative: buildPublicCreative(spec, opts),
   };
 }

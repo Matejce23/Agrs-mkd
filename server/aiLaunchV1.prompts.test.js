@@ -55,6 +55,16 @@ test('empty prompt list does NOT take the prompts branch (falls back to manual i
   assert.equal(c.mode, 'manual');               // fell through to the manual/competitor path
 });
 
+test('texts: chosen RSOC template is passed through; Custom/empty omits it (server defaults)', () => {
+  const withTpl = buildPublicLaunchPayload(spec, { buyer: 'mat', feeds: ['tarzo'], textTemplate: 'RSOC Template 5' });
+  assert.equal(withTpl.texts.template, 'RSOC Template 5');
+  assert.equal(withTpl.texts.mode, 'ai');
+  const custom = buildPublicLaunchPayload(spec, { buyer: 'mat', feeds: ['tarzo'], textTemplate: 'Custom' });
+  assert.equal(custom.texts.template, undefined);
+  const none = buildPublicLaunchPayload(spec, { buyer: 'mat', feeds: ['tarzo'] });
+  assert.equal(none.texts.template, undefined);
+});
+
 test('full payload: prompts creative attached, article ai, keyword passed through', () => {
   const body = buildPublicLaunchPayload(spec, {
     creativeMode: 'ai', creativePreset: 'prompts', creativePrompts: ['look one', 'look two'],
