@@ -1,43 +1,49 @@
 // Auto Open Articles — gather the landing URLs to "warm" so Google loads the RSOC ad widget
 // before real traffic hits a cold page.
 //
-// Resolution (all BATCHED — no per-campaign clone-template, which times out at scale):
-//   1) MANUAL store — articleUrls captured at launch (rulesStore.warmArticles).
-//   2) ARTICLES list for the date range — every article you own created in range, with its live
-//      articleUrl. This is the day's fresh launches (one article per launched campaign).
-//   3) PERFORMANCE report — campaign rows carry the RSOC landing link (rsoc_link / article_link).
-//      This covers campaigns that reuse an OLDER article (relaunches) which won't be in (2).
+// STRICTLY gated to the campaigns campaign-logs returns (the buyer's launches), nothing else.
+// For each COMPLETED campaign we resolve its landing URL via, in order:
+//   1) PERFORMANCE report (batched) — campaign_id -> rsoc_link/article_link. Covers any campaign
+//      with delivery in range (incl. older reused articles). One paginated call for all of them.
+//   2) clone-template fallback — only for campaigns the performance report didn't cover (freshly
+//      launched, zero delivery yet). Low concurrency so it never 504-storms; uses the fb campaign id.
+//      agrsaid -> articleUrl via a date-ranged /articles map, with the manual store as a fallback.
 //
-// Everything paces through the client's per-token rate limiter. A 160-campaign day resolves in a
-// handful of paginated reads instead of 160 slow clone-template calls.
+// This never warms an article that isn't tied to a completed campaign.
 
 import { getWarmArticles } from './rulesStore.js';
 
-const MAX_ARTICLE_PAGES = 200;   // safety ceiling (200 × 100 = 20k articles)
-const MAX_PERF_PAGES = 80;       // safety ceiling (80 × 200 = 16k campaign rows)
+const CLONE_POOL = Math.max(1, Number(process.env.AUTO_OPEN_CLONE_CONCURRENCY) || 4);
+const MAX_LOG_PAGES = 60;
+const MAX_ARTICLE_PAGES = 200;
+const MAX_PERF_PAGES = 80;
 const PERF_PAGE_SIZE = 200;
 
-// The RSOC landing link can come back under a few field names depending on feed — take the first.
 const pickPerfUrl = (r) => r.rsoc_link || r.article_link || r.rsoc_article_link || r.rsoc_redirect_link || r.rsoc_url || '';
+const agrsaidOf = (tpl) => (tpl && (tpl.agrsaid || (tpl.data && tpl.data.agrsaid))) || '';
 
-// All article landing URLs created in [from,to] (paginated). One article per launched campaign.
-async function collectArticleUrls(client, { from, to }, log) {
-  const urls = [];
-  for (let page = 1; page <= MAX_ARTICLE_PAGES; page++) {
+async function pooled(list, size, fn) {
+  let cursor = 0;
+  const worker = async () => { while (cursor < list.length) { const i = cursor++; await fn(list[i], i); } };
+  await Promise.all(Array.from({ length: Math.min(size, list.length) }, worker));
+}
+
+// All COMPLETED campaign-log rows in [from,to] (paginated). The authoritative campaign list.
+async function fetchCompletedCampaigns(client, { from, to }, log) {
+  const out = [];
+  for (let page = 1; page <= MAX_LOG_PAGES; page++) {
     let json;
-    try { json = await client.listArticles({ from, to, status: 'approved', page, pageSize: 100 }); }
-    catch (e) { log(`listArticles FAIL page=${page} status=${e.status} ${String(e.message).slice(0, 120)}`); break; }
+    try { json = await client.getCampaignLogs({ from, to, status: 'COMPLETED', page, pageSize: 100 }); }
+    catch (e) { if (page === 1) throw e; break; }
     const rows = (json && json.data) || [];
-    for (const a of rows) if (a.articleUrl) urls.push(a.articleUrl);
+    out.push(...rows);
     const total = json?.pagination?.total;
-    if (rows.length < 100 || (Number.isFinite(total) && page * 100 >= total)) break;
+    if (rows.length < 100 || (Number.isFinite(total) && out.length >= total)) break;
   }
-  return urls;
+  return out;
 }
 
 // campaign_id -> landing url, from the performance report grouped by campaign + RSOC link fields.
-// Covers campaigns whose article is OLDER than the date window (reused/relaunched), as long as the
-// campaign has any delivery in range. Batched + paginated.
 async function fetchPerfLinks(client, { from, to }, log) {
   const map = new Map();
   for (let page = 1; page <= MAX_PERF_PAGES; page++) {
@@ -58,49 +64,67 @@ async function fetchPerfLinks(client, { from, to }, log) {
   return map;
 }
 
-// Count of COMPLETED campaign-log rows in range — informational (shown in the UI). Paginated.
-async function countCompleted(client, { from, to }, log) {
-  let n = 0;
-  for (let page = 1; page <= 60; page++) {
+// agrsaid -> articleUrl for articles in [from,to] (paginated) — for the clone-template fallback.
+async function buildArticleMap(client, { from, to }, log) {
+  const map = new Map();
+  for (let page = 1; page <= MAX_ARTICLE_PAGES; page++) {
     let json;
-    try { json = await client.getCampaignLogs({ from, to, status: 'COMPLETED', page, pageSize: 100 }); }
-    catch (e) { log(`campaign-logs FAIL page=${page} ${String(e.message).slice(0, 100)}`); break; }
+    try { json = await client.listArticles({ from, to, page, pageSize: 100 }); }
+    catch (e) { log(`listArticles FAIL page=${page} ${String(e.message).slice(0, 120)}`); break; }
     const rows = (json && json.data) || [];
-    n += rows.length;
+    for (const a of rows) if (a.agrsaid && a.articleUrl) map.set(a.agrsaid, a.articleUrl);
     const total = json?.pagination?.total;
-    if (rows.length < 100 || (Number.isFinite(total) && n >= total)) break;
+    if (rows.length < 100 || (Number.isFinite(total) && page * 100 >= total)) break;
   }
-  return n;
+  return map;
 }
 
 /**
- * Collect the article landing URLs to warm for [from,to].
+ * Collect the article landing URLs to warm — only for the campaigns campaign-logs returns.
  * @returns { urls: string[], counts: {...} }
  */
 export async function gatherWarmUrls(client, username, { from, to } = {}) {
   const log = (...a) => { if (process.env.AUTO_OPEN_DEBUG !== 'off') console.log('[auto-open]', ...a); };
   const urls = new Set();
-  const counts = { manual: 0, articles: 0, perf: 0, completed: 0, total: 0 };
+  const counts = { completed: 0, perf: 0, template: 0, unresolved: 0, total: 0 };
   log(`gather user=${username} from=${from} to=${to}`);
 
-  // 1) Manual store (captured at launch — covers anything the API sources miss).
-  const manual = getWarmArticles(username, { from, to });
-  for (const m of manual) if (m.articleUrl && !urls.has(m.articleUrl)) { urls.add(m.articleUrl); counts.manual++; }
-  log(`manual store entries = ${manual.length}`);
+  let completed = [];
+  try { completed = await fetchCompletedCampaigns(client, { from, to }, log); }
+  catch (e) { const err = new Error(`campaign-logs failed: ${e.message}`); err.status = e.status || 502; throw err; }
+  counts.completed = completed.length;
+  log(`completed campaigns = ${completed.length}`);
+  if (!completed.length) { counts.total = 0; log(`done: ${JSON.stringify(counts)}`); return { urls: [], counts }; }
 
-  // 2) Every article created in range = the day's fresh launches' landing pages.
-  const articleUrls = await collectArticleUrls(client, { from, to }, log);
-  for (const u of articleUrls) if (!urls.has(u)) { urls.add(u); counts.articles++; }
-  log(`article urls in range = ${articleUrls.length}`);
-
-  // 3) Performance links — older reused articles (relaunches) with delivery in range.
-  let perf = new Map();
-  try { perf = await fetchPerfLinks(client, { from, to }, log); } catch (e) { log(`perf error ${e.message}`); }
-  for (const u of perf.values()) if (u && !urls.has(u)) { urls.add(u); counts.perf++; }
+  // 1) Resolve via the performance report (batched).
+  const perf = await fetchPerfLinks(client, { from, to }, log);
   log(`perf links = ${perf.size}`);
+  const needFallback = [];
+  for (const c of completed) {
+    const id = c.facebookCampaignId || c.campaignId;
+    const url = id ? perf.get(String(id)) : '';
+    if (url) { if (!urls.has(url)) counts.perf++; urls.add(url); }
+    else needFallback.push(c);
+  }
 
-  // Informational: how many campaigns completed in range (not used for resolution).
-  try { counts.completed = await countCompleted(client, { from, to }, log); } catch { /* */ }
+  // 2) clone-template fallback ONLY for the campaigns performance didn't cover (zero delivery yet).
+  if (needFallback.length) {
+    log(`clone-template fallback for ${needFallback.length} campaign(s)`);
+    const articleMap = await buildArticleMap(client, { from, to }, log);
+    const storeMap = new Map();
+    for (const m of getWarmArticles(username, { from, to })) if (m.agrsaid && m.articleUrl) storeMap.set(m.agrsaid, m.articleUrl);
+    await pooled(needFallback, CLONE_POOL, async (c) => {
+      const fbId = c.facebookCampaignId;   // clone-template needs the fb id ("120…")
+      if (!fbId) { counts.unresolved++; return; }
+      let tpl;
+      try { tpl = await client.getCloneTemplate(fbId); }
+      catch (e) { counts.unresolved++; log(`clone-template FAIL cid=${fbId} status=${e.status}`); return; }
+      const agrsaid = agrsaidOf(tpl);
+      const url = agrsaid ? (articleMap.get(agrsaid) || storeMap.get(agrsaid)) : '';
+      if (url) { if (!urls.has(url)) counts.template++; urls.add(url); }
+      else counts.unresolved++;
+    });
+  }
 
   counts.total = urls.size;
   log(`done: ${JSON.stringify(counts)}`);
