@@ -50,15 +50,16 @@ export class SkalioClient {
     return best;
   }
 
-  // Pick the idlest token for a SHARED read: own token + pool, whichever has the most budget right
-  // now (own is always a candidate, so you never lose your own 120/min floor). TOKEN_POOL=off disables.
+  // Pick the idlest token for a SHARED public read: own token + pool, whichever has the most budget
+  // right now (own is always a candidate, so you never lose your own floor). Peeks the 'publicRead'
+  // bucket (100/min) so selection reflects the real public-API budget. TOKEN_POOL=off disables.
   #pickReadToken() {
     if (process.env.TOKEN_POOL === 'off' || !this.readTokenPool.length) return this.publicToken;
     let best = this.publicToken;
-    let bestAvail = this.publicToken ? peekRate(this.publicToken, 'read') : -1;
+    let bestAvail = this.publicToken ? peekRate(this.publicToken, 'publicRead') : -1;
     for (const t of this.readTokenPool) {
       if (!t || t === this.publicToken) continue;
-      const a = peekRate(t, 'read');
+      const a = peekRate(t, 'publicRead');
       if (a > bestAvail) { bestAvail = a; best = t; }
     }
     return best || this.publicToken;
@@ -233,10 +234,11 @@ export class SkalioClient {
   // Grouped keyword folders (ranked). Pass groupBy:'main_keyword'.
   // feedProvider omitted = all competitors. mainKeywordContains = keyword search.
   async adSpyKeywordFolders({ date, language, feedProvider, mediaType, daysRunning, mainKeywordContains, urlCategoryIds = 1, page = 1, limit = 50 }) {
-    // ALWAYS use the public (skl_live) path + shared pool for the preview scan — even for buyers who
-    // also hold an old-API token. Old tokens are reserved for channels + article search. Old-API is a
-    // fallback only for legacy buyers with no skl_live token.
-    if (this.#hasPublic()) {
+    // Ad-spy is SHARED, public competitor data (identical for every buyer), so use the OLD API when
+    // available — it's fast and reliable, and the preview scan fires dozens of these calls. The public
+    // API is too slow/overloaded for that volume (it times out and starves the status ping + launches).
+    // Public path is used ONLY for buyers with no old-API token.
+    if (!this.token) {
       const json = await this.#publicAdsSpy({
         groupBy: 'main_keyword', sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
         date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
@@ -253,7 +255,8 @@ export class SkalioClient {
 
   // The ads inside one keyword folder.
   async adSpyKeywordAds({ keyword, date, language, feedProvider, mediaType, daysRunning, urlCategoryIds = 1, page = 1, limit = 50 }) {
-    if (this.#hasPublic()) {
+    // Ad-spy = shared public data → OLD API when available (fast); public path only for buyers with no old token.
+    if (!this.token) {
       // Public has no folder cursor — filter by exact mainKeyword instead (same teaser rows).
       const json = await this.#publicAdsSpy({
         mainKeyword: keyword, sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
@@ -388,7 +391,11 @@ export class SkalioClient {
     // SHARED reads (Ad Spy / article search = same data for everyone) borrow the idlest pool token;
     // everything else uses this buyer's own token.
     const token = (shared && category === 'read') ? this.#pickReadToken() : this.publicToken;
-    await acquireRate(token, category);
+    // Public reads use a slightly LOWER cap than Skalio's hard 120/min/token limit (default 100), so a
+    // fast bursty preview always leaves headroom under their cap — the status ping and concurrent calls
+    // on the same token don't get 429'd (which is what made the New API read "down"). Still bursty/fast.
+    const rateCat = category === 'read' ? 'publicRead' : category;
+    await acquireRate(token, rateCat);
     for (let attempt = 0; ; attempt++) {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), timeoutMs);   // never hang forever

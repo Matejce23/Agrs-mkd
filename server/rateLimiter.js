@@ -9,6 +9,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const RATE_LIMITS = {
   read: Number(process.env.SKALIO_READ_PER_MIN || 120),
+  // Public API reads: capped a bit UNDER Skalio's hard 120/min/token limit so a fast bursty preview
+  // always leaves headroom for the status ping + concurrent calls on the same token (hitting exactly
+  // 120 gets the token 429'd, which read as the New API being "down"). Still effectively a 100-burst.
+  publicRead: Number(process.env.SKALIO_PUBLIC_READ_PER_MIN || 100),
   write: Number(process.env.SKALIO_WRITE_PER_MIN || 20),
   ai: Number(process.env.SKALIO_AI_PER_MIN || 3),
 };
