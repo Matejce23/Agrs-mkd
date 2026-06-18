@@ -140,6 +140,12 @@ export function buildPublicLaunchPayload(spec, opts = {}) {
     const singleCountry = countries.length === 1 && countries[0] !== 'WW';
     const optimization = (bidStrategy === 'lowest_cost' && singleCountry) ? 'conversions' : 'value';
     const cat = specialCategoryApi(opts.category);   // 'credit' -> 'FINANCIAL_PRODUCTS_SERVICES'
+    // Pixel by feed + bid strategy. Target ROAS (min_roas) uses each feed's normal pixel;
+    // Lowest Cost uses a dedicated low-cost pixel for Mine and Predicto. Tarzo always its own.
+    const LOWCOST_PIXEL = '1766844510712985';
+    const pixelId = (bidStrategy === 'lowest_cost' && (feed === 'mine' || feed === 'predicto'))
+      ? LOWCOST_PIXEL
+      : (CUSTOM_PIXEL_BY_FEED[feed] || '');
     return {
       ...base,
       minAge: 18, maxAge: 65, gender: 'all',
@@ -149,13 +155,7 @@ export function buildPublicLaunchPayload(spec, opts = {}) {
       // The no-preset API requires targetRoas even for lowest_cost (FB ignores it there). Always send it.
       targetRoas: roasDecimal(cfg.targetRoas),
       optimization,
-      // Last-resort pixel approach: send per-feed map AND pixelName=numeric id (no presetId).
-      pixelByFeed: {
-        mine: CUSTOM_PIXEL_BY_FEED.mine,
-        tarzo: CUSTOM_PIXEL_BY_FEED.tarzo,
-        predicto: CUSTOM_PIXEL_BY_FEED.predicto,
-      },
-      pixelName: CUSTOM_PIXEL_BY_FEED.mine,
+      pixelId,
       pixelEvent: 'purchase',
       startTime: 'tomorrow',
       ...(cat ? { specialCategory: cat } : {}),
