@@ -290,7 +290,7 @@ export default function AILaunchView() {
     if (!window.confirm(`${verb}?\n${breakdown}\nContinue?`)) return;
     setBusy('launch'); setErr('');
     const presetMode = p.presetSel === 'auto' ? 'auto' : (p.presetSel === 'custom' ? 'custom' : 'static');
-    const presetId = (p.presetSel === 'auto' || p.presetSel === 'default' || p.presetSel === 'custom') ? undefined : p.presetSel;
+    const presetId = (p.presetSel === 'auto' || p.presetSel === 'custom') ? undefined : p.presetSel;
     try {
       const r = await launchRun({ ...baseParams(), items, presetMode, presetId, creativeMode: p.creativeMode, creativePresetId: p.creativePresetId || undefined, concurrency: Number(p.concurrency) || undefined, customByFeed: p.presetSel === 'custom' ? customByFeed : undefined });
       setJob(r.job || { status: 'running', total: r.total, launched: 0, failed: 0, skipped: 0, processed: 0, remaining: r.total });
@@ -310,7 +310,7 @@ export default function AILaunchView() {
     if (p.presetSel === 'custom' && p.apiVersion !== 'v1') { setErr('Custom Preset runs on the New Api.'); return; }
     const articleModeByFeed = mode === 'existing' ? { [feed]: 'manual' } : {};
     const presetMode = p.presetSel === 'auto' ? 'auto' : (p.presetSel === 'custom' ? 'custom' : 'static');
-    const presetId = (p.presetSel === 'auto' || p.presetSel === 'default' || p.presetSel === 'custom') ? undefined : p.presetSel;
+    const presetId = (p.presetSel === 'auto' || p.presetSel === 'custom') ? undefined : p.presetSel;
     setBusy('launch'); setErr('');
     try {
       const r = await launchRun({ ...baseParams(), items: csvItems, feeds, articleModeByFeed, presetMode, presetId,
@@ -474,7 +474,6 @@ export default function AILaunchView() {
             <select style={sel} value={p.presetSel} onChange={(e) => set('presetSel', e.target.value)}>
               <option value="auto">Auto tROAS (by category)</option>
               <option value="custom">Custom Preset</option>
-              <option value="default">Default ($5 No Special)</option>
               {presets.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
             </select></div>
           <div style={field}><label style={lbl}>Creative</label>

@@ -17,7 +17,7 @@ import { computeSuggestions, buildClient, TIMEZONE } from './optimizer.js';
 import { runForUser, startScheduler } from './botRunner.js';
 import { previewBatch, launchLanguage, launchLanguageSet } from './launchRunner.js';
 import { enqueueLaunch, getActiveJob } from './launchJobs.js';
-import { DEFAULT_PRESET_DATA, DEFAULT_PRESET_ID, DEFAULT_FEEDS } from './launchConfig.js';
+import { DEFAULT_FEEDS } from './launchConfig.js';
 import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL, GEO_TEMPLATES, classifyCategory } from './launchClassify.js';
 import { DEFAULT_AI_CREATIVE_INSTRUCTIONS } from './launchConfig.js';
 import { pingFacebook } from './skalioClient.js';
@@ -158,12 +158,13 @@ async function buildPresetMap({ client, user, presetMode, presetId }) {
       const p = matchPresetForCategory(presets, cat);
       if (p) map[cat] = { presetId: p.id, presetData: p.feeds };
     }
-    // No Special always works (a valid default preset payload); special categories require the buyer's own preset.
-    if (!map.none) map.none = { presetId: DEFAULT_PRESET_ID, presetData: DEFAULT_PRESET_DATA };
+    // Each category uses the buyer's OWN named preset (matched above via their skl_live token).
+    // NO hardcoded fallback — a buyer who has no matching preset leaves that category null and those
+    // campaigns skip (with the preset-coverage warning); they should create the preset or use Custom Preset.
     return map;
   }
-  // static: one preset for every category (the buyer's explicit choice)
-  let chosen = { presetId: DEFAULT_PRESET_ID, presetData: DEFAULT_PRESET_DATA };
+  // static: the buyer's explicitly-chosen preset for every category (must be one they own).
+  let chosen = null;
   if (presetId) { const p = presets.find((x) => x.id === presetId); if (p) chosen = { presetId: p.id, presetData: p.feeds }; }
   for (const cat of Object.keys(map)) map[cat] = chosen;
   return map;
