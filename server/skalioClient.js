@@ -4,6 +4,11 @@
 // reads return dollars; writes accept dollars and send cents.
 
 import { acquireRate, peekRate, note429 } from './rateLimiter.js';
+import { trackedFetch } from './httpClient.js';
+
+// Hard timeouts so no outbound socket can hang forever (hung sockets leak and exhaust the pool).
+const OLD_REQ_TIMEOUT_MS = Number(process.env.OLD_REQ_TIMEOUT_MS) || 30000;
+const LAUNCH_TIMEOUT_MS = Number(process.env.LAUNCH_TIMEOUT_MS) || 90000;
 
 const BASE = process.env.SKALIO_BASE_URL || 'https://skalio-487118111089.europe-west1.run.app';
 // Public API (separate base + skl_live_ token) — used ONLY to upload reference images
@@ -87,11 +92,11 @@ export class SkalioClient {
     const tok = token || this.token;   // `token` override lets article search use the shared (mat) token
     await acquireRate(tok, category);
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch(`${BASE}${path}`, {
+      const res = await trackedFetch(`${BASE}${path}`, {
         method,
         headers: { accept: 'application/json, text/plain, */*', authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
         body: body ? JSON.stringify(body) : undefined,
-      });
+      }, OLD_REQ_TIMEOUT_MS);
       // Retry 429 (rate) and — for READS — transient 5xx (the article endpoint returns 500 "timed out"
       // under load). Reads are idempotent so retrying is safe; writes only retry 429.
       if ((res.status === 429 || (res.status >= 500 && category === 'read')) && attempt < 4) {
@@ -123,7 +128,7 @@ export class SkalioClient {
   async pingOldApi() {
     const t0 = Date.now();
     try {
-      const res = await fetch(`${BASE}/api/admin/auth/get-session?token=${encodeURIComponent(this.token)}`, { headers: this.headers() });
+      const res = await trackedFetch(`${BASE}/api/admin/auth/get-session?token=${encodeURIComponent(this.token)}`, { headers: this.headers() }, 8000);
       return { ok: res.ok, status: res.status, ms: Date.now() - t0 };
     } catch (e) { return { ok: false, error: e.message, ms: Date.now() - t0 }; }
   }
@@ -132,7 +137,7 @@ export class SkalioClient {
     if (!this.publicToken || this.publicToken.startsWith('PASTE_')) return { ok: false, reason: 'no_token' };
     const t0 = Date.now();
     try {
-      const res = await fetch(`${PUBLIC_BASE}/public/v1/feeds`, { headers: { authorization: `Bearer ${this.publicToken}`, accept: 'application/json' } });
+      const res = await trackedFetch(`${PUBLIC_BASE}/public/v1/feeds`, { headers: { authorization: `Bearer ${this.publicToken}`, accept: 'application/json' } }, 8000);
       return { ok: res.ok, status: res.status, ms: Date.now() - t0 };
     } catch (e) { return { ok: false, error: e.message, ms: Date.now() - t0 }; }
   }
@@ -349,11 +354,19 @@ export class SkalioClient {
     if (process.env.DRY_RUN === 'on') body = { ...body, dry_run: true };   // see Skalio's resolved payload, don't launch
     await acquireRate(this.publicToken, 'ai');
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch(`${PUBLIC_BASE}/public/v1/ai-campaigns`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${this.publicToken}`, 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      });
+      let res;
+      try {
+        res = await trackedFetch(`${PUBLIC_BASE}/public/v1/ai-campaigns`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${this.publicToken}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }, LAUNCH_TIMEOUT_MS);
+      } catch (e) {
+        // Abort/timeout: the async pipeline may have ALREADY created the campaign, so NEVER retry
+        // (non-idempotent) — treat exactly like a gateway timeout: submitted but unconfirmed.
+        console.warn(`[V1 ai-campaigns SUBMITTED (client timeout, unconfirmed)] keyword="${body?.mainKeyword || ''}" lang="${body?.language || ''}": ${e.message}`);
+        return { status: 'SUBMITTED', unconfirmed: true, httpStatus: 0, clientTimeout: true };
+      }
       if (res.status === 429 && attempt < 5) {
         note429(this.publicToken, 'ai');   // live monitoring
         const ra = Number(res.headers.get('retry-after'));
@@ -403,11 +416,11 @@ export class SkalioClient {
       const t = setTimeout(() => ctrl.abort(), timeoutMs);   // never hang forever
       let res;
       try {
-        res = await fetch(`${PUBLIC_BASE}${path}`, {
+        res = await trackedFetch(`${PUBLIC_BASE}${path}`, {
           method,
           headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
           body: body ? JSON.stringify(body) : undefined,
-          signal: ctrl.signal,
+          signal: ctrl.signal,   // own AbortController already bounds this; trackedFetch just counts it
         });
       } catch (e) {
         clearTimeout(t);
@@ -543,7 +556,7 @@ export class SkalioClient {
 export async function pingFacebook() {
   const t0 = Date.now();
   try {
-    const res = await fetch('https://graph.facebook.com/v19.0/', { method: 'GET' });
+    const res = await trackedFetch('https://graph.facebook.com/v19.0/', { method: 'GET' }, 8000);
     return { ok: res.status < 500, status: res.status, ms: Date.now() - t0 };
   } catch (e) { return { ok: false, error: e.message, ms: Date.now() - t0 }; }
 }

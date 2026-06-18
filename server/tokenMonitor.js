@@ -4,6 +4,7 @@
 
 import { snapshotBuckets, RATE_LIMITS } from './rateLimiter.js';
 import { getTokenOwners, getPublicTokenPool, getOldApiTokenPool } from './store.js';
+import { outboundStats } from './httpClient.js';
 
 const maskToken = (t) => {
   if (!t) return '';
@@ -116,6 +117,7 @@ export function buildUsageReport() {
     pool,
     pickerNext: next,
     totals: { granted: totalGranted, throttled: totalThrottled, oldPoolTokens: getOldApiTokenPool().length },
+    outbound: outboundStats(),   // live outbound socket usage (inFlight/peak/total/timedOut) — leak watch
     limits: RATE_LIMITS,
     history: history.slice(),
     sampledAt: new Date().toISOString(),

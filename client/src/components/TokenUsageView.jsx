@@ -171,6 +171,16 @@ export default function TokenUsageView() {
                 <Stat label="busy tokens" value={pool.busyTokens} />
                 <Stat label="old-api tokens" value={data.totals.oldPoolTokens} />
               </div>
+              {data.outbound && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, padding: '10px 12px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', alignSelf: 'center' }}>OUTBOUND SOCKETS</span>
+                  <Stat label="in flight now" value={data.outbound.inFlight} danger={data.outbound.inFlight > 80} />
+                  <Stat label="peak" value={data.outbound.peak} danger={data.outbound.peak > 120} />
+                  <Stat label="total" value={data.outbound.total} />
+                  <Stat label="timed out" value={data.outbound.timedOut} danger={data.outbound.timedOut > 0} />
+                  <Stat label="errors" value={data.outbound.errors} />
+                </div>
+              )}
               {data.pickerNext && (
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                   Next token the pool would pick: <b style={{ color: 'var(--text)' }}>{data.pickerNext.buyer}</b> ({data.pickerNext.available} reads free)
