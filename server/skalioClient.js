@@ -64,6 +64,13 @@ export class SkalioClient {
     return best || this.publicToken;
   }
 
+  // True when this buyer has a usable skl_live token. Public (skl_live) is the primary path for
+  // ALL data reads (presets, ad-spy preview, etc.); the old-API token is only a fallback for legacy
+  // buyers without a skl_live token, plus channels-per-feed + article search.
+  #hasPublic() {
+    return !!this.publicToken && !this.publicToken.startsWith('PASTE_');
+  }
+
   headers() {
     return {
       accept: 'application/json, text/plain, */*',
@@ -226,7 +233,10 @@ export class SkalioClient {
   // Grouped keyword folders (ranked). Pass groupBy:'main_keyword'.
   // feedProvider omitted = all competitors. mainKeywordContains = keyword search.
   async adSpyKeywordFolders({ date, language, feedProvider, mediaType, daysRunning, mainKeywordContains, urlCategoryIds = 1, page = 1, limit = 50 }) {
-    if (!this.token) {
+    // ALWAYS use the public (skl_live) path + shared pool for the preview scan — even for buyers who
+    // also hold an old-API token. Old tokens are reserved for channels + article search. Old-API is a
+    // fallback only for legacy buyers with no skl_live token.
+    if (this.#hasPublic()) {
       const json = await this.#publicAdsSpy({
         groupBy: 'main_keyword', sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
         date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
@@ -243,7 +253,7 @@ export class SkalioClient {
 
   // The ads inside one keyword folder.
   async adSpyKeywordAds({ keyword, date, language, feedProvider, mediaType, daysRunning, urlCategoryIds = 1, page = 1, limit = 50 }) {
-    if (!this.token) {
+    if (this.#hasPublic()) {
       // Public has no folder cursor — filter by exact mainKeyword instead (same teaser rows).
       const json = await this.#publicAdsSpy({
         mainKeyword: keyword, sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
@@ -268,10 +278,10 @@ export class SkalioClient {
   }
 
   async listPresets(userId, presetType = 'ai') {
-    if (!this.token) {
-      // New-API: GET /public/v1/presets (token-scoped). Only campaign ('ai') presets are exposed;
-      // ai-creative isn't, so the UI falls back to the General + instructions creative.
-      if (presetType !== 'ai') return [];
+    // Campaign ('ai') presets: ALWAYS via the buyer's OWN skl_live token (public API), even for buyers
+    // who also hold an old-API token. Old tokens are reserved for channels + article search. Only
+    // 'ai-creative' presets stay on the old API — they're not exposed on the public API at all.
+    if (presetType === 'ai' && this.#hasPublic()) {
       const key = `pub:${this.publicToken}`;
       const hit = _presetsCache.get(key);
       if (hit && Date.now() - hit.at < PRESETS_TTL_MS) return hit.data;   // fresh: no network (dodges the timeout at launch)
@@ -284,7 +294,8 @@ export class SkalioClient {
         throw e;
       }
     }
-    if (!userId) return [];
+    // ai-creative presets (or legacy buyers with no skl_live token) → old API.
+    if (!this.token || !userId) return [];
     const key = `old:${userId}:${presetType}`;
     const hit = _presetsCache.get(key);
     if (hit && Date.now() - hit.at < PRESETS_TTL_MS) return hit.data;
