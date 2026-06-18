@@ -144,7 +144,10 @@ export function buildPublicLaunchPayload(spec, opts = {}) {
       bidStrategy,
       ...(bidStrategy === 'min_roas' ? { targetRoas: roasDecimal(cfg.targetRoas) } : {}),
       optimization,
+      // RSOC feeds (e.g. Mine) read the pixel from the per-feed map, not the top-level pixelId — send
+      // both so every feed gets OUR pixel instead of Skalio's stale channel default.
       pixelId: CUSTOM_PIXEL_BY_FEED[feed] || '',
+      ...(CUSTOM_PIXEL_BY_FEED[feed] ? { pixelByFeed: { [feed]: CUSTOM_PIXEL_BY_FEED[feed] } } : {}),
       pixelEvent: 'purchase',
       startTime: 'tomorrow',
       ...(cat ? { specialCategory: cat } : {}),
