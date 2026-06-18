@@ -234,11 +234,11 @@ export class SkalioClient {
   // Grouped keyword folders (ranked). Pass groupBy:'main_keyword'.
   // feedProvider omitted = all competitors. mainKeywordContains = keyword search.
   async adSpyKeywordFolders({ date, language, feedProvider, mediaType, daysRunning, mainKeywordContains, urlCategoryIds = 1, page = 1, limit = 50 }) {
-    // Ad-spy is SHARED, public competitor data (identical for every buyer), so use the OLD API when
-    // available — it's fast and reliable, and the preview scan fires dozens of these calls. The public
-    // API is too slow/overloaded for that volume (it times out and starves the status ping + launches).
-    // Public path is used ONLY for buyers with no old-API token.
-    if (!this.token) {
+    // ALWAYS use the public (skl_live) path + shared pool for the preview scan — including mat/ap/tale —
+    // so old-token buyers exercise the EXACT same path as skl_live-only buyers (if it works for one, it
+    // works for all). Public reads are capped at 100/min/token (headroom under Skalio's 120) + pool.
+    // Old API is a fallback only for a legacy buyer with no skl_live token.
+    if (this.#hasPublic()) {
       const json = await this.#publicAdsSpy({
         groupBy: 'main_keyword', sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
         date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
@@ -255,8 +255,8 @@ export class SkalioClient {
 
   // The ads inside one keyword folder.
   async adSpyKeywordAds({ keyword, date, language, feedProvider, mediaType, daysRunning, urlCategoryIds = 1, page = 1, limit = 50 }) {
-    // Ad-spy = shared public data → OLD API when available (fast); public path only for buyers with no old token.
-    if (!this.token) {
+    // ALWAYS public (skl_live) + pool, including mat/ap/tale — same path as skl_live-only buyers.
+    if (this.#hasPublic()) {
       // Public has no folder cursor — filter by exact mainKeyword instead (same teaser rows).
       const json = await this.#publicAdsSpy({
         mainKeyword: keyword, sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
