@@ -146,6 +146,9 @@ export function buildPublicLaunchPayload(spec, opts = {}) {
     const pixelId = (bidStrategy === 'lowest_cost' && (feed === 'mine' || feed === 'predicto'))
       ? LOWCOST_PIXEL
       : (CUSTOM_PIXEL_BY_FEED[feed] || '');
+    // Mine keeps assigning "Pixel - RSOC - MM - TT" instead of "Pixel - RSOC - MM" — pass the
+    // pixel NAME alongside the id for Mine so Skalio resolves to the same pixel as the preset path.
+    const pixelNameField = feed === 'mine' ? { pixelName: 'Pixel - RSOC - MM' } : {};
     return {
       ...base,
       minAge: 18, maxAge: 65, gender: 'all',
@@ -156,6 +159,7 @@ export function buildPublicLaunchPayload(spec, opts = {}) {
       targetRoas: roasDecimal(cfg.targetRoas),
       optimization,
       pixelId,
+      ...pixelNameField,
       pixelEvent: 'purchase',
       startTime: 'tomorrow',
       ...(cat ? { specialCategory: cat } : {}),
