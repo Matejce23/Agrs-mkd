@@ -473,7 +473,6 @@ export default function AILaunchView() {
           <div style={field}><label style={lbl}>Preset</label>
             <select style={sel} value={p.presetSel} onChange={(e) => set('presetSel', e.target.value)}>
               <option value="auto">Auto tROAS (by category)</option>
-              <option value="custom">Custom Preset</option>
               {presets.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
             </select></div>
           <div style={field}><label style={lbl}>Creative</label>
