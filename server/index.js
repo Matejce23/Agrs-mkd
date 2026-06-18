@@ -180,16 +180,62 @@ async function resolveCreatives({ client, user, creativeMode, creativePresetId }
   } catch { return []; }
 }
 
+// --- Shared facets cache (competitor + language dropdowns) ---
+// Skalio's grouped public /ads-spy facets take 90s+ and frequently time out for skl_live-only buyers,
+// leaving the competitor/language dropdowns empty. Facets are GLOBAL catalog data (same for everyone),
+// so we cache one shared copy: a fresh hit is instant; a stale hit serves immediately and refreshes in
+// the background; and a boot/interval warmer fills it via a shared OLD-API buyer (mat) whose facets
+// endpoint is fast and reliable — so New-API-only buyers always get a populated dropdown from cache.
+const FACETS_TTL_MS = Number(process.env.FACETS_CACHE_TTL_MS) || 20 * 60 * 1000;
+let FACETS_CACHE = { at: 0, data: null };   // { feedProviders:[{name,count}], languages:[{name,count}] }
+let FACETS_INFLIGHT = null;
+const ymdTZ = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+
+async function refreshFacets(client) {
+  if (FACETS_INFLIGHT) return FACETS_INFLIGHT;   // dedupe concurrent refreshes (the call is slow)
+  FACETS_INFLIGHT = (async () => {
+    try {
+      // 2-day window: fewer rows to group = faster + far less likely to time out (counts are only for the dropdown).
+      const end = new Date(); const start = new Date(end.getTime() - 2 * 86400000);
+      const f = await client.adSpyFacets({ date: `${ymdTZ(start)},${ymdTZ(end)}` });
+      const data = {
+        feedProviders: (f.feedProviders?.items || []).map((x) => ({ name: x.name, count: x.count })),
+        languages: (f.languages?.items || []).map((x) => ({ name: x.name, count: x.count })),
+      };
+      if (data.feedProviders.length || data.languages.length) FACETS_CACHE = { at: Date.now(), data };   // never cache an empty (failed) result
+      return FACETS_CACHE.data;
+    } catch (e) { console.warn('[facets refresh]', e.message); return FACETS_CACHE.data; }
+    finally { FACETS_INFLIGHT = null; }
+  })();
+  return FACETS_INFLIGHT;
+}
+
+// Serve facets: fresh from cache; else stale-now + background refresh; else (cold) wait for one fetch.
+async function getFacets(client) {
+  const fresh = FACETS_CACHE.data && (Date.now() - FACETS_CACHE.at < FACETS_TTL_MS);
+  if (fresh) return FACETS_CACHE.data;
+  if (FACETS_CACHE.data) { refreshFacets(client).catch(() => {}); return FACETS_CACHE.data; }   // stale-while-revalidate
+  try { await refreshFacets(client); } catch { /* */ }
+  return FACETS_CACHE.data || { feedProviders: [], languages: [] };
+}
+
+// Keep the shared cache warm via mat's OLD-API facets (fast + reliable) so New-API-only buyers never
+// hit a cold/slow fetch. Fire shortly after boot, then on an interval.
+const FACETS_WARM_USER = process.env.SHARED_OLDAPI_USER || 'mat';
+async function warmFacets() {
+  try { await refreshFacets(buildClient(FACETS_WARM_USER)); } catch (e) { console.warn('[facets warm]', e.message); }
+}
+setTimeout(warmFacets, 5000);
+setInterval(warmFacets, Math.max(60000, FACETS_TTL_MS - 60000));
+
 app.get('/api/launch/options', requireAuth, async (req, res) => {
   try {
     const client = buildClient(req.user.sub);
-    const end = new Date(); const start = new Date(end.getTime() - 6 * 86400000);
-    const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
-    // Facets feed only the filter-dropdown counts — never let a slow/failed facets call 502 the
-    // whole launch screen. Degrade to empty facets (no counts) and carry on.
-    let facets = {};
-    try { facets = await client.adSpyFacets({ date: `${ymd(start)},${ymd(end)}` }); }
-    catch (e) { console.warn('[launch/options facets]', e.message); }
+    const ymd = ymdTZ;
+    // Facets feed only the filter-dropdown counts — never let a slow/failed facets call 502 the whole
+    // launch screen. Served from the shared cache (warmed via mat's fast OLD-API), so New-API-only
+    // buyers get a populated dropdown even when their own public facets call would time out.
+    const facetsData = await getFacets(client);
     let channels = {};
     try { channels = await client.freeChannelsCount(); } catch (e) { console.warn('[channels]', e.message); }
     // Channel counts are the same for every buyer (shared/public info). New-API-only buyers have no
@@ -209,8 +255,8 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
       presetCoverage.housing = !!matchPresetForCategory(presets, 'housing');
     } catch (e) { console.warn('[preset-coverage]', e.message); }
     res.json({
-      feedProviders: (facets.feedProviders?.items || []).map((x) => ({ name: x.name, count: x.count })),
-      languages: (facets.languages?.items || []).map((x) => ({ name: x.name, count: x.count })),
+      feedProviders: facetsData.feedProviders || [],
+      languages: facetsData.languages || [],
       feeds: LAUNCH_FEEDS.map((name) => ({ name, channels: Number(channels?.[name] ?? channels?.data?.[name] ?? 0) })),
       presetCoverage,
       // fixed geo templates (country-code lists) so the Custom geo builder can offer them

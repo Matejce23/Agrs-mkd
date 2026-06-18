@@ -19,6 +19,13 @@ const METRICS = [
   'ts_cr', 'purchases_conversion_value', 'roas',
 ];
 
+// Resilient cache for the slow public /presets endpoint (30s+, frequently times out). Once a buyer's
+// presets load we keep them: a fresh hit (<TTL) skips the network entirely — so a launch fired right
+// after opening the screen never re-times-out — and on ANY fetch error we serve the last good list.
+// Stale beats empty: an empty preset list makes every category skip with "no preset configured".
+const PRESETS_TTL_MS = Number(process.env.PRESETS_CACHE_TTL_MS) || 10 * 60 * 1000;
+const _presetsCache = new Map();   // key -> { at, data }
+
 export class SkalioClient {
   constructor({ token, publicToken, buyerCode, adAccountIds, readTokenPool, articleTokenPool }) {
     this.token = token;
@@ -200,8 +207,10 @@ export class SkalioClient {
       // ads-spy endpoint is slow for New-API-only buyers — give it a longer timeout and DEGRADE
       // GRACEFULLY (empty facets) on failure so a slow facets call never breaks the launch screen.
       const safe = async (params) => {
-        try { return await this.#publicAdsSpy(params, { timeoutMs: 90000 }); }
-        catch (e) { console.warn('[adSpyFacets]', e.message); return { data: [] }; }
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try { return await this.#publicAdsSpy(params, { timeoutMs: 60000 }); }
+          catch (e) { if (attempt === 0) { await sleep(1000); continue; } console.warn('[adSpyFacets]', e.message); return { data: [] }; }
+        }
       };
       const [fp, lng] = await Promise.all([
         safe({ groupBy: 'feed_provider', date, urlCategoryIds, sortDir: 'desc', page: 1, limit: 50 }),
@@ -263,15 +272,46 @@ export class SkalioClient {
       // New-API: GET /public/v1/presets (token-scoped). Only campaign ('ai') presets are exposed;
       // ai-creative isn't, so the UI falls back to the General + instructions creative.
       if (presetType !== 'ai') return [];
-      const json = await this.#publicReq('/public/v1/presets', { method: 'GET', category: 'read', timeoutMs: 30000 });
-      return (json.data || [])
-        .filter((p) => !p.presetType || p.presetType === 'ai')
-        .map((p) => ({ id: p.id, name: p.name, feeds: p.feeds }));
+      const key = `pub:${this.publicToken}`;
+      const hit = _presetsCache.get(key);
+      if (hit && Date.now() - hit.at < PRESETS_TTL_MS) return hit.data;   // fresh: no network (dodges the timeout at launch)
+      try {
+        const data = await this.#fetchPublicPresets();
+        _presetsCache.set(key, { at: Date.now(), data });
+        return data;
+      } catch (e) {
+        if (hit) { console.warn('[listPresets] public timeout — serving %d cached presets:', hit.data.length, e.message); return hit.data; }
+        throw e;
+      }
     }
     if (!userId) return [];
-    const qs = buildQuery({ presetType, userId, _t: Date.now() });
-    const json = await this.#req(`/api/ai-campaign/presets?${qs}`);
-    return json.data || [];
+    const key = `old:${userId}:${presetType}`;
+    const hit = _presetsCache.get(key);
+    if (hit && Date.now() - hit.at < PRESETS_TTL_MS) return hit.data;
+    try {
+      const qs = buildQuery({ presetType, userId, _t: Date.now() });
+      const json = await this.#req(`/api/ai-campaign/presets?${qs}`);
+      const data = json.data || [];
+      _presetsCache.set(key, { at: Date.now(), data });
+      return data;
+    } catch (e) {
+      if (hit) { console.warn('[listPresets] old-api error — serving cached:', e.message); return hit.data; }
+      throw e;
+    }
+  }
+
+  // Fetch + normalize public presets, retrying once on the frequent slow-timeout (bumped to 45s).
+  async #fetchPublicPresets() {
+    let lastErr;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const json = await this.#publicReq('/public/v1/presets', { method: 'GET', category: 'read', timeoutMs: 45000 });
+        return (json.data || [])
+          .filter((p) => !p.presetType || p.presetType === 'ai')
+          .map((p) => ({ id: p.id, name: p.name, feeds: p.feeds }));
+      } catch (e) { lastErr = e; if (attempt === 0) await sleep(1500); }
+    }
+    throw lastErr;
   }
 
   async createAICampaign(body) {
