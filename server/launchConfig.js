@@ -42,9 +42,9 @@ export const DOMAINS_BY_FEED = { predicto: PREDICTO_DOMAINS, mine: MINE_DOMAINS,
 
 // Custom Preset (no-preset launch) pixels per feed — hardcoded per buyer request.
 export const CUSTOM_PIXEL_BY_FEED = {
-  mine: '4312473092232443',
-  predicto: '1766844510712985',
-  tarzo: '2300469987129864',
+  mine: '4312473092232443',     // Pixel - RSOC - MM
+  predicto: '1460465192241342', // Pixel - RSOC - PRD
+  tarzo: '2300469987129864',    // Pixel - RSOC - Tarzo
 };
 
 // Mine article styles — only the "(Image)" variants (embed an image header on the landing page).
