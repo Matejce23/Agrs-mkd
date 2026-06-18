@@ -3,7 +3,7 @@
 // Budgets in the Skalio API are in CENTS (1300 = $13, 500 = $5). This client converts:
 // reads return dollars; writes accept dollars and send cents.
 
-import { acquireRate, peekRate } from './rateLimiter.js';
+import { acquireRate, peekRate, note429 } from './rateLimiter.js';
 
 const BASE = process.env.SKALIO_BASE_URL || 'https://skalio-487118111089.europe-west1.run.app';
 // Public API (separate base + skl_live_ token) — used ONLY to upload reference images
@@ -95,6 +95,7 @@ export class SkalioClient {
       // Retry 429 (rate) and — for READS — transient 5xx (the article endpoint returns 500 "timed out"
       // under load). Reads are idempotent so retrying is safe; writes only retry 429.
       if ((res.status === 429 || (res.status >= 500 && category === 'read')) && attempt < 4) {
+        if (res.status === 429) note429(tok, category);   // live monitoring
         const ra = Number(res.headers.get('retry-after'));
         const waitMs = (Number.isFinite(ra) && ra > 0 ? ra : Math.min(20, 2 ** attempt)) * 1000;
         await sleep(waitMs);
@@ -354,6 +355,7 @@ export class SkalioClient {
         body: JSON.stringify(body),
       });
       if (res.status === 429 && attempt < 5) {
+        note429(this.publicToken, 'ai');   // live monitoring
         const ra = Number(res.headers.get('retry-after'));
         await sleep((Number.isFinite(ra) && ra > 0 ? ra : Math.min(60, 2 ** attempt)) * 1000);
         continue;
@@ -414,6 +416,7 @@ export class SkalioClient {
       }
       clearTimeout(t);
       if (res.status === 429 && attempt < 5) {
+        note429(token, rateCat);   // live monitoring
         const ra = Number(res.headers.get('retry-after'));
         await sleep((Number.isFinite(ra) && ra > 0 ? ra : Math.min(60, 2 ** attempt)) * 1000);
         continue;

@@ -52,6 +52,26 @@ export function getOldApiTokenPool() {
   return [...out];
 }
 
+// Token -> owner mapping for the admin live-monitor (server-side only; tokens masked before display).
+// One entry per (token, kind) across all users. kind: 'public' (skl_live_) | 'old' (JWT).
+export function getTokenOwners() {
+  const out = [];
+  for (const u of load()) {
+    const name = u.displayName || u.username;
+    if (u.skalioPublicToken && u.skalioPublicToken.startsWith('skl_live_')) {
+      out.push({ token: u.skalioPublicToken, kind: 'public', username: u.username, displayName: name, buyerCode: u.buyerCode });
+    }
+    if (u.skalioToken && !String(u.skalioToken).startsWith('PASTE_') && String(u.skalioToken).split('.').length === 3) {
+      out.push({ token: u.skalioToken, kind: 'old', username: u.username, displayName: name, buyerCode: u.buyerCode });
+    }
+  }
+  const env = process.env.SKALIO_PUBLIC_TOKEN;
+  if (env && env.startsWith('skl_live_') && !out.some((o) => o.token === env)) {
+    out.push({ token: env, kind: 'public', username: '(env)', displayName: 'Shared (env)', buyerCode: '' });
+  }
+  return out;
+}
+
 export function getPublicTokenPool() {
   const out = new Set();
   for (const u of load()) {

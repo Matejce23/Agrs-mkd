@@ -27,6 +27,11 @@ class Bucket {
     this.tokens = this.capacity;
     this.last = Date.now();
     this.chain = Promise.resolve();
+    // Live monitoring counters (in-memory only, reset on restart). No API load.
+    this.granted = 0;        // total slots consumed (requests sent) through this bucket
+    this.throttled = 0;      // total 429s observed for this token+category
+    this.lastAt = 0;         // last time a slot was granted (epoch ms)
+    this.waited = 0;         // total times a caller had to wait for budget (self-throttle hits)
   }
 
   acquire() {
@@ -37,11 +42,13 @@ class Bucket {
   }
 
   async #take() {
+    let waitedHere = false;
     for (;;) {
       const now = Date.now();
       this.tokens = Math.min(this.capacity, this.tokens + (now - this.last) * this.ratePerMs);
       this.last = now;
-      if (this.tokens >= 1) { this.tokens -= 1; return; }
+      if (this.tokens >= 1) { this.tokens -= 1; this.granted += 1; this.lastAt = now; if (waitedHere) this.waited += 1; return; }
+      waitedHere = true;
       const waitMs = Math.ceil((1 - this.tokens) / this.ratePerMs);
       await sleep(waitMs);
     }
@@ -51,6 +58,12 @@ class Bucket {
   peek() {
     const now = Date.now();
     return Math.min(this.capacity, this.tokens + (now - this.last) * this.ratePerMs);
+  }
+
+  note429() { this.throttled += 1; }
+
+  stats() {
+    return { capacity: this.capacity, available: this.peek(), granted: this.granted, throttled: this.throttled, waited: this.waited, lastAt: this.lastAt };
   }
 }
 
@@ -72,6 +85,22 @@ export function acquireRate(token, category = 'read') {
 // Available budget for a token+category right now (no consume) — used to pick the idlest token.
 export function peekRate(token, category = 'read') {
   return bucketFor(token, category).peek();
+}
+
+// Record a server 429 against a token+category (for live monitoring).
+export function note429(token, category = 'read') {
+  bucketFor(token, category).note429();
+}
+
+// Snapshot ALL live buckets (token+category) with their counters — read straight from memory, no API
+// calls. Powers the admin token-usage dashboard. Only tokens that have been used appear here.
+export function snapshotBuckets() {
+  const out = [];
+  for (const [key, b] of buckets) {
+    const i = key.lastIndexOf(':');
+    out.push({ token: key.slice(0, i), category: key.slice(i + 1), ...b.stats() });
+  }
+  return out;
 }
 
 // Test helpers

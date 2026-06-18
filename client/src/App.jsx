@@ -6,7 +6,8 @@ import AILaunchView from './components/AILaunchView.jsx';
 import PromptLibraryView from './components/PromptLibraryView.jsx';
 import RelaunchView from './components/RelaunchView.jsx';
 import AutoOpenView from './components/AutoOpenView.jsx';
-import { getToken, logout } from './api.js';
+import TokenUsageView from './components/TokenUsageView.jsx';
+import { getToken, logout, getMe } from './api.js';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -18,6 +19,11 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('skalio.theme', theme);
   }, [theme]);
+
+  // Repopulate the user (incl. admin flag) after a refresh — the session token survives but `user` doesn't.
+  useEffect(() => {
+    if (authed && !user) getMe().then(setUser).catch(() => {});
+  }, [authed, user]);
 
   function onAuthed(u) { setUser(u); setAuthed(true); }
   function onLogout() { logout(); setAuthed(false); setUser(null); }
@@ -36,6 +42,7 @@ export default function App() {
       {page === 'auto-open' && <AutoOpenView />}
       {page === 'prompts' && <PromptLibraryView />}
       {page === 'bot-settings' && <SettingsView />}
+      {page === 'token-usage' && <TokenUsageView />}
     </div>
   );
 }

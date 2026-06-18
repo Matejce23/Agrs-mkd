@@ -30,6 +30,9 @@ export async function login(username, password) {
 
 export function logout() { setToken(null); }
 
+export function getMe() { return req('/api/me'); }
+export function getTokenUsage() { return req('/api/admin/token-usage'); }
+
 export function getSuggestions() { return req('/api/suggestions'); }
 
 export function getRules() { return req('/api/rules'); }

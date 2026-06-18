@@ -21,8 +21,12 @@ import { DEFAULT_FEEDS } from './launchConfig.js';
 import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL, GEO_TEMPLATES, classifyCategory } from './launchClassify.js';
 import { DEFAULT_AI_CREATIVE_INSTRUCTIONS } from './launchConfig.js';
 import { pingFacebook } from './skalioClient.js';
+import { buildUsageReport, startTokenSampler } from './tokenMonitor.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+// Admins who can see the live token-usage dashboard (mat by default). Comma-separated usernames.
+const ADMIN_USERS = (process.env.ADMIN_USERS || 'mat').split(',').map((s) => s.trim()).filter(Boolean);
 const app = express();
 app.use(express.json({ limit: '25mb' })); // large AI-launch batches (items + fix creatives)
 
@@ -35,7 +39,14 @@ app.post('/api/login', (req, res) => {
 });
 
 app.get('/api/me', requireAuth, (req, res) => {
-  res.json({ username: req.user.sub, displayName: req.user.name });
+  res.json({ username: req.user.sub, displayName: req.user.name, isAdmin: ADMIN_USERS.includes(req.user.sub) });
+});
+
+// Live token-usage / pool-health dashboard — ADMIN (mat) only. Reads in-memory rate-limiter state;
+// makes NO Skalio API calls, so polling it adds zero load to the API.
+app.get('/api/admin/token-usage', requireAuth, (req, res) => {
+  if (!ADMIN_USERS.includes(req.user.sub)) return res.status(403).json({ error: 'forbidden' });
+  res.json(buildUsageReport());
 });
 
 // ---- suggestions (read-only) ----
@@ -287,6 +298,29 @@ app.get('/api/launch/creative-presets', requireAuth, async (req, res) => {
 
 // Live API status for the launch screen: Old (internal) + New (public) Skalio + Facebook Graph.
 // Each check is capped so the endpoint always returns fast even if one hangs.
+//
+// The NEW (public) API status is CACHED, not pinged on every poll. Every user's launch screen polls
+// this endpoint frequently, and the New-API ping hits the weak public API — so polling it live was
+// itself adding load and slowing the API. Instead we ping it at most once per few minutes (shared
+// across ALL users, deduped) and serve the cached result in between. The bar shows the last-known
+// (green) state and only refreshes occasionally in the background, so it never slows the API.
+let _newApiStatus = { at: 0, result: null };
+let _newApiInflight = null;
+const NEWAPI_PING_TTL_MS = Number(process.env.NEWAPI_PING_TTL_MS) || 5 * 60 * 1000;
+function refreshNewApiStatus(client) {
+  if (_newApiInflight) return _newApiInflight;   // one ping at a time, no matter how many users poll
+  _newApiInflight = (async () => {
+    try {
+      const r = await Promise.race([
+        Promise.resolve(client.pingNewApi()).catch((e) => ({ ok: false, error: e.message })),
+        new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: 'timeout' }), 10000)),
+      ]);
+      if ((r && r.ok) || !_newApiStatus.result) _newApiStatus = { at: Date.now(), result: r };   // keep last GREEN; only overwrite green with a fresh green (or seed if empty)
+      return _newApiStatus.result;
+    } finally { _newApiInflight = null; }
+  })();
+  return _newApiInflight;
+}
 app.get('/api/launch/status', requireAuth, async (req, res) => {
   const withTimeout = (p, ms = 6000) => Promise.race([
     Promise.resolve(p).catch((e) => ({ ok: false, error: e.message })),
@@ -294,11 +328,15 @@ app.get('/api/launch/status', requireAuth, async (req, res) => {
   ]);
   let client;
   try { client = buildClient(req.user.sub); } catch (e) { return res.status(500).json({ error: e.message }); }
-  const [skalioOld, skalioNew, facebook] = await Promise.all([
+  // Old API + Facebook are cheap/robust → check live. New (public) API → served from cache.
+  const [skalioOld, facebook] = await Promise.all([
     withTimeout(client.pingOldApi()),
-    withTimeout(client.pingNewApi()),
     withTimeout(pingFacebook()),
   ]);
+  const now = Date.now();
+  if (!_newApiStatus.result) { await refreshNewApiStatus(client); }                     // first ever: seed once
+  else if (now - _newApiStatus.at >= NEWAPI_PING_TTL_MS) { refreshNewApiStatus(client).catch(() => {}); }   // stale: refresh in BACKGROUND, serve cache now
+  const skalioNew = _newApiStatus.result ? { ..._newApiStatus.result, cached: true } : { ok: true, cached: true };
   res.json({ skalioOld, skalioNew, facebook, checkedAt: new Date().toISOString() });
 });
 
@@ -708,6 +746,7 @@ if (existsSync(clientDist)) {
 const PORT = process.env.PORT || 8080;
 app.listen(PORT, () => {
   console.log(`Skalio Optimizer on :${PORT} (tz ${TIMEZONE})`);
+  startTokenSampler();   // live token-usage sampling for the admin dashboard (in-memory, no API calls)
   // Optimizer bot disabled: this dashboard is launch-only now. The hourly scheduler
   // no longer runs (no automatic budget/tROAS/kill writes). Set BOT_SCHEDULER=on to
   // re-enable. The manual /api/bot/test-run endpoint still works if ever needed.

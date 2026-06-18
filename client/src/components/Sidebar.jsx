@@ -9,11 +9,13 @@ const NAV = [
 ];
 
 export default function Sidebar({ page, setPage, user, theme, toggleTheme, onLogout }) {
+  // Admin-only items (mat) appended at the bottom.
+  const nav = user?.isAdmin ? [...NAV, { id: 'token-usage', label: 'Token Monitor', ico: '📊' }] : NAV;
   return (
     <aside className="sidebar">
       <div className="brand"><span className="logo">S</span> Skalio</div>
 
-      {NAV.map((n) => {
+      {nav.map((n) => {
         if (!n.children) {
           return (
             <button key={n.id} className={`nav-item ${page === n.id ? 'active' : ''}`} onClick={() => setPage(n.id)}>

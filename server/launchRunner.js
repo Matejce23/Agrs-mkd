@@ -235,7 +235,19 @@ export async function collectTargets(client, params, ctx = {}) {
   // Scan pages until we have `quantity` items or Ad Spy is exhausted. Folders within a page run
   // CONCURRENTLY, and we PREFETCH the next page WHILE processing the current one — so there's never
   // an idle gap waiting on a page fetch and the per-folder ad reads stay pinned to the 120/min burst.
-  const fetchPage = async (page) => { try { return await client.adSpyKeywordFolders({ ...f, page, limit: 50 }); } catch { return null; } };
+  // Fetch one page of folders, RETRYING on a timeout/error before giving up. The public API can time
+  // out mid-scan; without retries a single slow page is read as "no more keywords" and truncates the
+  // whole preview (the "only 14 keywords" bug). Only a genuinely empty page ([]) means exhaustion.
+  const fetchPage = async (page) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { return await client.adSpyKeywordFolders({ ...f, page, limit: 50 }); }
+      catch (e) {
+        if (attempt < 2) { await sleep(1000 * (attempt + 1)); continue; }
+        if (process.env.LOG_SCAN !== 'off') console.warn('[scan page-fetch failed after retries] page=%s: %s', page, e && e.message);
+        return null;
+      }
+    }
+  };
   const runPage = async (folders) => {
     let idx = 0;
     const worker = async () => { while (idx < folders.length && items.length < quantity) await processFolder(folders[idx++]); };
