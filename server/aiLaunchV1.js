@@ -140,12 +140,6 @@ export function buildPublicLaunchPayload(spec, opts = {}) {
     const singleCountry = countries.length === 1 && countries[0] !== 'WW';
     const optimization = (bidStrategy === 'lowest_cost' && singleCountry) ? 'conversions' : 'value';
     const cat = specialCategoryApi(opts.category);   // 'credit' -> 'FINANCIAL_PRODUCTS_SERVICES'
-    // Pixel: the API accepts pixelId OR pixelName (only one required). Mine (RSOC) ignores our
-    // top-level pixelId and substitutes the channel's bound pixel, so for Mine we send the pixel
-    // by NAME instead and let Skalio resolve it. Other feeds keep the numeric pixelId.
-    const pixelField = feed === 'mine'
-      ? { pixelName: 'Pixel - RSOC - MM' }
-      : { pixelId: CUSTOM_PIXEL_BY_FEED[feed] || '' };
     return {
       ...base,
       minAge: 18, maxAge: 65, gender: 'all',
@@ -155,7 +149,13 @@ export function buildPublicLaunchPayload(spec, opts = {}) {
       // The no-preset API requires targetRoas even for lowest_cost (FB ignores it there). Always send it.
       targetRoas: roasDecimal(cfg.targetRoas),
       optimization,
-      ...pixelField,
+      // Last-resort pixel approach: send per-feed map AND pixelName=numeric id (no presetId).
+      pixelByFeed: {
+        mine: CUSTOM_PIXEL_BY_FEED.mine,
+        tarzo: CUSTOM_PIXEL_BY_FEED.tarzo,
+        predicto: CUSTOM_PIXEL_BY_FEED.predicto,
+      },
+      pixelName: CUSTOM_PIXEL_BY_FEED.mine,
       pixelEvent: 'purchase',
       startTime: 'tomorrow',
       ...(cat ? { specialCategory: cat } : {}),
