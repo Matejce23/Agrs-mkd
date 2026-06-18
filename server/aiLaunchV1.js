@@ -19,6 +19,10 @@ import { DEFAULT_FEEDS, DEFAULT_PRESET_ID, DEFAULT_AI_CREATIVE_INSTRUCTIONS, bui
 // Custom Preset: target ROAS comes from the UI as a PERCENT (100 = 1.0). The API wants a decimal.
 const roasDecimal = (pct) => { const n = Number(pct); return (Number.isFinite(n) && n > 0) ? n / 100 : 0.7; };
 
+// Meta retired the "Credit" special ad category — send FINANCIAL_PRODUCTS_SERVICES instead.
+const SPECIAL_CATEGORY_API = { credit: 'FINANCIAL_PRODUCTS_SERVICES', employment: 'employment', housing: 'housing' };
+const specialCategoryApi = (cat) => (cat && cat !== 'none' ? (SPECIAL_CATEGORY_API[cat] || cat) : undefined);
+
 // Public API image model. The public docs list gemini-* but gpt-image-2-low is ALSO accepted
 // (just undocumented) and is the only model we use — same as the Old API.
 const PUBLIC_IMAGE_MODEL = 'gpt-image-2-low';
@@ -135,14 +139,15 @@ export function buildPublicLaunchPayload(spec, opts = {}) {
     // target is a single specific country (not WW/multi); otherwise Value Optimization.
     const singleCountry = countries.length === 1 && countries[0] !== 'WW';
     const optimization = (bidStrategy === 'lowest_cost' && singleCountry) ? 'conversions' : 'value';
-    const cat = (opts.category && opts.category !== 'none') ? opts.category : undefined;
+    const cat = specialCategoryApi(opts.category);   // 'credit' -> 'FINANCIAL_PRODUCTS_SERVICES'
     return {
       ...base,
       minAge: 18, maxAge: 65, gender: 'all',
       platforms: ['facebook', 'instagram'], placements: 'all', device: 'mobile', os: 'all', format: 'single',
       dailyBudget: Number(cfg.dailyBudget) || 1,
       bidStrategy,
-      ...(bidStrategy === 'min_roas' ? { targetRoas: roasDecimal(cfg.targetRoas) } : {}),
+      // The no-preset API requires targetRoas even for lowest_cost (FB ignores it there). Always send it.
+      targetRoas: roasDecimal(cfg.targetRoas),
       optimization,
       pixelId: CUSTOM_PIXEL_BY_FEED[feed] || '',
       pixelEvent: 'purchase',

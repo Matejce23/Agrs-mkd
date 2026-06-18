@@ -285,6 +285,13 @@ export class SkalioClient {
       const e = new Error('No Skalio public (skl_live_) token configured — needed for V1 (public API) launches.');
       e.status = 400; throw e;
     }
+    // DEBUG: a one-line summary of the exact request (always), + the FULL request body unless
+    // LOG_AI_PAYLOAD=off. Pair this with the campaign-logs status updates to debug what Skalio does
+    // with what we send (e.g. the resolved pixel). Tip: set dry_run via DRY_RUN=on to NOT launch.
+    const sum = `feed=${JSON.stringify(body?.feed)} kw="${body?.mainKeyword || ''}" lang="${body?.language || ''}" bid=${body?.bidStrategy} budget=${body?.dailyBudget} troas=${body?.targetRoas} opt=${body?.optimization} pixelId=${body?.pixelId} cat=${body?.specialCategory || 'none'} article=${body?.article?.mode} presetId=${body?.presetId || 'none'}`;
+    if (process.env.LOG_AI_PAYLOAD === 'off') console.log('[V1 ai-campaigns REQUEST] %s', sum);
+    else console.log('[V1 ai-campaigns REQUEST] %s\n  BODY: %s', sum, JSON.stringify(body));
+    if (process.env.DRY_RUN === 'on') body = { ...body, dry_run: true };   // see Skalio's resolved payload, don't launch
     await acquireRate(this.publicToken, 'ai');
     for (let attempt = 0; ; attempt++) {
       const res = await fetch(`${PUBLIC_BASE}/public/v1/ai-campaigns`, {
@@ -310,11 +317,14 @@ export class SkalioClient {
           return { status: 'SUBMITTED', unconfirmed: true, httpStatus: res.status };
         }
         // Log the FULL Skalio response so the exact validation error is visible in Render logs.
-        console.error(`[V1 ai-campaigns FAILED ${res.status}] keyword="${body?.mainKeyword || ''}" lang="${body?.language || ''}"\n${t}`);
+        console.error('[V1 ai-campaigns RESPONSE FAIL %s] %s\n  RESPONSE: %s', res.status, sum, t);
         const e = new Error(`Skalio V1 ai-campaigns -> ${res.status}: ${t.slice(0, 500)}`);
         e.status = res.status; throw e;
       }
-      return res.json();
+      // DEBUG: log the FULL success response (processId/status, or the dry_run resolved_payload).
+      const okJson = await res.json().catch(() => ({}));
+      console.log('[V1 ai-campaigns RESPONSE OK %s] %s\n  RESPONSE: %s', res.status, sum, JSON.stringify(okJson));
+      return okJson;
     }
   }
 
