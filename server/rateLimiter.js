@@ -14,7 +14,9 @@ export const RATE_LIMITS = {
   // 120 gets the token 429'd, which read as the New API being "down"). Still effectively a 100-burst.
   publicRead: Number(process.env.SKALIO_PUBLIC_READ_PER_MIN || 100),
   write: Number(process.env.SKALIO_WRITE_PER_MIN || 20),
-  ai: Number(process.env.SKALIO_AI_PER_MIN || 3),
+  // Launches (ai-campaigns): paced to 2/min so one buyer's launch batch leaves more gaps for everyone
+  // else's reads on Skalio's shared backend. Override via SKALIO_AI_PER_MIN.
+  ai: Number(process.env.SKALIO_AI_PER_MIN || 2),
 };
 
 // Token bucket. capacity = burst (the per-minute limit); refills at limit/windowMs.

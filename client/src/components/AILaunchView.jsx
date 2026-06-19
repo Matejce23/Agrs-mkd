@@ -517,8 +517,6 @@ export default function AILaunchView() {
               <option value="on">On — scan & fix images</option>
               <option value="off">Off — skip all image checks</option>
             </select></div>
-          <div style={field}><label style={lbl}>Launch concurrency (parallel)</label>
-            <input style={inp} type="number" min="1" max="20" value={p.concurrency} onChange={(e) => set('concurrency', e.target.value)} title="How many campaigns to create at once. Lower = fewer Skalio 'fetch failed' errors." /></div>
           <div style={field}><label style={lbl}>Campaign note (tracking tag)</label>
             <input style={inp} type="text" value={p.notes} onChange={(e) => set('notes', e.target.value)} /></div>
           <div style={field}><label style={lbl}>Intro text (top of image)</label>
@@ -529,13 +527,6 @@ export default function AILaunchView() {
             </select>
             {introOther && <input style={{ ...inp, marginTop: 5 }} type="text" autoFocus placeholder="Type your intro text…" value={p.introText} onChange={(e) => set('introText', e.target.value)} />}
           </div>
-          {p.creativeMode === 'ai' && (
-            <div style={field}><label style={lbl}>API version</label>
-              <select style={sel} value={p.apiVersion} onChange={(e) => set('apiVersion', e.target.value)} title="Old Api = internal API (current, working). New Api = public /public/v1 API (skl_live token).">
-                <option value="v2">Old Api (default)</option>
-                <option value="v1">New Api</option>
-              </select></div>
-          )}
           {p.creativeMode === 'ai' && (
             <div style={field}><label style={lbl}>Text Source</label>
               <select style={sel} value={p.textSource} onChange={(e) => set('textSource', e.target.value)} title="Where the on-image text comes from: Reference (keep the competitor image's text) or Keyword (use the main keyword).">
