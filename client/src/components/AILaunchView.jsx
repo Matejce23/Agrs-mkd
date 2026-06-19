@@ -594,9 +594,9 @@ export default function AILaunchView() {
 
         {opts.presetCoverage && p.presetSel === 'auto' && (
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
-            Auto-tROAS presets: {['none', 'credit', 'employment', 'housing'].map((c) => `${CAT[c][0]} ${opts.presetCoverage[c] ? '✓' : '✗'}`).join('  ·  ')}
-            {(!opts.presetCoverage.credit || !opts.presetCoverage.employment || !opts.presetCoverage.housing) && (
-              <span style={{ color: 'var(--danger)' }}> — create the missing “$5 Troas100 [category]” presets in Skalio, or those campaigns are skipped.</span>
+            Auto-tROAS presets (per feed): {['none', 'credit', 'employment', 'housing'].map((c) => `${CAT[c][0]} ${opts.presetCoverage[c] ? '✓' : '✗'}`).join('  ·  ')}
+            {(!opts.presetCoverage.none || !opts.presetCoverage.credit || !opts.presetCoverage.employment || !opts.presetCoverage.housing) && (
+              <span style={{ color: 'var(--danger)' }}> — each category needs BOTH an “MM …Troas100 [category]” (Mine) and a “TZ …Troas100 [category]” (Tarzo) preset; a missing feed-preset hard-skips that feed.</span>
             )}
           </div>
         )}

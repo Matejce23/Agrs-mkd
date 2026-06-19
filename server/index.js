@@ -150,35 +150,41 @@ app.post('/api/settings/telegram-disconnect', requireAuth, (req, res) => {
 });
 
 // ---- AI Launch (bulk from competitor) ----
-// Match a buyer's preset to a category by name: must contain "troas100" + a category
-// fragment (spaces/dashes ignored). e.g. "$5 Troas 100 - Credit" -> credit.
+// Auto-tROAS presets are PER FEED now. A preset matches a (feed, category) when its name, with
+// spaces/dashes stripped, STARTS with the feed marker AND contains "troas100" AND a category fragment.
+//   Mine:  "MM -5$ - Troas100 - Housing - Schedule"   (marker "mm")
+//   Tarzo: "TZ -5$ - Troas100 - Employment - Schedule" (marker "tz")
 const normName = (s) => (s || '').toLowerCase().replace(/[\s\-_.]/g, '');
-function matchPresetForCategory(presets, cat) {
+const FEED_MARKER = { mine: 'mm', tarzo: 'tz' };
+function matchPreset(presets, feed, cat) {
+  const marker = FEED_MARKER[feed];
+  if (!marker) return null;
   const words = (CATEGORY_PRESET_MATCH[cat] || []).map(normName);
-  return presets.find((x) => { const n = normName(x.name); return n.includes('troas100') && words.some((w) => n.includes(w)); }) || null;
+  return presets.find((x) => { const n = normName(x.name); return n.startsWith(marker) && n.includes('troas100') && words.some((w) => n.includes(w)); }) || null;
 }
 
-// Map each Meta special category -> the buyer's matching $5 Troas100 preset.
+// Per-feed preset map: { mine: {none,credit,employment,housing}, tarzo: {...} }. Auto mode matches each
+// feed's own MM/TZ Troas100 [category] preset by name — a missing one stays null and that feed HARD-SKIPS
+// at launch (no fallback). Static mode applies one explicitly-chosen preset to every feed+category.
+const PRESET_FEEDS = ['mine', 'tarzo'];
+const blankCats = () => ({ none: null, credit: null, employment: null, housing: null });
 async function buildPresetMap({ client, user, presetMode, presetId }) {
-  const map = { none: null, credit: null, employment: null, housing: null };
+  const map = {}; for (const f of PRESET_FEEDS) map[f] = blankCats();
   let presets = [];
   // listPresets uses the public API when there's no old-api token, so don't gate on skalioUserId.
   try { presets = await client.listPresets(user?.skalioUserId, 'ai'); } catch (e) { console.warn('[presets]', e.message); }
 
   if (presetMode === 'auto') {
-    for (const cat of Object.keys(map)) {
-      const p = matchPresetForCategory(presets, cat);
-      if (p) map[cat] = { presetId: p.id, presetData: p.feeds };
+    for (const feed of PRESET_FEEDS) for (const cat of Object.keys(blankCats())) {
+      const p = matchPreset(presets, feed, cat);
+      if (p) map[feed][cat] = { presetId: p.id, presetData: p.feeds };
     }
-    // Each category uses the buyer's OWN named preset (matched above via their skl_live token).
-    // NO hardcoded fallback — a buyer who has no matching preset leaves that category null and those
-    // campaigns skip (with the preset-coverage warning); they should create the preset or use Custom Preset.
     return map;
   }
-  // static: the buyer's explicitly-chosen preset for every category (must be one they own).
+  // static: one chosen preset applied to every feed+category (must be one they own).
   let chosen = null;
   if (presetId) { const p = presets.find((x) => x.id === presetId); if (p) chosen = { presetId: p.id, presetData: p.feeds }; }
-  for (const cat of Object.keys(map)) map[cat] = chosen;
+  for (const feed of PRESET_FEEDS) for (const cat of Object.keys(blankCats())) map[feed][cat] = chosen;
   return map;
 }
 
@@ -257,14 +263,15 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
       try { channels = await buildClient(sharedUser).freeChannelsCount(); } catch (e) { console.warn('[channels shared]', e.message); }
     }
     const LAUNCH_FEEDS = ['predicto', 'mine', 'tarzo']; // publishable feeds
-    // which special-category $5 Troas100 presets the buyer has (so the UI can warn if missing)
+    // Per-feed preset coverage: a category counts as covered only when BOTH the Mine (MM) and Tarzo (TZ)
+    // Troas100 presets exist, since launches are split per feed and each feed needs its own preset.
     const user = getUserByUsername(req.user.sub);
-    const presetCoverage = { none: true, credit: false, employment: false, housing: false };
+    const presetCoverage = { none: false, credit: false, employment: false, housing: false };
     try {
       const presets = await client.listPresets(user?.skalioUserId, 'ai');
-      presetCoverage.credit = !!matchPresetForCategory(presets, 'credit');
-      presetCoverage.employment = !!matchPresetForCategory(presets, 'employment');
-      presetCoverage.housing = !!matchPresetForCategory(presets, 'housing');
+      for (const cat of Object.keys(presetCoverage)) {
+        presetCoverage[cat] = !!matchPreset(presets, 'mine', cat) && !!matchPreset(presets, 'tarzo', cat);
+      }
     } catch (e) { console.warn('[preset-coverage]', e.message); }
     res.json({
       feedProviders: facetsData.feedProviders || [],

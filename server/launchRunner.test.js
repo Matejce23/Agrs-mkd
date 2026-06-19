@@ -2,10 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { previewBatch, runBatch, collectTargets, launchOne } from './launchRunner.js';
 
+// Per-feed preset map (auto mode): ctx.presetFor = { feed: { category: preset } }. Tests use this shape.
+const P = { presetId: 'n', presetData: {} };
+const PF_ALL = { mine: { none: P }, tarzo: { none: P }, predicto: { none: P } };
+
 test('launchOne retries transient "fetch failed" then succeeds', async () => {
   let calls = 0;
   const client = { createAICampaign: async () => { calls++; if (calls < 3) throw new Error('fetch failed'); return { processId: 'p' }; } };
-  const ctx = { opts: { retries: 3, retryMs: 0 }, presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['mine'] };
+  const ctx = { opts: { retries: 3, retryMs: 0 }, presetFor: PF_ALL, language: 'English - en', feeds: ['mine'] };
   const r = await launchOne(client, { keyword: 'X', category: 'none', images: [], geo: ['US'] }, ctx);
   assert.equal(r.ok, true);
   assert.equal(r.attempts, 3);
@@ -15,7 +19,7 @@ test('launchOne retries transient "fetch failed" then succeeds', async () => {
 test('launchOne gives up after 3 retries (4 attempts)', async () => {
   let calls = 0;
   const client = { createAICampaign: async () => { calls++; throw new Error('fetch failed'); } };
-  const ctx = { opts: { retries: 3, retryMs: 0 }, presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['mine'] };
+  const ctx = { opts: { retries: 3, retryMs: 0 }, presetFor: PF_ALL, language: 'English - en', feeds: ['mine'] };
   const r = await launchOne(client, { keyword: 'X', category: 'none', images: [], geo: ['US'] }, ctx);
   assert.equal(r.ok, false);
   assert.match(r.error, /fetch failed/);
@@ -27,7 +31,7 @@ test('General AI launch sends the raw ads-spy reference straight through (no fil
   const client = { createAICampaign: async (b) => { body = b; return { processId: 'p', data: { successful: 2 } }; } };
   const ctx = {
     opts: { creativeMode: 'ai', creativePreset: 'general', creativeInstructions: 'x', introText: 'Read more about', retries: 0, retryMs: 0 },
-    presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['mine'],
+    presetFor: PF_ALL, language: 'English - en', feeds: ['mine'],
   };
   const item = { keyword: 'Riding Mowers Guide 2026', category: 'none', geo: ['US'],
     images: [{ id: 'scrapper-ai-1-0', URL: 'https://ms-6.adheart.me/a.jpg', name: 'WowImages', type: 'image', source: 'ads-spy' }] };
@@ -45,7 +49,7 @@ test('General AI launch sends the raw ads-spy reference straight through (no fil
 test('per-feed article mode splits into one campaign per mode-group', async () => {
   const bodies = [];
   const client = { createAICampaign: async (b) => { bodies.push(b); return { processId: `p${bodies.length}`, data: { successful: 1 } }; } };
-  const ctx = { opts: { creativeMode: 'ai', creativePreset: 'general', articleModeByFeed: { tarzo: 'ai', mine: 'manual' }, retries: 0, retryMs: 0 }, presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['tarzo', 'mine'] };
+  const ctx = { opts: { creativeMode: 'ai', creativePreset: 'general', articleModeByFeed: { tarzo: 'ai', mine: 'manual' }, retries: 0, retryMs: 0 }, presetFor: PF_ALL, language: 'English - en', feeds: ['tarzo', 'mine'] };
   const item = { keyword: 'K', category: 'none', geo: ['US'], images: [{ id: 's', URL: 'u', name: 'n', type: 'image', source: 'ads-spy' }], articleByFeed: { mine: { articleId: 'a1', articleName: 'A' } } };
   const r = await launchOne(client, item, ctx);
   assert.equal(r.ok, true);
@@ -60,7 +64,7 @@ test('per-feed article mode splits into one campaign per mode-group', async () =
 test('per-item AI Article override flips just that campaign to AI', async () => {
   const bodies = [];
   const client = { createAICampaign: async (b) => { bodies.push(b); return { processId: 'p', data: { successful: 1 } }; } };
-  const ctx = { opts: { creativeMode: 'ai', creativePreset: 'general', articleModeByFeed: { mine: 'manual' }, retries: 0, retryMs: 0 }, presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['mine'] };
+  const ctx = { opts: { creativeMode: 'ai', creativePreset: 'general', articleModeByFeed: { mine: 'manual' }, retries: 0, retryMs: 0 }, presetFor: PF_ALL, language: 'English - en', feeds: ['mine'] };
   // global says mine=manual, but this item overrides mine->ai (no manual article for this kw)
   const item = { keyword: 'K', category: 'none', geo: ['US'], images: [{ id: 's', URL: 'u' }], articleModeByFeed: { mine: 'ai' } };
   const r = await launchOne(client, item, ctx);
@@ -75,7 +79,8 @@ test('New API (v1): manual multi-feed splits per feed via public client', async 
     createPublicAICampaign: async (b) => { pub.push(b); return { processId: 'p', status: 'PENDING' }; },
     createAICampaign: async () => { throw new Error('should not call internal'); },
   };
-  const ctx = { opts: { apiVersion: 'v1', creativeMode: 'ai', creativePreset: 'general', articleModeByFeed: { mine: 'manual', predicto: 'manual' }, retries: 0, retryMs: 0 }, presetFor: { none: { presetId: 'pid', presetData: {} } }, language: 'English - en', feeds: ['mine', 'predicto'] };
+  const pidP = { presetId: 'pid', presetData: {} };
+  const ctx = { opts: { apiVersion: 'v1', creativeMode: 'ai', creativePreset: 'general', articleModeByFeed: { mine: 'manual', predicto: 'manual' }, retries: 0, retryMs: 0 }, presetFor: { mine: { none: pidP }, predicto: { none: pidP } }, language: 'English - en', feeds: ['mine', 'predicto'] };
   const item = { keyword: 'K', category: 'none', geo: ['US'], images: [{ id: 's', URL: 'u' }], articleByFeed: { mine: { articleId: 'a1' }, predicto: { articleId: 'a2' } } };
   const r = await launchOne(client, item, ctx);
   assert.equal(r.ok, true);
@@ -88,7 +93,7 @@ test('New API (v1): manual multi-feed splits per feed via public client', async 
 test('uniform article mode (or none) = single campaign', async () => {
   let calls = 0;
   const client = { createAICampaign: async () => { calls++; return { processId: 'p', data: { successful: 2 } }; } };
-  const ctx = { opts: { creativeMode: 'ai', creativePreset: 'general', retries: 0, retryMs: 0 }, presetFor: { none: { presetId: 'n', presetData: {} } }, language: 'English - en', feeds: ['predicto', 'mine'] };
+  const ctx = { opts: { creativeMode: 'ai', creativePreset: 'general', retries: 0, retryMs: 0 }, presetFor: PF_ALL, language: 'English - en', feeds: ['predicto', 'mine'] };
   const r = await launchOne(client, { keyword: 'K', category: 'none', geo: ['US'], images: [{ id: 's', URL: 'u' }] }, ctx);
   assert.equal(r.ok, true);
   assert.equal(calls, 1);
@@ -317,11 +322,12 @@ test('runBatch launches per-category preset and records launched', async () => {
   ];
   const launched = [];
   const client = fakeClient({});
-  const presetForCategory = {
+  const catPf = {
     none: { presetId: 'none-id', presetData: { campaign: { special_ad_categories: [] } } },
     housing: { presetId: 'house-id', presetData: { campaign: { special_ad_categories: ['HOUSING'] } } },
     credit: null, employment: null,
   };
+  const presetForCategory = { mine: catPf, tarzo: catPf, predicto: catPf };
   const r = await runBatch(client, items, { buyer: 'mat', presetForCategory, throttleMs: 0, onLaunched: (k) => launched.push(k) });
   assert.equal(r.launched, 2);
   assert.equal(client.calls.create[1].presetId, 'house-id');
@@ -332,7 +338,8 @@ test('runBatch launches per-category preset and records launched', async () => {
 test('runBatch SKIPS a special-category keyword with no matching preset (ban safety)', async () => {
   const items = [{ keyword: 'Personal Loans', category: 'credit', images: [{ id: 'i', URL: 'u' }], headline: 'H', primaryText: 'T', geo: ['US'] }];
   const client = fakeClient({});
-  const presetForCategory = { none: { presetId: 'n', presetData: {} }, credit: null, employment: null, housing: null };
+  const catPf = { none: { presetId: 'n', presetData: {} }, credit: null, employment: null, housing: null };
+  const presetForCategory = { mine: catPf, tarzo: catPf, predicto: catPf };
   const r = await runBatch(client, items, { buyer: 'mat', presetForCategory, throttleMs: 0 });
   assert.equal(r.launched, 0);
   assert.equal(client.calls.create.length, 0);

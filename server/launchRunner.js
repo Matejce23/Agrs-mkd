@@ -12,6 +12,7 @@ import { geoForKeyword, geoAIConfigured } from './geoAI.js';
 import { pickBestArticle, languageParts, tokens } from './articleMatch.js';
 
 const LANG = { EN: 'English - en', ES: 'Spanish - es', DE: 'German - de', FR: 'French - fr', IT: 'Italian - it', PT: 'Portuguese - pt' };
+const FEED_LABEL = { mine: 'Mine', tarzo: 'Tarzo', predicto: 'Predicto' };
 export const launchLanguage = (code) => LANG[(code || 'EN').toUpperCase()] || 'English - en';
 
 // Full target-language set for a launch: the scrape language (always first) + any "Also launch
@@ -339,9 +340,8 @@ export async function launchOne(client, item, ctx) {
   // Custom Preset (New API only): no saved preset — the per-feed config + hardcoded fields drive the
   // payload, so skip the category-preset lookup/guard entirely.
   const customPreset = !!ctx.opts.customPreset && ctx.opts.apiVersion === 'v1';
-  const preset = customPreset ? null : ctx.presetFor[cat];
-  // ban-safety: never launch a special-category keyword under the wrong preset
-  if (!customPreset && !preset) return { keyword: item.keyword, category: cat, ok: false, skipped: `no ${CATEGORY_LABEL[cat]} preset configured` };
+  // Auto-tROAS presets are PER FEED now: ctx.presetFor = { feed: { cat: preset } }. Each feed's preset
+  // is resolved per group below and HARD-SKIPPED if missing — so we don't bail the whole keyword here.
   // re-derive text from the final (possibly user-edited) keyword + category
   const { primaryText, headline } = buildAdText(item.keyword, cat);
   // headlines/primaryTexts come from the competitor ad-spy copy when available
@@ -363,8 +363,7 @@ export async function launchOne(client, item, ctx) {
   const baseOpts = {
     buyer: ctx.opts.buyer, language: ctx.language, notes: ctx.opts.notes,
     keywordProvider: ctx.opts.keywordProvider, textTemplate: ctx.opts.textTemplate,
-    presetId: preset?.presetId, presetData: preset?.presetData,
-    customPreset, customByFeed: ctx.opts.customByFeed, category: cat,   // Custom Preset: no-preset config + per-card category
+    customPreset, customByFeed: ctx.opts.customByFeed, category: cat,   // presetId/presetData resolved PER FEED in the loop
     creativeMode: ctx.opts.creativeMode || 'manual', creatives: ctx.opts.creatives || [],
     creativePreset: ctx.opts.creativePreset, creativeInstructions: ctx.opts.creativeInstructions, introText: ctx.opts.introText,
     creativePrompts: ctx.opts.creativePrompts,   // prompts-mode: chosen prompt instructions (one creative each)
@@ -381,14 +380,10 @@ export async function launchOne(client, item, ctx) {
   let groups = feedGroups(ctx.feeds, modeByFeed, ctx.opts.articleMode || 'ai');
   // API version: 'v1' = New (public) API (skl_live token, clean schema), 'v2' (default) = Old (internal).
   const apiVersion = ctx.opts.apiVersion === 'v1' ? 'v1' : 'v2';
-  // The public API takes a single article.id, so a multi-feed MANUAL group must become one
-  // call per feed (each feed has its own article). AI groups stay multi-feed (feed array OK).
-  // Manual articles split per feed (single article.id per call); Custom Preset also splits per feed
-  // so each feed gets its OWN pixel + bid/budget config.
+  // v1 splits one ai-campaigns call PER FEED so each feed uses its OWN preset (auto mode = its MM/TZ
+  // Troas100 preset, carrying that feed's pixel/account/bid/budget), its own article (manual mode), etc.
   if (apiVersion === 'v1') {
-    groups = groups.flatMap((g) => (((g.articleMode === 'manual') || customPreset) && g.feeds.length > 1)
-      ? g.feeds.map((f) => ({ articleMode: g.articleMode, feeds: [f] }))
-      : [g]);
+    groups = groups.flatMap((g) => g.feeds.length > 1 ? g.feeds.map((f) => ({ articleMode: g.articleMode, feeds: [f] })) : [g]);
   }
   // NEVER auto-retry New (public) API creates: ai-campaigns queues a non-idempotent pipeline,
   // so a timeout/5xx may have ALREADY created the campaign — retrying double-launches. The Old
@@ -416,13 +411,22 @@ export async function launchOne(client, item, ctx) {
   const scrapeGeo = (fixedGeo && fixedGeo.length) ? fixedGeo : spec.countries;
   const sent = [];   // [{ feeds, res }] — one entry per (language × group) call
   const warmMap = new Map();   // articleUrl -> {articleUrl, agrsaid, feed, keyword} — manual landings to warm later (deduped)
+  const presetSkips = new Set();   // "Mine: no Housing preset" — feeds hard-skipped for a missing MM/TZ preset
   for (const lang of languages) {
     // Scrape language uses the UI geo (fixed template if chosen, else per-item); EXTRA languages
     // override to their own markets.
     const langCountries = geoForLanguage(lang, ctx.language, scrapeGeo);
     const langSpec = (langCountries === spec.countries) ? spec : { ...spec, countries: langCountries };
     for (const grp of groups) {
-      const o = { ...baseOpts, language: lang, feeds: grp.feeds, articleMode: grp.articleMode };
+      // Per-feed preset (auto mode): the feed uses its OWN MM/TZ Troas100 [category] preset. HARD-SKIP
+      // the feed if it's missing — the other feed still launches. (Custom preset path supplies no preset.)
+      let preset = null;
+      if (!customPreset) {
+        const feed = grp.feeds[0];
+        preset = (ctx.presetFor[feed] && ctx.presetFor[feed][cat]) || null;
+        if (!preset) { presetSkips.add(`${FEED_LABEL[feed] || feed}: no ${CATEGORY_LABEL[cat]} preset`); continue; }
+      }
+      const o = { ...baseOpts, language: lang, feeds: grp.feeds, articleMode: grp.articleMode, presetId: preset?.presetId, presetData: preset?.presetData };
       const body = apiVersion === 'v1' ? buildPublicLaunchPayload(langSpec, o) : buildLaunchPayload(langSpec, o);
       const res = await send(() => (apiVersion === 'v1' ? client.createPublicAICampaign(body) : client.createAICampaign(body)));
       sent.push({ feeds: grp.feeds.length, res });
@@ -443,15 +447,22 @@ export async function launchOne(client, item, ctx) {
   // Campaigns = one per feed, per language. Launched counts feeds of calls that succeeded.
   const campaignsTotal = sent.reduce((s, x) => s + x.feeds, 0);
   const campaignsLaunched = sent.reduce((s, x) => s + (x.res.ok ? x.feeds : 0), 0);
-  const allOk = sent.length > 0 && sent.every((x) => x.res.ok);
+  const skipNote = presetSkips.size ? [...presetSkips].join('; ') : null;
+  // Nothing attempted = every feed was hard-skipped for a missing preset.
+  if (!sent.length) {
+    return { keyword: item.keyword, category: cat, ok: false, skipped: skipNote || `no ${CATEGORY_LABEL[cat]} preset configured` };
+  }
+  const allOk = sent.every((x) => x.res.ok);
   if (allOk) {
-    ctx.opts.onLaunched?.(item.sourceKey || item.keyword);
+    // Dedupe ONLY when nothing was skipped — a feed skipped for a missing preset should re-run once the
+    // buyer adds the preset (we accept the already-launched feed could re-fire on that retry).
+    if (!skipNote) ctx.opts.onLaunched?.(item.sourceKey || item.keyword);
     const queued = sent.reduce((s, x) => s + (x.res.r?.data?.successful ?? 0), 0) || null;
     // Submitted via a Skalio gateway timeout (502/504) — created but not confirmed in the response.
     const unconfirmed = sent.some((x) => x.res.r?.unconfirmed) || undefined;
-    return { keyword: item.keyword, category: cat, ok: true, processId: sent[0].res.r?.processId, queued, attempts, campaignsLaunched, campaignsTotal, unconfirmed, ...(warmArticles.length ? { warmArticles } : {}) };
+    return { keyword: item.keyword, category: cat, ok: true, processId: sent[0].res.r?.processId, queued, attempts, campaignsLaunched, campaignsTotal, unconfirmed, ...(skipNote ? { skipped: skipNote } : {}), ...(warmArticles.length ? { warmArticles } : {}) };
   }
-  return { keyword: item.keyword, category: cat, ok: false, error: sent.find((x) => !x.res.ok)?.res?.error || 'failed', attempts, campaignsLaunched, campaignsTotal };
+  return { keyword: item.keyword, category: cat, ok: false, error: sent.find((x) => !x.res.ok)?.res?.error || 'failed', attempts, campaignsLaunched, campaignsTotal, ...(skipNote ? { skipped: skipNote } : {}) };
 }
 
 // Group feeds by their article mode. modeByFeed {feed:'ai'|'manual'} wins; else fallbackMode
