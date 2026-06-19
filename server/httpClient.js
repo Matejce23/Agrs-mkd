@@ -6,15 +6,33 @@
 
 const stats = { inFlight: 0, total: 0, peak: 0, timedOut: 0, errors: 0, lastAt: 0 };
 
+// Global concurrency cap for GATED outbound requests (the heavy preview/ads-spy reads). Bounds how many
+// hit Skalio's shared backend AT ONCE so a launch + several big previews can't pile 80+ slow requests on
+// it and blow the timeout. Tunable via OUTBOUND_READ_CONCURRENCY — lower it if timeouts persist under load.
+const READ_CAP = Math.max(1, Number(process.env.OUTBOUND_READ_CONCURRENCY) || 80);
+let _active = 0;
+const _waiters = [];
+function acquireSlot() {
+  if (_active < READ_CAP) { _active += 1; return Promise.resolve(); }
+  return new Promise((resolve) => _waiters.push(resolve));
+}
+function releaseSlot() {
+  const next = _waiters.shift();
+  if (next) next();        // hand the slot straight to the next waiter (active count unchanged)
+  else _active -= 1;
+}
+
 export function outboundStats() {
-  return { inFlight: stats.inFlight, total: stats.total, peak: stats.peak, timedOut: stats.timedOut, errors: stats.errors, lastAt: stats.lastAt };
+  return { inFlight: stats.inFlight, total: stats.total, peak: stats.peak, timedOut: stats.timedOut, errors: stats.errors, lastAt: stats.lastAt, readCap: READ_CAP, readActive: _active, readQueued: _waiters.length };
 }
 
 const isAbort = (e) => e && (e.name === 'AbortError' || /abort|timeout/i.test(e.message || ''));
 
-// Wrap fetch. If the caller already passes opts.signal (e.g. its own AbortController), we respect it
-// and DON'T add a second timeout. If no signal is given, we attach one so the socket can't hang forever.
-export async function trackedFetch(url, opts = {}, timeoutMs = 30000) {
+// Wrap fetch. If the caller already passes opts.signal (e.g. its own AbortController), we respect it and
+// DON'T add a second timeout. If no signal is given, we attach one so the socket can't hang forever.
+// gated=true routes the request through the global READ_CAP semaphore (preview/ads-spy reads).
+export async function trackedFetch(url, opts = {}, timeoutMs = 30000, gated = false) {
+  if (gated) await acquireSlot();
   let signal = opts.signal;
   let timer = null;
   if (!signal && timeoutMs > 0) {
@@ -32,6 +50,7 @@ export async function trackedFetch(url, opts = {}, timeoutMs = 30000) {
   } finally {
     if (timer) clearTimeout(timer);
     stats.inFlight -= 1;
+    if (gated) releaseSlot();
   }
 }
 

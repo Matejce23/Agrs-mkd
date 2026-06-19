@@ -174,7 +174,9 @@ export default function TokenUsageView() {
               {data.outbound && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, padding: '10px 12px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
                   <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', alignSelf: 'center' }}>OUTBOUND SOCKETS</span>
-                  <Stat label="in flight now" value={data.outbound.inFlight} danger={data.outbound.inFlight > 80} />
+                  <Stat label="in flight now" value={data.outbound.inFlight} danger={data.outbound.readCap ? data.outbound.inFlight >= data.outbound.readCap : data.outbound.inFlight > 80} />
+                  <Stat label={`cap (gated)`} value={`${data.outbound.readActive ?? 0}/${data.outbound.readCap ?? '—'}`} danger={data.outbound.readCap && data.outbound.readActive >= data.outbound.readCap} />
+                  {data.outbound.readQueued ? <Stat label="queued" value={data.outbound.readQueued} danger /> : null}
                   <Stat label="peak" value={data.outbound.peak} danger={data.outbound.peak > 120} />
                   <Stat label="total" value={data.outbound.total} />
                   <Stat label="timed out" value={data.outbound.timedOut} danger={data.outbound.timedOut > 0} />

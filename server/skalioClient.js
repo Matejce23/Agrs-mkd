@@ -31,6 +31,32 @@ const METRICS = [
 const PRESETS_TTL_MS = Number(process.env.PRESETS_CACHE_TTL_MS) || 10 * 60 * 1000;
 const _presetsCache = new Map();   // key -> { at, data }
 
+// Round-robin cursor for aggressive read-token sharing (module-global so every client instance shares it).
+let _rrCounter = 0;
+
+// Ads-spy cache. Ad-spy is shared, public, slowly-changing data, so we cache successful responses keyed
+// by their full query and serve repeats from memory — repeated/overlapping previews stop re-hitting
+// Skalio entirely. SAFETY: we NEVER cache an empty or failed result (a throw propagates and is never
+// reached here; an empty array is skipped), so a keyword can only ever be MISSED if its read genuinely
+// failed — and a failed read isn't cached, so it just refetches fresh next time.
+const ADSPY_TTL_MS = Number(process.env.ADSPY_CACHE_TTL_MS) || 8 * 60 * 1000;
+const ADSPY_CACHE_MAX = Number(process.env.ADSPY_CACHE_MAX) || 4000;
+const _adspyCache = new Map();   // key -> { at, data }
+function adspyCacheGet(key) {
+  const h = _adspyCache.get(key);
+  if (h && Date.now() - h.at < ADSPY_TTL_MS) return h.data;
+  if (h) _adspyCache.delete(key);   // expired
+  return null;
+}
+function adspyCacheSet(key, data) {
+  if (!Array.isArray(data) || !data.length) return;   // never cache empty/failed results
+  _adspyCache.set(key, { at: Date.now(), data });
+  if (_adspyCache.size > ADSPY_CACHE_MAX) {            // bound memory: drop oldest entries
+    const drop = _adspyCache.size - ADSPY_CACHE_MAX; let i = 0;
+    for (const k of _adspyCache.keys()) { if (i++ >= drop) break; _adspyCache.delete(k); }
+  }
+}
+
 export class SkalioClient {
   constructor({ token, publicToken, buyerCode, adAccountIds, readTokenPool, articleTokenPool }) {
     this.token = token;
@@ -55,19 +81,23 @@ export class SkalioClient {
     return best;
   }
 
-  // Pick the idlest token for a SHARED public read: own token + pool, whichever has the most budget
-  // right now (own is always a candidate, so you never lose your own floor). Peeks the 'publicRead'
-  // bucket (100/min) so selection reflects the real public-API budget. TOKEN_POOL=off disables.
+  // Pick a token for a SHARED public read. AGGRESSIVE sharing: round-robin across own + pool tokens so
+  // reads fan out evenly across ALL idle tokens from the very first request (not just once the own token
+  // drains). Skip any token that's nearly out of budget; if every token is drained, fall back to the
+  // most-available one. This maximises use of unused tokens every time. TOKEN_POOL=off disables pooling.
   #pickReadToken() {
     if (process.env.TOKEN_POOL === 'off' || !this.readTokenPool.length) return this.publicToken;
-    let best = this.publicToken;
-    let bestAvail = this.publicToken ? peekRate(this.publicToken, 'publicRead') : -1;
-    for (const t of this.readTokenPool) {
-      if (!t || t === this.publicToken) continue;
-      const a = peekRate(t, 'publicRead');
-      if (a > bestAvail) { bestAvail = a; best = t; }
+    const seen = new Set();
+    const candidates = [];
+    for (const t of [this.publicToken, ...this.readTokenPool]) { if (t && !seen.has(t)) { seen.add(t); candidates.push(t); } }
+    if (!candidates.length) return this.publicToken;
+    // Round-robin starting point (module-global), skipping drained tokens.
+    for (let i = 0; i < candidates.length; i++) {
+      const t = candidates[(_rrCounter++) % candidates.length];
+      if (peekRate(t, 'publicRead') >= 1) return t;
     }
-    return best || this.publicToken;
+    // All drained → most-available.
+    return candidates.reduce((best, t) => (peekRate(t, 'publicRead') > peekRate(best, 'publicRead') ? t : best), candidates[0]);
   }
 
   // True when this buyer has a usable skl_live token. Public (skl_live) is the primary path for
@@ -240,42 +270,56 @@ export class SkalioClient {
   // Grouped keyword folders (ranked). Pass groupBy:'main_keyword'.
   // feedProvider omitted = all competitors. mainKeywordContains = keyword search.
   async adSpyKeywordFolders({ date, language, feedProvider, mediaType, daysRunning, mainKeywordContains, urlCategoryIds = 1, page = 1, limit = 50 }) {
+    // Cache by full query (shared public data). A throw propagates (never cached); empty isn't cached.
+    const ck = `folders|${date}|${language || ''}|${feedProvider || ''}|${mediaType || ''}|${daysRunningParam(daysRunning) || ''}|${mainKeywordContains || ''}|${urlCategoryIds}|${page}|${limit}`;
+    const hit = adspyCacheGet(ck);
+    if (hit) return hit;
     // ALWAYS use the public (skl_live) path + shared pool for the preview scan — including mat/ap/tale —
-    // so old-token buyers exercise the EXACT same path as skl_live-only buyers (if it works for one, it
-    // works for all). Public reads are capped at 100/min/token (headroom under Skalio's 120) + pool.
-    // Old API is a fallback only for a legacy buyer with no skl_live token.
+    // so old-token buyers exercise the EXACT same path as skl_live-only buyers. Old API is a fallback
+    // only for a legacy buyer with no skl_live token.
+    let data;
     if (this.#hasPublic()) {
       const json = await this.#publicAdsSpy({
         groupBy: 'main_keyword', sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
         date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
       });
-      return json.data || [];
+      data = json.data || [];
+    } else {
+      const qs = buildQuery({
+        page, limit, sortBy: 'date', sortDir: 'desc', groupBy: 'main_keyword', urlCategoryIds,
+        date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
+      });
+      const json = await this.#req(`/api/ads-spy/adheart-teasers?${qs}`);
+      data = json.data || [];
     }
-    const qs = buildQuery({
-      page, limit, sortBy: 'date', sortDir: 'desc', groupBy: 'main_keyword', urlCategoryIds,
-      date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
-    });
-    const json = await this.#req(`/api/ads-spy/adheart-teasers?${qs}`);
-    return json.data || [];
+    adspyCacheSet(ck, data);
+    return data;
   }
 
   // The ads inside one keyword folder.
   async adSpyKeywordAds({ keyword, date, language, feedProvider, mediaType, daysRunning, urlCategoryIds = 1, page = 1, limit = 50 }) {
-    // ALWAYS public (skl_live) + pool, including mat/ap/tale — same path as skl_live-only buyers.
+    // Cache by full query incl. keyword (shared public data). Throw propagates (never cached); empty isn't cached.
+    const ck = `ads|${keyword}|${date}|${language || ''}|${feedProvider || ''}|${mediaType || ''}|${daysRunningParam(daysRunning) || ''}|${urlCategoryIds}|${page}|${limit}`;
+    const hit = adspyCacheGet(ck);
+    if (hit) return hit;
+    let data;
     if (this.#hasPublic()) {
       // Public has no folder cursor — filter by exact mainKeyword instead (same teaser rows).
       const json = await this.#publicAdsSpy({
         mainKeyword: keyword, sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
         date, language, feedProvider, mediaType, days_running: daysRunningParam(daysRunning),
       });
-      return json.data || [];
+      data = json.data || [];
+    } else {
+      const qs = buildQuery({
+        page, limit, sortBy: 'date', sortDir: 'desc', folderMainKeyword: keyword, skipTotal: 1, urlCategoryIds,
+        date, language, feedProvider, mediaType, days_running: daysRunningParam(daysRunning),
+      });
+      const json = await this.#req(`/api/ads-spy/adheart-teasers?${qs}`);
+      data = json.data || [];
     }
-    const qs = buildQuery({
-      page, limit, sortBy: 'date', sortDir: 'desc', folderMainKeyword: keyword, skipTotal: 1, urlCategoryIds,
-      date, language, feedProvider, mediaType, days_running: daysRunningParam(daysRunning),
-    });
-    const json = await this.#req(`/api/ads-spy/adheart-teasers?${qs}`);
-    return json.data || [];
+    adspyCacheSet(ck, data);
+    return data;
   }
 
   // ---- LAUNCH ----
@@ -420,8 +464,8 @@ export class SkalioClient {
           method,
           headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
           body: body ? JSON.stringify(body) : undefined,
-          signal: ctrl.signal,   // own AbortController already bounds this; trackedFetch just counts it
-        });
+          signal: ctrl.signal,   // own AbortController already bounds this; trackedFetch counts it
+        }, 0, category === 'read');   // gate public READS through the global concurrency cap
       } catch (e) {
         clearTimeout(t);
         const err = new Error(e.name === 'AbortError' ? `Skalio public ${method} ${path} timed out after ${timeoutMs}ms` : `Skalio public ${method} ${path} -> ${e.message}`);
