@@ -246,25 +246,25 @@ export class SkalioClient {
   }
 
   async adSpyFacets({ date, urlCategoryIds = 1 }) {
-    if (!this.token) {
-      // New-API: derive feedProvider/language facets via grouped public ads-spy queries. The public
-      // ads-spy endpoint is slow for New-API-only buyers — give it a longer timeout and DEGRADE
-      // GRACEFULLY (empty facets) on failure so a slow facets call never breaks the launch screen.
-      const safe = async (params) => {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try { return await this.#publicAdsSpy(params, { timeoutMs: 60000 }); }
-          catch (e) { if (attempt === 0) { await sleep(1000); continue; } console.warn('[adSpyFacets]', e.message); return { data: [] }; }
-        }
-      };
-      const [fp, lng] = await Promise.all([
-        safe({ groupBy: 'feed_provider', date, urlCategoryIds, sortDir: 'desc', page: 1, limit: 50 }),
-        safe({ groupBy: 'language', date, urlCategoryIds, sortDir: 'desc', page: 1, limit: 50 }),
-      ]);
-      const items = (rows, key) => (rows?.data || []).map((r) => ({ name: r[key], count: r.count })).filter((x) => x.name);
-      return { feedProviders: { items: items(fp, 'feed_provider') }, languages: { items: items(lng, 'language') } };
+    // PREVIEW facets run on the OLD API (fast static-facets-prefetch), via the shared pool of all buyers'
+    // JWTs. Public grouped facets are only a last resort if no old-api token exists anywhere.
+    const tok = this.#pickArticleToken();
+    if (tok) {
+      const qs = buildQuery({ date, urlCategoryIds, paginated: 1, limit: 50, offset: 0 });
+      return this.#req(`/api/ads-spy/static-facets-prefetch?${qs}`, { token: tok });
     }
-    const qs = buildQuery({ date, urlCategoryIds, paginated: 1, limit: 50, offset: 0 });
-    return this.#req(`/api/ads-spy/static-facets-prefetch?${qs}`);
+    const safe = async (params) => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try { return await this.#publicAdsSpy(params, { timeoutMs: 60000 }); }
+        catch (e) { if (attempt === 0) { await sleep(1000); continue; } console.warn('[adSpyFacets]', e.message); return { data: [] }; }
+      }
+    };
+    const [fp, lng] = await Promise.all([
+      safe({ groupBy: 'feed_provider', date, urlCategoryIds, sortDir: 'desc', page: 1, limit: 50 }),
+      safe({ groupBy: 'language', date, urlCategoryIds, sortDir: 'desc', page: 1, limit: 50 }),
+    ]);
+    const items = (rows, key) => (rows?.data || []).map((r) => ({ name: r[key], count: r.count })).filter((x) => x.name);
+    return { feedProviders: { items: items(fp, 'feed_provider') }, languages: { items: items(lng, 'language') } };
   }
 
   // Grouped keyword folders (ranked). Pass groupBy:'main_keyword'.
@@ -274,24 +274,24 @@ export class SkalioClient {
     const ck = `folders|${date}|${language || ''}|${feedProvider || ''}|${mediaType || ''}|${daysRunningParam(daysRunning) || ''}|${mainKeywordContains || ''}|${urlCategoryIds}|${page}|${limit}`;
     const hit = adspyCacheGet(ck);
     if (hit) return hit;
-    // ALWAYS use the public (skl_live) path + shared pool for the preview scan — including mat/ap/tale —
-    // so old-token buyers exercise the EXACT same path as skl_live-only buyers. Old API is a fallback
-    // only for a legacy buyer with no skl_live token.
+    // PREVIEW runs on the OLD API, spread across the shared pool of ALL buyers' JWTs (fast + reliable).
+    // skl_live is launch-only. Public path is a last resort only if no old-api token exists anywhere.
     let data;
-    if (this.#hasPublic()) {
+    const tok = this.#pickArticleToken();
+    if (tok) {
+      const qs = buildQuery({
+        page, limit, sortBy: 'date', sortDir: 'desc', groupBy: 'main_keyword', urlCategoryIds,
+        date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
+      });
+      const json = await this.#req(`/api/ads-spy/adheart-teasers?${qs}`, { token: tok });
+      data = json.data || [];
+    } else if (this.#hasPublic()) {
       const json = await this.#publicAdsSpy({
         groupBy: 'main_keyword', sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
         date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
       });
       data = json.data || [];
-    } else {
-      const qs = buildQuery({
-        page, limit, sortBy: 'date', sortDir: 'desc', groupBy: 'main_keyword', urlCategoryIds,
-        date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
-      });
-      const json = await this.#req(`/api/ads-spy/adheart-teasers?${qs}`);
-      data = json.data || [];
-    }
+    } else { data = []; }
     adspyCacheSet(ck, data);
     return data;
   }
@@ -302,22 +302,24 @@ export class SkalioClient {
     const ck = `ads|${keyword}|${date}|${language || ''}|${feedProvider || ''}|${mediaType || ''}|${daysRunningParam(daysRunning) || ''}|${urlCategoryIds}|${page}|${limit}`;
     const hit = adspyCacheGet(ck);
     if (hit) return hit;
+    // PREVIEW on the OLD API via the shared JWT pool; public only as a last resort.
     let data;
-    if (this.#hasPublic()) {
+    const tok = this.#pickArticleToken();
+    if (tok) {
+      const qs = buildQuery({
+        page, limit, sortBy: 'date', sortDir: 'desc', folderMainKeyword: keyword, skipTotal: 1, urlCategoryIds,
+        date, language, feedProvider, mediaType, days_running: daysRunningParam(daysRunning),
+      });
+      const json = await this.#req(`/api/ads-spy/adheart-teasers?${qs}`, { token: tok });
+      data = json.data || [];
+    } else if (this.#hasPublic()) {
       // Public has no folder cursor — filter by exact mainKeyword instead (same teaser rows).
       const json = await this.#publicAdsSpy({
         mainKeyword: keyword, sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
         date, language, feedProvider, mediaType, days_running: daysRunningParam(daysRunning),
       });
       data = json.data || [];
-    } else {
-      const qs = buildQuery({
-        page, limit, sortBy: 'date', sortDir: 'desc', folderMainKeyword: keyword, skipTotal: 1, urlCategoryIds,
-        date, language, feedProvider, mediaType, days_running: daysRunningParam(daysRunning),
-      });
-      const json = await this.#req(`/api/ads-spy/adheart-teasers?${qs}`);
-      data = json.data || [];
-    }
+    } else { data = []; }
     adspyCacheSet(ck, data);
     return data;
   }
@@ -331,35 +333,36 @@ export class SkalioClient {
   }
 
   async listPresets(userId, presetType = 'ai') {
-    // Campaign ('ai') presets: ALWAYS via the buyer's OWN skl_live token (public API), even for buyers
-    // who also hold an old-API token. Old tokens are reserved for channels + article search. Only
-    // 'ai-creative' presets stay on the old API — they're not exposed on the public API at all.
-    if (presetType === 'ai' && this.#hasPublic()) {
-      const key = `pub:${this.publicToken}`;
+    // Presets load from the OLD API — per buyer: their OWN JWT + their OWN skalioUserId (NOT pooled, or
+    // you'd get another buyer's presets). The skl_live /public/v1/presets path is only a fallback for a
+    // buyer with no old-API token/userId. (skl_live remains the LAUNCH token; preset IDs are the same
+    // record across both APIs for the same Skalio account, so an old-API presetId still applies at launch.)
+    if (this.token && userId) {
+      const key = `old:${userId}:${presetType}`;
       const hit = _presetsCache.get(key);
-      if (hit && Date.now() - hit.at < PRESETS_TTL_MS) return hit.data;   // fresh: no network (dodges the timeout at launch)
+      if (hit && Date.now() - hit.at < PRESETS_TTL_MS) return hit.data;   // fresh: no network
       try {
-        const data = await this.#fetchPublicPresets();
+        const qs = buildQuery({ presetType, userId, _t: Date.now() });
+        const json = await this.#req(`/api/ai-campaign/presets?${qs}`);
+        const data = json.data || [];
         _presetsCache.set(key, { at: Date.now(), data });
         return data;
       } catch (e) {
-        if (hit) { console.warn('[listPresets] public timeout — serving %d cached presets:', hit.data.length, e.message); return hit.data; }
+        if (hit) { console.warn('[listPresets] old-api error — serving %d cached presets:', hit.data.length, e.message); return hit.data; }
         throw e;
       }
     }
-    // ai-creative presets (or legacy buyers with no skl_live token) → old API.
-    if (!this.token || !userId) return [];
-    const key = `old:${userId}:${presetType}`;
+    // Fallback: skl_live /public/v1/presets (no old-API token/userId). Only 'ai' presets are exposed there.
+    if (presetType !== 'ai' || !this.#hasPublic()) return [];
+    const key = `pub:${this.publicToken}`;
     const hit = _presetsCache.get(key);
     if (hit && Date.now() - hit.at < PRESETS_TTL_MS) return hit.data;
     try {
-      const qs = buildQuery({ presetType, userId, _t: Date.now() });
-      const json = await this.#req(`/api/ai-campaign/presets?${qs}`);
-      const data = json.data || [];
+      const data = await this.#fetchPublicPresets();
       _presetsCache.set(key, { at: Date.now(), data });
       return data;
     } catch (e) {
-      if (hit) { console.warn('[listPresets] old-api error — serving cached:', e.message); return hit.data; }
+      if (hit) { console.warn('[listPresets] public timeout — serving %d cached presets:', hit.data.length, e.message); return hit.data; }
       throw e;
     }
   }
