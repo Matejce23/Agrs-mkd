@@ -379,6 +379,19 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     const presetForCategory = customPreset ? {} : await buildPresetMap({ client, user, presetMode: body.presetMode || 'auto', presetId: body.presetId });
     const creatives = await resolveCreatives({ client, user, creativeMode: body.creativeMode, creativePresetId: body.creativePresetId });
 
+    // Per-feed launch counts: each feed launches only the FIRST N previewed keywords (top-N by rank).
+    // A keyword at index i launches to feed f only when i < launchCountByFeed[f] (no/blank cap = all).
+    // ALL items are still recorded as launched below (dedupe), even ones a feed didn't take — so nothing
+    // re-surfaces in a future preview regardless of the per-feed counts.
+    const feedsSel = body.feeds || DEFAULT_FEEDS;
+    const launchCountByFeed = (body.launchCountByFeed && typeof body.launchCountByFeed === 'object') ? body.launchCountByFeed : {};
+    items.forEach((it, i) => {
+      it.launchFeeds = feedsSel.filter((f) => {
+        const cap = Number(launchCountByFeed[f]);
+        return Number.isFinite(cap) ? i < cap : true;   // blank/invalid cap = launch all
+      });
+    });
+
     // Record dedupe UPFRONT so a refresh immediately shows different campaigns and a
     // second batch can't re-launch these. Failed/skipped ones are un-recorded as they go.
     // CSV launches pass skipDedupe (the rows are deliberate, pre-reviewed) — don't touch dedupe.

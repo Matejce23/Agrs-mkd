@@ -377,7 +377,11 @@ export async function launchOne(client, item, ctx) {
   // Per-item override (the card's "AI Article" button) wins over the launch-wide feed map —
   // lets a single campaign skip a missing manual article without skipping the whole card.
   const modeByFeed = { ...(ctx.opts.articleModeByFeed || {}), ...(item.articleModeByFeed || {}) };
-  let groups = feedGroups(ctx.feeds, modeByFeed, ctx.opts.articleMode || 'ai');
+  // Per-feed launch counts: this item launches only to its assigned feeds (top-N per feed). Items beyond
+  // every feed's count launch to NO feed (but are still deduped, recorded upfront in the route).
+  const itemFeeds = Array.isArray(item.launchFeeds) ? item.launchFeeds : ctx.feeds;
+  if (!itemFeeds.length) return { keyword: item.keyword, category: cat, ok: true, campaignsLaunched: 0, campaignsTotal: 0 };
+  let groups = feedGroups(itemFeeds, modeByFeed, ctx.opts.articleMode || 'ai');
   // API version: 'v1' = New (public) API (skl_live token, clean schema), 'v2' (default) = Old (internal).
   const apiVersion = ctx.opts.apiVersion === 'v1' ? 'v1' : 'v2';
   // v1 splits one ai-campaigns call PER FEED so each feed uses its OWN preset (auto mode = its MM/TZ

@@ -120,6 +120,7 @@ export default function AILaunchView() {
   });
   const [notesByFeed, setNotesByFeed] = useState({});   // per-feed campaign notes (tracking tags)
   const [launchNote, setLaunchNote] = useState('');     // free-text launch note — shown in Launch History
+  const [launchCountByFeed, setLaunchCountByFeed] = useState({});   // per-feed launch cap (top-N of previewed keywords; blank = all)
   const [log, setLog] = useState([]);
   const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
   const [items, setItems] = useState(null);
@@ -211,6 +212,8 @@ export default function AILaunchView() {
     extraLanguages: p.extraLanguages,   // "Launch in" — extra target languages (empty = scrape lang only)
     notesByFeed,                        // per-feed campaign notes (each feed's launch uses its own note)
     launchNote: launchNote.trim() || undefined,   // free-text launch note for History
+    // Per-feed launch caps: only send explicitly-set numeric values; an unset/blank feed = launch all.
+    launchCountByFeed: p.feeds.reduce((acc, f) => { const v = launchCountByFeed[f]; if (v !== undefined && v !== '' && Number.isFinite(Number(v))) acc[f] = Number(v); return acc; }, {}),
   });
 
   // ---- Custom geo builder helpers ----
@@ -387,7 +390,26 @@ export default function AILaunchView() {
               <input style={{ ...inp, width: '50%' }} type="number" min="1" placeholder="min" value={p.daysActiveMin} onChange={(e) => set('daysActiveMin', e.target.value)} />
               <input style={{ ...inp, width: '50%' }} type="number" min="1" placeholder="max" value={p.daysActiveMax} onChange={(e) => set('daysActiveMax', e.target.value)} />
             </div></div>
+          <div style={field}><label style={lbl}>Preview campaigns</label><input style={inp} type="number" min="1" max="200" value={p.quantity} onChange={(e) => set('quantity', e.target.value)} title="How many keywords to scan/preview." /></div>
         </div>
+        {p.feeds.length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <label style={lbl}>Launch count per feed (how many of the previewed keywords go to each feed — top-ranked first)</label>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10 }}>
+              {p.feeds.map((f) => {
+                const max = items?.length || Number(p.quantity) || 200;
+                const val = launchCountByFeed[f] ?? max;
+                return (
+                  <div key={f} style={field}>
+                    <label style={{ ...lbl, marginBottom: 3 }}>{FEED_LABEL[f] || f}</label>
+                    <input style={inp} type="number" min="0" max={max} value={val}
+                      onChange={(e) => setLaunchCountByFeed((x) => ({ ...x, [f]: e.target.value === '' ? '' : Math.max(0, Math.min(max, Number(e.target.value) || 0)) }))} />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ===== GROUP 2 — Feed settings ===== */}
@@ -456,6 +478,46 @@ export default function AILaunchView() {
       <div className="stat" style={GROUP_BOX}>
         <div style={GROUP_HEAD}>AI</div>
         <div style={GROUP_GRID}>
+          <div style={field}><label style={lbl}>Geo targeting</label>
+            <select style={sel} value={p.geoMode} onChange={(e) => onGeoModeChange(e.target.value)}>
+              <option value="competitor">Competitor's countries</option>
+              <option value="ai">AI target (from keyword)</option>
+              <option value="t1en">Tier 1 English (US/AU/CA/GB)</option>
+              <option value="t1">Tier 1 (17 countries)</option>
+              <option value="t1t2eu">Tier 1 + Tier 2 + Europe</option>
+              <option value="t2">Tier 2</option>
+              <option value="europe">Europe</option>
+              <option value="t1fr">Tier 1 (French)</option>
+              <option value="t1de">Tier 1 (German)</option>
+              <option value="t1nl">Tier 1 (Dutch)</option>
+              <option value="latam">LATAM</option>
+              <option value="worldwide">Worldwide</option>
+              <option value="worldwideEs">Worldwide (Spanish)</option>
+              <option value="custom">Custom…</option>
+            </select>
+            {p.geoMode === 'custom' && (
+              <button type="button" onClick={() => setGeoOpen(true)} style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left', color: customGeo.length ? 'var(--text)' : 'var(--danger)' }}>
+                {customGeo.length ? `${customGeo.length} countries — edit` : 'No countries — click to build'}
+              </button>
+            )}
+          </div>
+          <div style={field}><label style={lbl}>Launch in</label>
+            <select style={sel} value="" title="Launch each scraped keyword in these languages too. Empty = scrape language only."
+              onChange={(e) => { const v = e.target.value; if (v && !p.extraLanguages.includes(v)) set('extraLanguages', [...p.extraLanguages, v]); }}>
+              <option value="">Add language…</option>
+              {LAUNCH_LANGUAGES.filter((l) => !p.extraLanguages.includes(l)).map((l) => <option key={l} value={l}>{l}</option>)}
+            </select>
+            {p.extraLanguages.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                {p.extraLanguages.map((l) => (
+                  <span key={l} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, padding: '3px 8px', borderRadius: 999, border: '1px solid var(--border)' }}>
+                    {l}
+                    <span onClick={() => set('extraLanguages', p.extraLanguages.filter((x) => x !== l))} style={{ cursor: 'pointer', color: 'var(--text-muted)', fontWeight: 700 }}>×</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
           <div style={field}><label style={lbl}>Text template</label>
             <select style={sel} value={p.textTemplate} onChange={(e) => set('textTemplate', e.target.value)}>
               <option value="Custom">Custom (manual text)</option>
@@ -553,51 +615,7 @@ export default function AILaunchView() {
       {/* ===== GROUP 5 — Notes ===== */}
       <div className="stat" style={GROUP_BOX}>
         <div style={GROUP_HEAD}>Notes</div>
-        <div style={GROUP_GRID}>
-          <div style={field}><label style={lbl}>Geo targeting</label>
-            <select style={sel} value={p.geoMode} onChange={(e) => onGeoModeChange(e.target.value)}>
-              <option value="competitor">Competitor's countries</option>
-              <option value="ai">AI target (from keyword)</option>
-              <option value="t1en">Tier 1 English (US/AU/CA/GB)</option>
-              <option value="t1">Tier 1 (17 countries)</option>
-              <option value="t1t2eu">Tier 1 + Tier 2 + Europe</option>
-              <option value="t2">Tier 2</option>
-              <option value="europe">Europe</option>
-              <option value="t1fr">Tier 1 (French)</option>
-              <option value="t1de">Tier 1 (German)</option>
-              <option value="t1nl">Tier 1 (Dutch)</option>
-              <option value="latam">LATAM</option>
-              <option value="worldwide">Worldwide</option>
-              <option value="worldwideEs">Worldwide (Spanish)</option>
-              <option value="custom">Custom…</option>
-            </select>
-            {p.geoMode === 'custom' && (
-              <button type="button" onClick={() => setGeoOpen(true)} style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left', color: customGeo.length ? 'var(--text)' : 'var(--danger)' }}>
-                {customGeo.length ? `${customGeo.length} countries — edit` : 'No countries — click to build'}
-              </button>
-            )}
-          </div>
-          <div style={field}><label style={lbl}>Number of campaigns</label><input style={inp} type="number" min="1" max="200" value={p.quantity} onChange={(e) => set('quantity', e.target.value)} /></div>
-          <div style={field}><label style={lbl}>Launch in</label>
-            <select style={sel} value="" title="Launch each scraped keyword in these languages too. Empty = scrape language only."
-              onChange={(e) => { const v = e.target.value; if (v && !p.extraLanguages.includes(v)) set('extraLanguages', [...p.extraLanguages, v]); }}>
-              <option value="">Add language…</option>
-              {LAUNCH_LANGUAGES.filter((l) => !p.extraLanguages.includes(l)).map((l) => <option key={l} value={l}>{l}</option>)}
-            </select>
-            {p.extraLanguages.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                {p.extraLanguages.map((l) => (
-                  <span key={l} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, padding: '3px 8px', borderRadius: 999, border: '1px solid var(--border)' }}>
-                    {l}
-                    <span onClick={() => set('extraLanguages', p.extraLanguages.filter((x) => x !== l))} style={{ cursor: 'pointer', color: 'var(--text-muted)', fontWeight: 700 }}>×</span>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div style={{ marginTop: 14 }}>
+        <div style={{ marginTop: 4 }}>
           <label style={lbl}>Campaign note — per feed</label>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10 }}>
             {p.feeds.map((f) => (

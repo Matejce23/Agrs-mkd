@@ -26,7 +26,7 @@ const langsOf = (ctx) => Math.max(1, (ctx?.languages?.length) || 1);
 const unitsOf = (ctx) => feedsOf(ctx) * langsOf(ctx);
 
 function publicView(j) {
-  const remaining = j.queue.reduce((s, q) => s + unitsOf(q.ctx), 0);   // campaigns still queued
+  const remaining = j.queue.reduce((s, q) => s + ((Array.isArray(q.item.launchFeeds) ? q.item.launchFeeds.length : feedsOf(q.ctx)) * langsOf(q.ctx)), 0);   // campaigns still queued (per-item feeds)
   return {
     id: j.id, status: j.status, total: j.total, launched: j.launched, failed: j.failed,
     skipped: j.skipped, remaining, processed: j.launched + j.failed + j.skipped,
@@ -62,8 +62,14 @@ export function enqueueLaunch(username, client, items, ctx, hooks = {}, runner =
   }
   job.client = client; job.hooks = hooks; job.runner = runner;   // refresh (token/hooks may change)
   if (options.concurrency) job.concurrency = Math.max(1, Math.min(Number(options.concurrency), 20)); // live control
-  for (const item of items) job.queue.push({ item, ctx });
-  job.total += items.length * unitsOf(ctx);   // total = real campaigns (keywords × feeds × languages)
+  // total = real campaigns. With per-feed launch counts, each item may go to a SUBSET of feeds
+  // (item.launchFeeds), so count per item rather than items × all-feeds.
+  const langs = langsOf(ctx);
+  for (const item of items) {
+    job.queue.push({ item, ctx });
+    const nf = Array.isArray(item.launchFeeds) ? item.launchFeeds.length : feedsOf(ctx);
+    job.total += nf * langs;
+  }
   pump(job);
   return job.id;
 }
@@ -78,7 +84,7 @@ async function worker(job) {
   while (job.queue.length) {
     if (job.active > (job.concurrency || CONCURRENCY)) break; // shed workers if the cap was lowered live
     const { item, ctx } = job.queue.shift();
-    const units = unitsOf(ctx);                       // campaigns this item represents (feeds × languages)
+    const units = (Array.isArray(item.launchFeeds) ? item.launchFeeds.length : feedsOf(ctx)) * langsOf(ctx);   // per-item feeds (per-feed launch counts)
     if (STAGGER) await sleep(STAGGER);
     // Per-campaign progress: launchOne calls onCampaign() as EACH (language × feed-group) submits,
     // so the bar ticks up live instead of jumping when the whole keyword finishes. We clone ctx per
