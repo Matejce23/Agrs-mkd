@@ -114,9 +114,10 @@ export async function collectTargets(client, params, ctx = {}) {
       }
       let result = null;
       try {
-        // Search the FIRST 3 WORDS of the keyword on the Old API (most articles start with those words),
-        // take the FIRST result. No ranking.
-        const q = cleanedKw.split(/\s+/).filter(Boolean).slice(0, 3).join(' ') || cleanedKw;
+        // Search the FIRST 4 WORDS of the keyword on the Old API (most articles start with those words),
+        // take the FIRST result. 4 words avoids over-broad matches — e.g. "rent to own boats" no longer
+        // collapses to "rent to own" and grabs "rent to own gaming computers" for every rent-to-own keyword.
+        const q = cleanedKw.split(/\s+/).filter(Boolean).slice(0, 4).join(' ') || cleanedKw;
         const results = (await articleSearchFn({ search: q, feed, language: searchLang, limit: 10 })) || [];
         const a = results[0];
         // Only attach articleUrl when present so the result shape is unchanged for callers that
