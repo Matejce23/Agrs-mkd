@@ -139,17 +139,26 @@ export function appendLaunchHistory(username, entry) {
     top.feeds = [...new Set([...(top.feeds || []), ...(entry.feeds || [])])];
     top.notesByFeed = { ...(top.notesByFeed || {}), ...(entry.notesByFeed || {}) };
     top.launches = (top.launches || 1) + 1;
+    if (entry.launchTag) top.launchTags = [...new Set([...(top.launchTags || []), entry.launchTag])];   // each merged launch adds its tag
     if (entry.categoryCounts) {
       top.categoryCounts = top.categoryCounts || {};
       for (const [k, v] of Object.entries(entry.categoryCounts)) top.categoryCounts[k] = (top.categoryCounts[k] || 0) + (v || 0);
     }
   } else {
-    list.unshift({ ...entry, launches: 1 });
+    list.unshift({ ...entry, id: `lh_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, launches: 1, launchTags: entry.launchTag ? [entry.launchTag] : [] });
   }
   s.launchHistory = list.slice(0, 500);
   return write(username, s);
 }
 export function getLaunchHistory(username) { return getState(username).launchHistory || []; }
+export function getLaunchHistoryEntry(username, id) { return (getState(username).launchHistory || []).find((e) => e.id === id) || null; }
+export function setLaunchEntryPerf(username, id, perf) {
+  const s = getState(username);
+  const e = (s.launchHistory || []).find((x) => x.id === id);
+  if (!e) return null;
+  e.perf = perf;
+  return write(username, s);
+}
 
 // ---- Auto Open Articles: manual-article launch capture ----
 // Record the live landing URL(s) of MANUAL-article campaigns at launch time, so Auto Open Articles

@@ -8,7 +8,8 @@ import { randomBytes } from 'node:crypto';
 import { verifyCredentials, getUserByUsername } from './store.js';
 import { issueSession, requireAuth } from './auth.js';
 import { RULE_TYPES, METRICS, OPS, ACTIONS } from './ruleEngine.js';
-import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords, appendRelaunchHistory, getRelaunchHistory, appendLaunchHistory, getLaunchHistory, recordWarmArticles, clearWarmArticles } from './rulesStore.js';
+import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords, appendRelaunchHistory, getRelaunchHistory, appendLaunchHistory, getLaunchHistory, getLaunchHistoryEntry, setLaunchEntryPerf, recordWarmArticles, clearWarmArticles } from './rulesStore.js';
+import { getLaunchPerformance } from './launchPerf.js';
 import { gatherWarmUrls } from './autoOpen.js';
 import { getPromptStore, savePromptStore } from './promptStore.js';
 import { listGreenCampaigns, relaunchCampaign } from './relaunch.js';
@@ -385,10 +386,21 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     if (!skipDedupe) recordLaunchedKeywords(req.user.sub, items.map((x) => x.sourceKey || x.keyword));   // dedupe by stable source key, not the editable keyword
 
     const username = req.user.sub;
+    // Clear the finished preview job so the just-launched items don't resurrect when you navigate back to
+    // AI launch (the job otherwise lingers ~5 min). CSV launches don't use a preview, so leave theirs.
+    if (!skipDedupe) { try { previewJobs.delete(username); } catch { /* */ } }
+    // Unique launch tag — written into EVERY launched feed's campaign note so we can later find exactly
+    // this launch's campaigns via campaign-logs `search` (the ai-campaigns response times out, so we can't
+    // rely on processIds). The user's visible per-feed notes (for History display) stay clean.
+    const launchTag = `agrslnch-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const displayNotesByFeed = (body.notesByFeed && typeof body.notesByFeed === 'object') ? body.notesByFeed : {};
+    const launchFeeds = body.feeds || DEFAULT_FEEDS;
+    const taggedNotesByFeed = {};
+    for (const f of launchFeeds) taggedNotesByFeed[f] = `${(displayNotesByFeed[f] || '').trim()} ${launchTag}`.trim();
     const ctx = {
       opts: {
         buyer: user.buyerCode, notes: body.notes,
-        notesByFeed: (body.notesByFeed && typeof body.notesByFeed === 'object') ? body.notesByFeed : undefined,   // per-feed campaign notes
+        notesByFeed: taggedNotesByFeed,   // per-feed campaign notes WITH the launch tag appended (sent to Skalio)
         keywordProvider: body.keywordProvider, textTemplate: body.textTemplate,
         creativeMode: body.creativeMode || 'manual', creatives, articleMode: body.articleMode || 'ai',
         articleModeByFeed: body.articleModeByFeed || null,   // per-feed AI/manual article (overrides articleMode)
@@ -426,8 +438,9 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
           appendLaunchHistory(username, {
             date: new Date().toISOString(),
             launchNote: (body.launchNote || '').toString().slice(0, 2000),
-            feeds: body.feeds || DEFAULT_FEEDS,
-            notesByFeed: (body.notesByFeed && typeof body.notesByFeed === 'object') ? body.notesByFeed : {},
+            feeds: launchFeeds,
+            notesByFeed: displayNotesByFeed,   // CLEAN notes for display (tag is only in the sent campaign note)
+            launchTag,                         // breadcrumb to find this launch's campaigns later
             launched: job.launched, total: job.total, categoryCounts: job.categoryCounts,
             source: body.skipDedupe ? 'csv' : 'preview',
           });
@@ -714,6 +727,30 @@ app.get('/api/launch/log', requireAuth, (req, res) => {
 // Launch History — per-buyer, persistent. One entry per launch (launch note, feeds, campaign notes, count, date).
 app.get('/api/launch/history', requireAuth, (req, res) => {
   res.json({ history: getLaunchHistory(req.user.sub).slice(0, 200) });
+});
+
+// On-demand performance for ONE launch entry (by id). Resolves the entry's launch tag(s) -> campaigns ->
+// performance, aggregated Total / per-feed / per-day. Reads are PACED inside getLaunchPerformance so a
+// click never competes with active launches. Result is cached on the entry for next time.
+const _perfInflight = new Set();   // "username:id" — block concurrent Get Data for the same entry
+app.post('/api/launch/history/perf', requireAuth, async (req, res) => {
+  const username = req.user.sub;
+  const id = (req.body && req.body.id) || '';
+  const entry = getLaunchHistoryEntry(username, id);
+  if (!entry) return res.status(404).json({ error: 'Launch entry not found.' });
+  if (!entry.launchTags || !entry.launchTags.length) {
+    return res.status(400).json({ error: 'This launch has no tracking tag (launched before performance tracking was added).' });
+  }
+  const key = `${username}:${id}`;
+  if (_perfInflight.has(key)) return res.status(409).json({ error: 'Already fetching performance for this launch.' });
+  _perfInflight.add(key);
+  try {
+    const client = buildClient(username);
+    const perf = await getLaunchPerformance(client, { launchTags: entry.launchTags, date: entry.date });
+    try { setLaunchEntryPerf(username, id, perf); } catch { /* */ }
+    res.json({ perf });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+  finally { _perfInflight.delete(key); }
 });
 
 function launchReport(r, body) {

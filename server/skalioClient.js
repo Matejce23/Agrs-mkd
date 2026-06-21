@@ -506,8 +506,8 @@ export class SkalioClient {
   // ---- AUTO OPEN ARTICLES (new public API) ----
   // Campaign creation logs (one row per launch process). status: STARTED|IN_PROGRESS|COMPLETED|FAILED.
   // Returns { platform, data:[{ campaignId, status, feed, vertical, country, mainKeyword, createdAt, ... }], pagination }.
-  getCampaignLogs({ from, to, status, feedProvider, page = 1, pageSize = 100 } = {}) {
-    const qs = buildQuery({ from, to, status, feedProvider, page, pageSize, sortBy: 'createdAt', sortDir: 'desc' });
+  getCampaignLogs({ from, to, status, feedProvider, search, mainKeyword, page = 1, pageSize = 100 } = {}) {
+    const qs = buildQuery({ from, to, status, feedProvider, search, mainKeyword, page, pageSize, sortBy: 'createdAt', sortDir: 'desc' });
     return this.#publicReq(`/public/v1/campaign-logs?${qs}`, { method: 'GET', category: 'read', timeoutMs: 45000 });
   }
   // List the buyer's articles (newest first). Each row carries the live landing `articleUrl`.
