@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { verifyCredentials, getUserByUsername } from './store.js';
 import { issueSession, requireAuth } from './auth.js';
 import { RULE_TYPES, METRICS, OPS, ACTIONS } from './ruleEngine.js';
-import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords, appendRelaunchHistory, getRelaunchHistory, recordWarmArticles, clearWarmArticles } from './rulesStore.js';
+import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords, appendRelaunchHistory, getRelaunchHistory, appendLaunchHistory, getLaunchHistory, recordWarmArticles, clearWarmArticles } from './rulesStore.js';
 import { gatherWarmUrls } from './autoOpen.js';
 import { getPromptStore, savePromptStore } from './promptStore.js';
 import { listGreenCampaigns, relaunchCampaign } from './relaunch.js';
@@ -155,7 +155,7 @@ app.post('/api/settings/telegram-disconnect', requireAuth, (req, res) => {
 //   Mine:  "MM -5$ - Troas100 - Housing - Schedule"   (marker "mm")
 //   Tarzo: "TZ -5$ - Troas100 - Employment - Schedule" (marker "tz")
 const normName = (s) => (s || '').toLowerCase().replace(/[\s\-_.]/g, '');
-const FEED_MARKER = { mine: 'mm', tarzo: 'tz' };
+const FEED_MARKER = { mine: 'mm', tarzo: 'tz', predicto: 'prd' };
 function matchPreset(presets, feed, cat) {
   const marker = FEED_MARKER[feed];
   if (!marker) return null;
@@ -166,7 +166,7 @@ function matchPreset(presets, feed, cat) {
 // Per-feed preset map: { mine: {none,credit,employment,housing}, tarzo: {...} }. Auto mode matches each
 // feed's own MM/TZ Troas100 [category] preset by name — a missing one stays null and that feed HARD-SKIPS
 // at launch (no fallback). Static mode applies one explicitly-chosen preset to every feed+category.
-const PRESET_FEEDS = ['mine', 'tarzo'];
+const PRESET_FEEDS = ['mine', 'tarzo', 'predicto'];
 const blankCats = () => ({ none: null, credit: null, employment: null, housing: null });
 async function buildPresetMap({ client, user, presetMode, presetId }) {
   const map = {}; for (const f of PRESET_FEEDS) map[f] = blankCats();
@@ -270,7 +270,7 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
     try {
       const presets = await client.listPresets(user?.skalioUserId, 'ai');
       for (const cat of Object.keys(presetCoverage)) {
-        presetCoverage[cat] = !!matchPreset(presets, 'mine', cat) && !!matchPreset(presets, 'tarzo', cat);
+        presetCoverage[cat] = PRESET_FEEDS.every((feed) => !!matchPreset(presets, feed, cat));
       }
     } catch (e) { console.warn('[preset-coverage]', e.message); }
     res.json({
@@ -387,7 +387,9 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     const username = req.user.sub;
     const ctx = {
       opts: {
-        buyer: user.buyerCode, notes: body.notes, keywordProvider: body.keywordProvider, textTemplate: body.textTemplate,
+        buyer: user.buyerCode, notes: body.notes,
+        notesByFeed: (body.notesByFeed && typeof body.notesByFeed === 'object') ? body.notesByFeed : undefined,   // per-feed campaign notes
+        keywordProvider: body.keywordProvider, textTemplate: body.textTemplate,
         creativeMode: body.creativeMode || 'manual', creatives, articleMode: body.articleMode || 'ai',
         articleModeByFeed: body.articleModeByFeed || null,   // per-feed AI/manual article (overrides articleMode)
         creativePreset: body.creativePreset, introText: body.introText, aspectRatio: body.aspectRatio,
@@ -419,6 +421,17 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
           launched: job.launched, total: job.total, categoryCounts: job.categoryCounts,
           results: (job.results || []).map((x) => ({ keyword: x.keyword, category: x.category, ok: x.ok, error: x.error || x.skipped })),
         });
+        // Launch History (per-buyer, persistent) — recorded for EVERY launch path (Preview, CSV, batch).
+        try {
+          appendLaunchHistory(username, {
+            date: new Date().toISOString(),
+            launchNote: (body.launchNote || '').toString().slice(0, 2000),
+            feeds: body.feeds || DEFAULT_FEEDS,
+            notesByFeed: (body.notesByFeed && typeof body.notesByFeed === 'object') ? body.notesByFeed : {},
+            launched: job.launched, total: job.total, categoryCounts: job.categoryCounts,
+            source: body.skipDedupe ? 'csv' : 'preview',
+          });
+        } catch (e) { console.warn('[launch history]', e.message); }
         const tg = getState(username).settings.telegram;
         if (tg.connected && tg.chatId) { sendTelegram(tg.chatId, launchReport(job, body)).catch((e) => console.warn('[launch tg]', e.message)); }
       },
@@ -696,6 +709,11 @@ app.post('/api/launch/dedupe/clear', requireAuth, (req, res) => {
 
 app.get('/api/launch/log', requireAuth, (req, res) => {
   res.json({ log: getLaunchLog(req.user.sub).slice(0, 20) });
+});
+
+// Launch History — per-buyer, persistent. One entry per launch (launch note, feeds, campaign notes, count, date).
+app.get('/api/launch/history', requireAuth, (req, res) => {
+  res.json({ history: getLaunchHistory(req.user.sub).slice(0, 200) });
 });
 
 function launchReport(r, body) {

@@ -426,7 +426,9 @@ export async function launchOne(client, item, ctx) {
         preset = (ctx.presetFor[feed] && ctx.presetFor[feed][cat]) || null;
         if (!preset) { presetSkips.add(`${FEED_LABEL[feed] || feed}: no ${CATEGORY_LABEL[cat]} preset`); continue; }
       }
-      const o = { ...baseOpts, language: lang, feeds: grp.feeds, articleMode: grp.articleMode, presetId: preset?.presetId, presetData: preset?.presetData };
+      // Per-feed campaign note: each feed's launch uses its OWN note (falls back to a shared note, then '').
+      const feedNote = (ctx.opts.notesByFeed && ctx.opts.notesByFeed[grp.feeds[0]]) ?? ctx.opts.notes ?? '';
+      const o = { ...baseOpts, language: lang, feeds: grp.feeds, articleMode: grp.articleMode, presetId: preset?.presetId, presetData: preset?.presetData, notes: feedNote };
       const body = apiVersion === 'v1' ? buildPublicLaunchPayload(langSpec, o) : buildLaunchPayload(langSpec, o);
       const res = await send(() => (apiVersion === 'v1' ? client.createPublicAICampaign(body) : client.createAICampaign(body)));
       sent.push({ feeds: grp.feeds.length, res });

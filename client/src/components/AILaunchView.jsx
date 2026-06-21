@@ -96,6 +96,9 @@ const inp = { padding: '8px 10px', border: '1px solid var(--border)', borderRadi
 const sel = { ...inp, background: 'var(--surface)' };
 const lbl = { fontSize: 12, color: 'var(--text-muted)', marginBottom: 5, display: 'block' };
 const field = { display: 'flex', flexDirection: 'column' };
+// Grouped-form styling: each launch-form section is a labeled card; fields inside flow in a responsive grid.
+const GROUP_HEAD = { fontSize: 12.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--text-muted)', marginBottom: 12 };
+const GROUP_GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 };
 const CAT = { none: ['No special', 'var(--surface-2)', 'var(--text-muted)'], credit: ['Credit', 'var(--accent-soft)', 'var(--accent)'], employment: ['Employment', 'var(--warning-soft)', 'var(--warning)'], housing: ['Housing', 'var(--success-soft)', 'var(--success)'] };
 
 export default function AILaunchView() {
@@ -112,6 +115,8 @@ export default function AILaunchView() {
     predicto: { bidStrategy: 'lowest_cost', dailyBudget: 1, targetRoas: 100 },
     tarzo: { bidStrategy: 'lowest_cost', dailyBudget: 1, targetRoas: 100 },
   });
+  const [notesByFeed, setNotesByFeed] = useState({});   // per-feed campaign notes (tracking tags)
+  const [launchNote, setLaunchNote] = useState('');     // free-text launch note — shown in Launch History
   const [log, setLog] = useState([]);
   const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
   const [items, setItems] = useState(null);
@@ -200,7 +205,9 @@ export default function AILaunchView() {
     mineAdsCategory: p.feeds.includes('mine') ? p.mineAdsCategory : undefined,
     textSource: p.creativeMode === 'ai' ? p.textSource : undefined,
     apiVersion: p.apiVersion,
-    extraLanguages: p.extraLanguages,   // "Also launch in" — extra target languages (empty = scrape lang only)
+    extraLanguages: p.extraLanguages,   // "Launch in" — extra target languages (empty = scrape lang only)
+    notesByFeed,                        // per-feed campaign notes (each feed's launch uses its own note)
+    launchNote: launchNote.trim() || undefined,   // free-text launch note for History
   });
 
   // ---- Custom geo builder helpers ----
@@ -353,8 +360,10 @@ export default function AILaunchView() {
         {statusPill('Facebook', apiStatus?.facebook)}
       </div>
 
-      <div className="stat" style={{ marginBottom: 16 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+      {/* ===== GROUP 1 — AdSpy ===== */}
+      <div className="stat" style={{ marginBottom: 14 }}>
+        <div style={GROUP_HEAD}>AdSpy</div>
+        <div style={GROUP_GRID}>
           <div style={field}><label style={lbl}>Competitor</label>
             <select style={sel} value={p.feedProvider} onChange={(e) => set('feedProvider', e.target.value)}>
               <option value="">All competitors</option>
@@ -366,25 +375,21 @@ export default function AILaunchView() {
             <select style={sel} value={p.language} onChange={(e) => set('language', e.target.value)}>
               {(opts.languages.length ? opts.languages : [{ name: 'EN' }]).map((l) => <option key={l.name} value={l.name}>{l.name}{l.count ? ` (${l.count})` : ''}</option>)}
             </select></div>
-          <div style={field}><label style={lbl}>Also launch in (extra languages)</label>
-            <select style={sel} value="" title="Launch each scraped keyword in these languages too. Empty = scrape language only. The AI generates keywords/article/creative in each language."
-              onChange={(e) => { const v = e.target.value; if (v && !p.extraLanguages.includes(v)) set('extraLanguages', [...p.extraLanguages, v]); }}>
-              <option value="">Add language…</option>
-              {LAUNCH_LANGUAGES.filter((l) => !p.extraLanguages.includes(l)).map((l) => <option key={l} value={l}>{l}</option>)}
-            </select>
-            {p.extraLanguages.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                {p.extraLanguages.map((l) => (
-                  <span key={l} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, padding: '3px 8px', borderRadius: 999, border: '1px solid var(--border)' }}>
-                    {l}
-                    <span onClick={() => set('extraLanguages', p.extraLanguages.filter((x) => x !== l))} style={{ cursor: 'pointer', color: 'var(--text-muted)', fontWeight: 700 }}>×</span>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
           <div style={field}><label style={lbl}>Media type</label>
             <select style={sel} value={p.mediaType} onChange={(e) => set('mediaType', e.target.value)}><option value="image">Image</option><option value="video">Video</option><option value="both">Both</option></select></div>
+          <div style={field}><label style={lbl}>Last X days</label><input style={inp} type="number" min="1" value={p.lastDays} onChange={(e) => set('lastDays', e.target.value)} /></div>
+          <div style={field}><label style={lbl}>Days active (min–max)</label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input style={{ ...inp, width: '50%' }} type="number" min="1" placeholder="min" value={p.daysActiveMin} onChange={(e) => set('daysActiveMin', e.target.value)} />
+              <input style={{ ...inp, width: '50%' }} type="number" min="1" placeholder="max" value={p.daysActiveMax} onChange={(e) => set('daysActiveMax', e.target.value)} />
+            </div></div>
+        </div>
+      </div>
+
+      {/* ===== GROUP 2 — Feed settings ===== */}
+      <div className="stat" style={{ marginBottom: 14 }}>
+        <div style={GROUP_HEAD}>Feed settings</div>
+        <div style={GROUP_GRID}>
           <div style={field}><label style={lbl}>Feeds to publish</label>
             <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 6px', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', minHeight: 38, background: 'var(--surface)' }}>
               {p.feeds.map((f) => {
@@ -440,63 +445,24 @@ export default function AILaunchView() {
                 {MINE_ADS_CATEGORIES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
               </select></div>
           )}
-          <div style={field}><label style={lbl}>Geo targeting</label>
-            <select style={sel} value={p.geoMode} onChange={(e) => onGeoModeChange(e.target.value)}>
-              <option value="competitor">Competitor's countries</option>
-              <option value="ai">AI target (from keyword)</option>
-              <option value="t1en">Tier 1 English (US/AU/CA/GB)</option>
-              <option value="t1">Tier 1 (17 countries)</option>
-              <option value="t1t2eu">Tier 1 + Tier 2 + Europe</option>
-              <option value="t2">Tier 2</option>
-              <option value="europe">Europe</option>
-              <option value="t1fr">Tier 1 (French)</option>
-              <option value="t1de">Tier 1 (German)</option>
-              <option value="t1nl">Tier 1 (Dutch)</option>
-              <option value="latam">LATAM</option>
-              <option value="worldwide">Worldwide</option>
-              <option value="worldwideEs">Worldwide (Spanish)</option>
-              <option value="custom">Custom…</option>
-            </select>
-            {p.geoMode === 'custom' && (
-              <button type="button" onClick={() => setGeoOpen(true)} style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left', color: customGeo.length ? 'var(--text)' : 'var(--danger)' }}>
-                {customGeo.length ? `${customGeo.length} countries — edit` : 'No countries — click to build'}
-              </button>
-            )}
-          </div>
-          <div style={field}><label style={lbl}>Last X days</label><input style={inp} type="number" min="1" value={p.lastDays} onChange={(e) => set('lastDays', e.target.value)} /></div>
-          <div style={field}><label style={lbl}>Days active (min–max)</label>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <input style={{ ...inp, width: '50%' }} type="number" min="1" placeholder="min" value={p.daysActiveMin} onChange={(e) => set('daysActiveMin', e.target.value)} />
-              <input style={{ ...inp, width: '50%' }} type="number" min="1" placeholder="max" value={p.daysActiveMax} onChange={(e) => set('daysActiveMax', e.target.value)} />
-            </div></div>
-          <div style={field}><label style={lbl}>Number of campaigns</label><input style={inp} type="number" min="1" max="200" value={p.quantity} onChange={(e) => set('quantity', e.target.value)} /></div>
-          <div style={field}><label style={lbl}>Preset</label>
-            <select style={sel} value={p.presetSel} onChange={(e) => set('presetSel', e.target.value)}>
-              <option value="auto">Auto tROAS (by category)</option>
-              {presets.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
-            </select></div>
-          <div style={field}><label style={lbl}>Creative</label>
-            <select style={sel} value={p.creativeMode} onChange={(e) => set('creativeMode', e.target.value)}><option value="manual">Competitor image (1:1)</option><option value="ai">AI-generated</option></select></div>
-          <div style={field}><label style={lbl}>Aspect ratio (AI image)</label>
-            <select style={sel} value={p.aspectRatio} onChange={(e) => set('aspectRatio', e.target.value)} title="Aspect ratio for gpt-image creatives (AI / fixed images)">
-              <option value="1:1">1:1 (square)</option>
-              <option value="2:3">2:3</option>
-              <option value="9:16">9:16</option>
-              <option value="16:9">16:9</option>
-              <option value="3:4">3:4</option>
-              <option value="4:3">4:3</option>
+        </div>
+      </div>
+
+      {/* ===== GROUP 3 — AI ===== */}
+      <div className="stat" style={{ marginBottom: 14 }}>
+        <div style={GROUP_HEAD}>AI</div>
+        <div style={GROUP_GRID}>
+          <div style={field}><label style={lbl}>Text template</label>
+            <select style={sel} value={p.textTemplate} onChange={(e) => set('textTemplate', e.target.value)}>
+              <option value="Custom">Custom (manual text)</option>
+              <option value="RSOC Template 5">RSOC Template 5</option>
+              <option value="RSOC Template 6">RSOC Template 6</option>
             </select></div>
           <div style={field}><label style={lbl}>AI keywords</label>
             <select style={sel} value={p.keywordProvider} onChange={(e) => set('keywordProvider', e.target.value)}>
               <option value="openai">ChatGPT</option>
               <option value="gemini">Gemini</option>
               <option value="claude">Claude</option>
-            </select></div>
-          <div style={field}><label style={lbl}>Text template</label>
-            <select style={sel} value={p.textTemplate} onChange={(e) => set('textTemplate', e.target.value)}>
-              <option value="Custom">Custom (manual text)</option>
-              <option value="RSOC Template 5">RSOC Template 5</option>
-              <option value="RSOC Template 6">RSOC Template 6</option>
             </select></div>
           <div style={field}><label style={lbl}>Article (per feed)</label>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -512,13 +478,37 @@ export default function AILaunchView() {
               ))}
               {!p.feeds.length && <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Select feeds first</span>}
             </div></div>
-          <div style={field}><label style={lbl}>AI creative check (vision)</label>
-            <select style={sel} value={p.scanImages ? 'on' : 'off'} onChange={(e) => set('scanImages', e.target.value === 'on')}>
-              <option value="on">On — scan & fix images</option>
-              <option value="off">Off — skip all image checks</option>
+          <div style={field}><label style={lbl}>Preset</label>
+            <select style={sel} value={p.presetSel} onChange={(e) => set('presetSel', e.target.value)}>
+              <option value="auto">Auto tROAS (by category)</option>
+              {presets.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
             </select></div>
-          <div style={field}><label style={lbl}>Campaign note (tracking tag)</label>
-            <input style={inp} type="text" value={p.notes} onChange={(e) => set('notes', e.target.value)} /></div>
+        </div>
+        {opts.presetCoverage && p.presetSel === 'auto' && (
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
+            Auto-tROAS presets (per feed): {['none', 'credit', 'employment', 'housing'].map((c) => `${CAT[c][0]} ${opts.presetCoverage[c] ? '✓' : '✗'}`).join('  ·  ')}
+            {(!opts.presetCoverage.none || !opts.presetCoverage.credit || !opts.presetCoverage.employment || !opts.presetCoverage.housing) && (
+              <span style={{ color: 'var(--danger)' }}> — each category needs an “MM …” (Mine), “TZ …” (Tarzo), and “PRD …” (Predicto) Troas100 preset; a missing feed-preset hard-skips that feed.</span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ===== GROUP 4 — Creative ===== */}
+      <div className="stat" style={{ marginBottom: 14 }}>
+        <div style={GROUP_HEAD}>Creative</div>
+        <div style={GROUP_GRID}>
+          <div style={field}><label style={lbl}>Creative</label>
+            <select style={sel} value={p.creativeMode} onChange={(e) => set('creativeMode', e.target.value)}><option value="manual">Competitor image (1:1)</option><option value="ai">AI-generated</option></select></div>
+          <div style={field}><label style={lbl}>Aspect ratio (AI image)</label>
+            <select style={sel} value={p.aspectRatio} onChange={(e) => set('aspectRatio', e.target.value)} title="Aspect ratio for gpt-image creatives (AI / fixed images)">
+              <option value="1:1">1:1 (square)</option>
+              <option value="2:3">2:3</option>
+              <option value="9:16">9:16</option>
+              <option value="16:9">16:9</option>
+              <option value="3:4">3:4</option>
+              <option value="4:3">4:3</option>
+            </select></div>
           <div style={field}><label style={lbl}>Intro text (top of image)</label>
             <select style={sel} value={introOther ? 'Other' : p.introText}
               onChange={(e) => { const v = e.target.value; if (v === 'Other') { setIntroOther(true); set('introText', ''); } else { setIntroOther(false); set('introText', v); } }}>
@@ -546,57 +536,93 @@ export default function AILaunchView() {
                   style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left' }}>Instructions — edit</button>
               )}
               {p.creativePresetId === 'prompts' && (
-                <>
-                  <button type="button" onClick={() => setPromptPickerOpen(true)} title="Pick prompts from the Prompt Library — one creative per prompt"
-                    style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left' }}>
-                    {chosenPrompts.length ? `${chosenPrompts.length} prompt${chosenPrompts.length === 1 ? '' : 's'} chosen — ${chosenPrompts.length} creative${chosenPrompts.length === 1 ? '' : 's'}` : 'Choose prompts…'}
-                  </button>
-                  {p.apiVersion !== 'v1' && <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 4 }}>Prompts mode runs on New Api only — set API version to New Api.</div>}
-                </>
+                <button type="button" onClick={() => setPromptPickerOpen(true)} title="Pick prompts from the Prompt Library — one creative per prompt"
+                  style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left' }}>
+                  {chosenPrompts.length ? `${chosenPrompts.length} prompt${chosenPrompts.length === 1 ? '' : 's'} chosen — ${chosenPrompts.length} creative${chosenPrompts.length === 1 ? '' : 's'}` : 'Choose prompts…'}
+                </button>
               )}
             </div>
           )}
         </div>
+      </div>
 
-        {p.presetSel === 'custom' && (
-          <div style={{ marginTop: 12, padding: 12, border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface)' }}>
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Custom Preset — per feed</div>
-            {p.apiVersion !== 'v1' && <div style={{ fontSize: 11.5, color: 'var(--danger)', marginBottom: 8 }}>Custom Preset runs on New Api only — set API version to New Api.</div>}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-              {(p.feeds || []).map((f) => {
-                const c = customByFeed[f] || { bidStrategy: 'lowest_cost', dailyBudget: 1, targetRoas: 100 };
-                const upd = (patch) => setCustomByFeed((x) => ({ ...x, [f]: { ...c, ...patch } }));
-                return (
-                  <div key={f} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, minWidth: 220 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 7 }}>{FEED_LABEL[f] || f}</div>
-                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                      <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>Bid strategy
-                        <select style={{ ...sel, width: 150 }} value={c.bidStrategy} onChange={(e) => upd({ bidStrategy: e.target.value })}>
-                          <option value="lowest_cost">Lowest Cost</option>
-                          <option value="min_roas">Target ROAS</option>
-                        </select>
-                      </label>
-                      <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>Daily budget ($)
-                        <input style={{ ...inp, width: 90 }} type="number" min="1" value={c.dailyBudget} onChange={(e) => upd({ dailyBudget: e.target.value })} />
-                      </label>
-                      {c.bidStrategy === 'min_roas' && (
-                        <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>Target ROAS (%)
-                          <input style={{ ...inp, width: 90 }} type="number" min="1" value={c.targetRoas} onChange={(e) => upd({ targetRoas: e.target.value })} />
-                        </label>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+      {/* ===== GROUP 5 — Notes ===== */}
+      <div className="stat" style={{ marginBottom: 14 }}>
+        <div style={GROUP_HEAD}>Notes</div>
+        <div style={GROUP_GRID}>
+          <div style={field}><label style={lbl}>Geo targeting</label>
+            <select style={sel} value={p.geoMode} onChange={(e) => onGeoModeChange(e.target.value)}>
+              <option value="competitor">Competitor's countries</option>
+              <option value="ai">AI target (from keyword)</option>
+              <option value="t1en">Tier 1 English (US/AU/CA/GB)</option>
+              <option value="t1">Tier 1 (17 countries)</option>
+              <option value="t1t2eu">Tier 1 + Tier 2 + Europe</option>
+              <option value="t2">Tier 2</option>
+              <option value="europe">Europe</option>
+              <option value="t1fr">Tier 1 (French)</option>
+              <option value="t1de">Tier 1 (German)</option>
+              <option value="t1nl">Tier 1 (Dutch)</option>
+              <option value="latam">LATAM</option>
+              <option value="worldwide">Worldwide</option>
+              <option value="worldwideEs">Worldwide (Spanish)</option>
+              <option value="custom">Custom…</option>
+            </select>
+            {p.geoMode === 'custom' && (
+              <button type="button" onClick={() => setGeoOpen(true)} style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left', color: customGeo.length ? 'var(--text)' : 'var(--danger)' }}>
+                {customGeo.length ? `${customGeo.length} countries — edit` : 'No countries — click to build'}
+              </button>
+            )}
           </div>
-        )}
+          <div style={field}><label style={lbl}>Number of campaigns</label><input style={inp} type="number" min="1" max="200" value={p.quantity} onChange={(e) => set('quantity', e.target.value)} /></div>
+          <div style={field}><label style={lbl}>Launch in</label>
+            <select style={sel} value="" title="Launch each scraped keyword in these languages too. Empty = scrape language only."
+              onChange={(e) => { const v = e.target.value; if (v && !p.extraLanguages.includes(v)) set('extraLanguages', [...p.extraLanguages, v]); }}>
+              <option value="">Add language…</option>
+              {LAUNCH_LANGUAGES.filter((l) => !p.extraLanguages.includes(l)).map((l) => <option key={l} value={l}>{l}</option>)}
+            </select>
+            {p.extraLanguages.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                {p.extraLanguages.map((l) => (
+                  <span key={l} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, padding: '3px 8px', borderRadius: 999, border: '1px solid var(--border)' }}>
+                    {l}
+                    <span onClick={() => set('extraLanguages', p.extraLanguages.filter((x) => x !== l))} style={{ cursor: 'pointer', color: 'var(--text-muted)', fontWeight: 700 }}>×</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
 
-        {opts.presetCoverage && p.presetSel === 'auto' && (
+        <div style={{ marginTop: 14 }}>
+          <label style={lbl}>Campaign note — per feed</label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10 }}>
+            {p.feeds.map((f) => (
+              <div key={f} style={field}>
+                <label style={{ ...lbl, marginBottom: 3 }}>{FEED_LABEL[f] || f}</label>
+                <textarea style={{ ...inp, minHeight: 58, resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box' }}
+                  value={notesByFeed[f] || ''} onChange={(e) => setNotesByFeed((x) => ({ ...x, [f]: e.target.value }))}
+                  placeholder={`Tracking note for ${FEED_LABEL[f] || f}`} />
+              </div>
+            ))}
+            {!p.feeds.length && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Select feeds first to add per-feed notes.</span>}
+          </div>
+        </div>
+
+        <div style={{ marginTop: 14 }}>
+          <label style={lbl}>Launch note (shown in History)</label>
+          <textarea style={{ ...inp, width: '100%', minHeight: 72, resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box' }}
+            value={launchNote} onChange={(e) => setLaunchNote(e.target.value)}
+            placeholder="Describe this launch — angle, test, source… (saved to Launch History)" />
+        </div>
+      </div>
+
+      {/* actions */}
+      <div className="stat" style={{ marginBottom: 14 }}>
+        {false && (
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
             Auto-tROAS presets (per feed): {['none', 'credit', 'employment', 'housing'].map((c) => `${CAT[c][0]} ${opts.presetCoverage[c] ? '✓' : '✗'}`).join('  ·  ')}
             {(!opts.presetCoverage.none || !opts.presetCoverage.credit || !opts.presetCoverage.employment || !opts.presetCoverage.housing) && (
-              <span style={{ color: 'var(--danger)' }}> — each category needs BOTH an “MM …Troas100 [category]” (Mine) and a “TZ …Troas100 [category]” (Tarzo) preset; a missing feed-preset hard-skips that feed.</span>
+              <span style={{ color: 'var(--danger)' }}> — each category needs an “MM …” (Mine), “TZ …” (Tarzo), and “PRD …” (Predicto) Troas100 preset; a missing feed-preset hard-skips that feed.</span>
             )}
           </div>
         )}

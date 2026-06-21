@@ -39,6 +39,7 @@ function defaults() {
     launchedKeywords: {}, // normalized keyword -> last launch ISO date (dedupe)
     prompts: [],       // user's Prompt Library entries {id,name,category,text,images:[dataUrl]}
     relaunchHistory: [], // AI Relaunch actions {name, mode, at, ok, newCampaignId?}
+    launchHistory: [], // AI Launch history {launchNote, feeds, notesByFeed, launched, total, date, categoryCounts}
     warmArticles: [],  // manual-article launches captured for Auto Open Articles {articleUrl, agrsaid, feed, keyword, ts}
   };
 }
@@ -73,6 +74,7 @@ export function getState(username) {
       launchedKeywords: s.launchedKeywords || {},
       prompts: Array.isArray(s.prompts) ? s.prompts : [],
       relaunchHistory: Array.isArray(s.relaunchHistory) ? s.relaunchHistory : [],
+      launchHistory: Array.isArray(s.launchHistory) ? s.launchHistory : [],
       warmArticles: Array.isArray(s.warmArticles) ? s.warmArticles : [],
     };
   } catch {
@@ -124,6 +126,30 @@ export function appendRelaunchHistory(username, entries) {
   return write(username, s);
 }
 export function getRelaunchHistory(username) { return getState(username).relaunchHistory || []; }
+export function appendLaunchHistory(username, entry) {
+  const s = getState(username);
+  const list = s.launchHistory || [];
+  const top = list[0];
+  // Same launch note as the latest row = same session → merge into it (accumulate counts, union feeds,
+  // merge per-feed notes). A CHANGED launch note starts a NEW row.
+  if (top && (top.launchNote || '') === (entry.launchNote || '')) {
+    top.date = entry.date || top.date;
+    top.launched = (top.launched || 0) + (entry.launched || 0);
+    top.total = (top.total || 0) + (entry.total || 0);
+    top.feeds = [...new Set([...(top.feeds || []), ...(entry.feeds || [])])];
+    top.notesByFeed = { ...(top.notesByFeed || {}), ...(entry.notesByFeed || {}) };
+    top.launches = (top.launches || 1) + 1;
+    if (entry.categoryCounts) {
+      top.categoryCounts = top.categoryCounts || {};
+      for (const [k, v] of Object.entries(entry.categoryCounts)) top.categoryCounts[k] = (top.categoryCounts[k] || 0) + (v || 0);
+    }
+  } else {
+    list.unshift({ ...entry, launches: 1 });
+  }
+  s.launchHistory = list.slice(0, 500);
+  return write(username, s);
+}
+export function getLaunchHistory(username) { return getState(username).launchHistory || []; }
 
 // ---- Auto Open Articles: manual-article launch capture ----
 // Record the live landing URL(s) of MANUAL-article campaigns at launch time, so Auto Open Articles

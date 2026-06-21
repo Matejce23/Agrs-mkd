@@ -49,6 +49,7 @@ export function launchPreview(params) { return req('/api/launch/preview', { meth
 export function getPreviewStatus() { return req('/api/launch/preview/status'); }
 export function launchRun(params) { return req('/api/launch/run', { method: 'POST', body: JSON.stringify(params) }); }
 export function getLaunchLog() { return req('/api/launch/log'); }
+export function getLaunchHistory() { return req('/api/launch/history'); }
 export function getActiveJob() { return req('/api/launch/job/active'); }
 export function getApiStatus() { return req('/api/launch/status'); }
 export function getPrompts() { return req('/api/prompts'); }
