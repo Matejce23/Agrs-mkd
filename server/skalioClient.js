@@ -7,7 +7,7 @@ import { acquireRate, peekRate, note429 } from './rateLimiter.js';
 import { trackedFetch } from './httpClient.js';
 
 // Hard timeouts so no outbound socket can hang forever (hung sockets leak and exhaust the pool).
-const OLD_REQ_TIMEOUT_MS = Number(process.env.OLD_REQ_TIMEOUT_MS) || 30000;
+const OLD_REQ_TIMEOUT_MS = Number(process.env.OLD_REQ_TIMEOUT_MS) || 60000;   // old API gets slow under multi-buyer load; 30s was aborting article searches
 const LAUNCH_TIMEOUT_MS = Number(process.env.LAUNCH_TIMEOUT_MS) || 90000;
 
 const BASE = process.env.SKALIO_BASE_URL || 'https://skalio-487118111089.europe-west1.run.app';
@@ -122,11 +122,21 @@ export class SkalioClient {
     const tok = token || this.token;   // `token` override lets article search use the shared (mat) token
     await acquireRate(tok, category);
     for (let attempt = 0; ; attempt++) {
-      const res = await trackedFetch(`${BASE}${path}`, {
-        method,
-        headers: { accept: 'application/json, text/plain, */*', authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
-        body: body ? JSON.stringify(body) : undefined,
-      }, OLD_REQ_TIMEOUT_MS);
+      let res;
+      try {
+        res = await trackedFetch(`${BASE}${path}`, {
+          method,
+          headers: { accept: 'application/json, text/plain, */*', authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
+          body: body ? JSON.stringify(body) : undefined,
+        }, OLD_REQ_TIMEOUT_MS);
+      } catch (e) {
+        // Client-side timeout/abort (no HTTP status — "This operation was aborted"). The old API gets slow
+        // while many buyers preview at once; reads are idempotent, so RETRY with backoff instead of failing
+        // (a failed article search was silently returning "no match" for every keyword). Writes don't retry.
+        const aborted = e?.name === 'AbortError' || /abort|timed out/i.test(e?.message || '');
+        if (aborted && category === 'read' && attempt < 4) { await sleep(Math.min(8000, 1500 * (attempt + 1))); continue; }
+        throw e;
+      }
       // Retry 429 (rate) and — for READS — transient 5xx (the article endpoint returns 500 "timed out"
       // under load). Reads are idempotent so retrying is safe; writes only retry 429.
       if ((res.status === 429 || (res.status >= 500 && category === 'read')) && attempt < 4) {
