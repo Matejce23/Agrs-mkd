@@ -19,6 +19,7 @@ const MAX_LOG_PAGES = 60;
 const MAX_ARTICLE_PAGES = 200;
 const MAX_PERF_PAGES = 80;
 const PERF_PAGE_SIZE = 200;
+const PAGE_DELAY_MS = Number(process.env.AUTO_OPEN_PAGE_DELAY_MS) || 400;   // gentle pacing between log/perf pages so it never overloads the API mid-launch
 
 const pickPerfUrl = (r) => r.rsoc_link || r.article_link || r.rsoc_article_link || r.rsoc_redirect_link || r.rsoc_url || '';
 const agrsaidOf = (tpl) => (tpl && (tpl.agrsaid || (tpl.data && tpl.data.agrsaid))) || '';
@@ -73,6 +74,7 @@ async function fetchCompletedCampaigns(client, { from, to }, log) {
     out.push(...rows);
     const total = json?.pagination?.total;
     if (rows.length < 100 || (Number.isFinite(total) && out.length >= total)) break;
+    await sleep(PAGE_DELAY_MS);   // gentle pacing so it never overloads the API while others launch
   }
   return out;
 }
@@ -94,6 +96,7 @@ async function fetchPerfLinks(client, { from, to }, log) {
     for (const r of rows) { const id = r.campaign_id; const url = pickPerfUrl(r); if (id && url) map.set(String(id), url); }
     const total = json?.pagination?.total ?? json?.meta?.pagination?.total;
     if (rows.length < PERF_PAGE_SIZE || (Number.isFinite(total) && page * PERF_PAGE_SIZE >= total)) break;
+    await sleep(PAGE_DELAY_MS);   // gentle pacing
   }
   return map;
 }

@@ -491,7 +491,14 @@ export class SkalioClient {
   }
 
   // Performance query (read). Returns { platform, data:[rows], pagination }.
-  queryPublicPerformance(body) { return this.#publicReq('/public/v1/performance/query', { method: 'POST', body, category: 'read', timeoutMs: 45000 }); }
+  async queryPublicPerformance(body) {
+    let lastErr;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { return await this.#publicReq('/public/v1/performance/query', { method: 'POST', body, category: 'read', timeoutMs: 45000 }); }
+      catch (e) { lastErr = e; if (attempt < 2) await sleep(2000 * (attempt + 1)); }
+    }
+    throw lastErr;
+  }
   // Campaign / adset state (writes).
   pausePublicCampaign(id) { return this.#publicReq(`/public/v1/campaigns/${id}/pause`, { method: 'POST', body: {} }); }
   activatePublicCampaign(id) { return this.#publicReq(`/public/v1/campaigns/${id}/activate`, { method: 'POST', body: {} }); }
@@ -506,9 +513,16 @@ export class SkalioClient {
   // ---- AUTO OPEN ARTICLES (new public API) ----
   // Campaign creation logs (one row per launch process). status: STARTED|IN_PROGRESS|COMPLETED|FAILED.
   // Returns { platform, data:[{ campaignId, status, feed, vertical, country, mainKeyword, createdAt, ... }], pagination }.
-  getCampaignLogs({ from, to, status, feedProvider, search, mainKeyword, page = 1, pageSize = 100 } = {}) {
+  // Retries on the frequent slow-timeout (the public API is slow while others are launching) so a single
+  // stalled page doesn't fail the whole read. Gated by the global read cap so it never overloads the API.
+  async getCampaignLogs({ from, to, status, feedProvider, search, mainKeyword, page = 1, pageSize = 100 } = {}) {
     const qs = buildQuery({ from, to, status, feedProvider, search, mainKeyword, page, pageSize, sortBy: 'createdAt', sortDir: 'desc' });
-    return this.#publicReq(`/public/v1/campaign-logs?${qs}`, { method: 'GET', category: 'read', timeoutMs: 45000 });
+    let lastErr;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { return await this.#publicReq(`/public/v1/campaign-logs?${qs}`, { method: 'GET', category: 'read', timeoutMs: 45000 }); }
+      catch (e) { lastErr = e; if (attempt < 2) await sleep(2000 * (attempt + 1)); }
+    }
+    throw lastErr;
   }
   // List the buyer's articles (newest first). Each row carries the live landing `articleUrl`.
   // Returns { platform, data:[{ agrsaid, articleUrl, feed, vertical, status, createdAt, ... }], pagination }.
