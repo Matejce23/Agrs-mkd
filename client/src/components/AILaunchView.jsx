@@ -98,7 +98,10 @@ const lbl = { fontSize: 12, color: 'var(--text-muted)', marginBottom: 5, display
 const field = { display: 'flex', flexDirection: 'column' };
 // Grouped-form styling: each launch-form section is a labeled card; fields inside flow in a responsive grid.
 const GROUP_HEAD = { fontSize: 12.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--text-muted)', marginBottom: 12 };
-const GROUP_GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 };
+const GROUP_GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 };
+// All groups sit in ONE full-width row, each box flexing to fit (wraps on narrow screens).
+const GROUP_ROW = { display: 'flex', gap: 14, alignItems: 'stretch', flexWrap: 'wrap', marginBottom: 14 };
+const GROUP_BOX = { flex: '1 1 300px', minWidth: 0 };
 const CAT = { none: ['No special', 'var(--surface-2)', 'var(--text-muted)'], credit: ['Credit', 'var(--accent-soft)', 'var(--accent)'], employment: ['Employment', 'var(--warning-soft)', 'var(--warning)'], housing: ['Housing', 'var(--success-soft)', 'var(--success)'] };
 
 export default function AILaunchView() {
@@ -360,8 +363,9 @@ export default function AILaunchView() {
         {statusPill('Facebook', apiStatus?.facebook)}
       </div>
 
+      <div style={GROUP_ROW}>
       {/* ===== GROUP 1 — AdSpy ===== */}
-      <div className="stat" style={{ marginBottom: 14 }}>
+      <div className="stat" style={GROUP_BOX}>
         <div style={GROUP_HEAD}>AdSpy</div>
         <div style={GROUP_GRID}>
           <div style={field}><label style={lbl}>Competitor</label>
@@ -387,7 +391,7 @@ export default function AILaunchView() {
       </div>
 
       {/* ===== GROUP 2 — Feed settings ===== */}
-      <div className="stat" style={{ marginBottom: 14 }}>
+      <div className="stat" style={GROUP_BOX}>
         <div style={GROUP_HEAD}>Feed settings</div>
         <div style={GROUP_GRID}>
           <div style={field}><label style={lbl}>Feeds to publish</label>
@@ -449,7 +453,7 @@ export default function AILaunchView() {
       </div>
 
       {/* ===== GROUP 3 — AI ===== */}
-      <div className="stat" style={{ marginBottom: 14 }}>
+      <div className="stat" style={GROUP_BOX}>
         <div style={GROUP_HEAD}>AI</div>
         <div style={GROUP_GRID}>
           <div style={field}><label style={lbl}>Text template</label>
@@ -495,7 +499,7 @@ export default function AILaunchView() {
       </div>
 
       {/* ===== GROUP 4 — Creative ===== */}
-      <div className="stat" style={{ marginBottom: 14 }}>
+      <div className="stat" style={GROUP_BOX}>
         <div style={GROUP_HEAD}>Creative</div>
         <div style={GROUP_GRID}>
           <div style={field}><label style={lbl}>Creative</label>
@@ -547,7 +551,7 @@ export default function AILaunchView() {
       </div>
 
       {/* ===== GROUP 5 — Notes ===== */}
-      <div className="stat" style={{ marginBottom: 14 }}>
+      <div className="stat" style={GROUP_BOX}>
         <div style={GROUP_HEAD}>Notes</div>
         <div style={GROUP_GRID}>
           <div style={field}><label style={lbl}>Geo targeting</label>
@@ -614,6 +618,8 @@ export default function AILaunchView() {
             value={launchNote} onChange={(e) => setLaunchNote(e.target.value)}
             placeholder="Describe this launch — angle, test, source… (saved to Launch History)" />
         </div>
+      </div>
+
       </div>
 
       {/* actions */}
@@ -761,23 +767,6 @@ export default function AILaunchView() {
               <div className="sug" key={i}>
                 <span className={`pill ${r.ok ? 'success' : 'danger'}`}>{r.ok ? 'Launched' : 'Skipped'}</span>
                 <div className="sug-main"><div className="sug-name">{r.keyword}</div>{!r.ok && <div className="sug-reason">{r.error || r.skipped}</div>}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {log.length > 0 && (
-        <div>
-          <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 10 }}>Recent launches</div>
-          <div className="list">
-            {log.slice(0, 8).map((e, i) => (
-              <div className="sug" key={i} style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
-                <div style={{ display: 'flex', gap: 10, width: '100%' }}>
-                  <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{new Date(e.ts).toLocaleString()}</span>
-                  <span style={{ fontSize: 12.5, marginLeft: 'auto' }}>{e.launched}/{e.total} launched</span>
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{e.filters?.feedProvider || 'all'} · {e.filters?.language || 'EN'}{e.categoryCounts ? ` · No special ${e.categoryCounts.none} · Credit ${e.categoryCounts.credit} · Employment ${e.categoryCounts.employment} · Housing ${e.categoryCounts.housing}` : ''}</div>
               </div>
             ))}
           </div>
