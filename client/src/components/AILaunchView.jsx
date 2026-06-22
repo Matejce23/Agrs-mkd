@@ -177,6 +177,12 @@ export default function AILaunchView() {
 
   const set = (k, v) => setP((x) => ({ ...x, [k]: v }));
   async function loadLog() { try { setLog((await getLaunchLog()).log || []); } catch { /* */ } }
+  // Re-pull options (preset coverage) + the preset dropdown — used after Preview, which force-refreshes
+  // the server's preset cache, so newly created MM/TZ/PRD presets show up without waiting out the TTL.
+  async function reloadPresets() {
+    try { setOpts(await getLaunchOptions()); } catch { /* */ }
+    try { setPresets((await getLaunchPresets()).presets || []); } catch { /* */ }
+  }
   useEffect(() => {
     (async () => {
       try { const o = await getLaunchOptions(); setOpts(o); } catch (e) { setErr(e.message); }  // default feedProvider '' = All
@@ -249,7 +255,7 @@ export default function AILaunchView() {
     if (!p.feeds.length) { setErr('Select at least one feed to publish.'); return; }
     setBusy('preview'); setErr(''); setResult(null); setItems(null); setMeta(null);
     setPreviewProg({ status: 'running', found: 0, scanned: 0, total: Number(p.quantity) || 1 });
-    try { await launchPreview(baseParams()); setTimeout(pollPreview, 800); }
+    try { await launchPreview(baseParams()); reloadPresets(); setTimeout(pollPreview, 800); }   // Preview refreshes presets (server busts the cache) so new MM/TZ/PRD presets are picked up
     catch (e) { setErr(e.message); setBusy(''); setPreviewProg(null); }
   }
   function removeItem(i) { setItems((xs) => xs.filter((_, j) => j !== i)); setModalIndex(null); }

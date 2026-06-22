@@ -328,6 +328,9 @@ app.post('/api/launch/preview', requireAuth, async (req, res) => {
   if (!Array.isArray(params.feeds) || !params.feeds.length) return res.status(400).json({ error: 'Select at least one feed to publish.' });
   let client;
   try { client = buildClient(username); } catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+  // Pressing Preview force-refreshes this buyer's presets cache, so a just-created MM/TZ/PRD preset is
+  // picked up by the next preset-coverage check and the launch — without waiting out the cache TTL.
+  try { client.bustPresetsCache(getUserByUsername(username)?.skalioUserId); } catch { /* */ }
   const launched = getLaunchedKeywords(username);
   const total = Math.max(1, Math.min(Number(params.quantity) || 1, 200));
 

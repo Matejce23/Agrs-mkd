@@ -377,6 +377,13 @@ export class SkalioClient {
     }
   }
 
+  // Drop this buyer's cached presets so the NEXT listPresets fetches fresh — used on Preview so a newly
+  // created MM/TZ/PRD preset is picked up immediately instead of waiting out the cache TTL.
+  bustPresetsCache(userId) {
+    if (userId) { _presetsCache.delete(`old:${userId}:ai`); _presetsCache.delete(`old:${userId}:ai-creative`); }
+    if (this.publicToken) _presetsCache.delete(`pub:${this.publicToken}`);
+  }
+
   // Fetch + normalize public presets, retrying once on the frequent slow-timeout (bumped to 45s).
   async #fetchPublicPresets() {
     let lastErr;
