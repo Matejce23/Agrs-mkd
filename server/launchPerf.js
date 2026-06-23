@@ -49,10 +49,11 @@ export async function getLaunchPerformance(client, { launchTags = [], date } = {
   for (let page = 1; page <= 100; page++) {
     let res;
     try {
+      // NO filters — the token already scopes to this buyer, and we keep only our campaign_ids below.
+      // (An explicit buyer/created_time filter returned zero rows → every campaign showed $0.)
       res = await client.queryPublicPerformance({
         startDate: start, endDate: end, levelTab: 'campaign',
         groupBy: ['date', 'campaign_id'],
-        filters: { buyer: [client.buyerCode], campaign_created_time: { from: start, to: end } },
         displayFields: ['spend', 'revenue', 'net_profit', 'roi'],
         sortBy: 'roi', sortDir: 'desc', page, pageSize: 200,
       });
