@@ -181,15 +181,16 @@ function matchPreset(presets, feed, cat, strategy = 'troas') {
 // at launch (no fallback). Static mode applies one explicitly-chosen preset to every feed+category.
 const PRESET_FEEDS = ['mine', 'tarzo', 'predicto'];
 const blankCats = () => ({ none: null, credit: null, employment: null, housing: null });
-async function buildPresetMap({ client, user, presetMode, presetId, bidStrategy = 'troas' }) {
+async function buildPresetMap({ client, user, presetMode, presetId, bidStrategyByFeed = {} }) {
   const map = {}; for (const f of PRESET_FEEDS) map[f] = blankCats();
+  const stratFor = (feed) => (bidStrategyByFeed[feed] === 'lc' ? 'lc' : 'troas');   // per-feed Bid Strategy (default troas)
   let presets = [];
   // listPresets uses the public API when there's no old-api token, so don't gate on skalioUserId.
   try { presets = await client.listPresets(user?.skalioUserId, 'ai'); } catch (e) { console.warn('[presets]', e.message); }
 
   if (presetMode === 'auto') {
     for (const feed of PRESET_FEEDS) for (const cat of Object.keys(blankCats())) {
-      const p = matchPreset(presets, feed, cat, bidStrategy);
+      const p = matchPreset(presets, feed, cat, stratFor(feed));
       if (p) map[feed][cat] = { presetId: p.id, presetData: p.feeds };
     }
     return map;
@@ -280,13 +281,21 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
     // ALL feeds (MM/TZ/PRD) have a matching preset for that strategy, since launches are split per feed
     // and each feed needs its own preset. presetCoverage = Troas100 (back-compat); presetCoverageLC = LC.
     const user = getUserByUsername(req.user.sub);
-    const presetCoverage = { none: false, credit: false, employment: false, housing: false };
-    const presetCoverageLC = { none: false, credit: false, employment: false, housing: false };
+    const cats = ['none', 'credit', 'employment', 'housing'];
+    const presetCoverage = { none: false, credit: false, employment: false, housing: false };       // Troas100, all feeds (back-compat)
+    const presetCoverageLC = { none: false, credit: false, employment: false, housing: false };     // LC, all feeds (back-compat)
+    // Per-feed, per-strategy coverage so the UI can show the right ✓/✗ when each feed has its own Bid Strategy.
+    const presetCoverageByFeed = {};
+    for (const feed of PRESET_FEEDS) presetCoverageByFeed[feed] = { troas: {}, lc: {} };
     try {
       const presets = await client.listPresets(user?.skalioUserId, 'ai');
-      for (const cat of Object.keys(presetCoverage)) {
+      for (const cat of cats) {
         presetCoverage[cat] = PRESET_FEEDS.every((feed) => !!matchPreset(presets, feed, cat, 'troas'));
         presetCoverageLC[cat] = PRESET_FEEDS.every((feed) => !!matchPreset(presets, feed, cat, 'lc'));
+        for (const feed of PRESET_FEEDS) {
+          presetCoverageByFeed[feed].troas[cat] = !!matchPreset(presets, feed, cat, 'troas');
+          presetCoverageByFeed[feed].lc[cat] = !!matchPreset(presets, feed, cat, 'lc');
+        }
       }
     } catch (e) { console.warn('[preset-coverage]', e.message); }
     res.json({
@@ -295,6 +304,7 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
       feeds: LAUNCH_FEEDS.map((name) => ({ name, channels: Number(channels?.[name] ?? channels?.data?.[name] ?? 0) })),
       presetCoverage,
       presetCoverageLC,
+      presetCoverageByFeed,
       // fixed geo templates (country-code lists) so the Custom geo builder can offer them
       geoTemplates: Object.fromEntries(Object.entries(GEO_TEMPLATES).filter(([, v]) => Array.isArray(v))),
     });
@@ -395,8 +405,9 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     if (!items.length) return res.status(400).json({ error: 'No campaigns to launch.' });
 
     const customPreset = body.presetMode === 'custom';
-    const bidStrategy = body.bidStrategy === 'lc' ? 'lc' : 'troas';   // Bid Strategy selector: 'troas' (Troas100) or 'lc' (LC) presets
-    const presetForCategory = customPreset ? {} : await buildPresetMap({ client, user, presetMode: body.presetMode || 'auto', presetId: body.presetId, bidStrategy });
+    // Per-feed Bid Strategy: { mine:'troas'|'lc', tarzo:..., predicto:... } — drives Auto preset selection per feed.
+    const bidStrategyByFeed = (body.bidStrategyByFeed && typeof body.bidStrategyByFeed === 'object') ? body.bidStrategyByFeed : {};
+    const presetForCategory = customPreset ? {} : await buildPresetMap({ client, user, presetMode: body.presetMode || 'auto', presetId: body.presetId, bidStrategyByFeed });
     const creatives = await resolveCreatives({ client, user, creativeMode: body.creativeMode, creativePresetId: body.creativePresetId });
 
     // Per-feed launch counts: each feed launches only the FIRST N previewed keywords (top-N by rank).

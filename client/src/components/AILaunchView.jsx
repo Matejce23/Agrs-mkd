@@ -122,7 +122,7 @@ export default function AILaunchView() {
   const [launchNote, setLaunchNote] = useState('');     // free-text launch note — shown in Launch History
   const [launchCountByFeed, setLaunchCountByFeed] = useState({});   // per-feed launch cap (top-N of previewed keywords; blank = all)
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', bidStrategy: 'troas', creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', bidStrategyByFeed: {}, creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [previewProg, setPreviewProg] = useState(null);   // { status, found, scanned, total } while a preview job runs
@@ -199,7 +199,9 @@ export default function AILaunchView() {
     introText: p.introText.trim() || undefined,
     lastDays: Number(p.lastDays) || 7, daysActiveMin: p.daysActiveMin || undefined, daysActiveMax: p.daysActiveMax || undefined,
     quantity: Number(p.quantity) || 1, geoMode: p.geoMode, feeds: p.feeds,
-    bidStrategy: p.bidStrategy,   // 'troas' (Troas100 presets) or 'lc' (LC presets) — drives Auto preset selection
+    // Per-feed bid strategy: each selected feed is 'troas' (Troas100 presets) or 'lc' (LC presets);
+    // drives Auto preset selection per feed. Unset feed = 'troas'.
+    bidStrategyByFeed: p.feeds.reduce((acc, f) => { acc[f] = p.bidStrategyByFeed[f] === 'lc' ? 'lc' : 'troas'; return acc; }, {}),
     customGeo: p.geoMode === 'custom' ? customGeo : undefined,
     keywordProvider: p.keywordProvider, textTemplate: p.textTemplate, scanImages: p.scanImages,
     articleModeByFeed: p.articleModeByFeed,
@@ -551,31 +553,44 @@ export default function AILaunchView() {
               ))}
               {!p.feeds.length && <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Select feeds first</span>}
             </div></div>
-          <div style={field}><label style={lbl}>Bid Strategy</label>
-            <select style={sel} value={p.bidStrategy} onChange={(e) => set('bidStrategy', e.target.value)} title="Auto preset selection uses your Troas100 presets (Target Roas) or your LC presets (Lowest Cost).">
-              <option value="troas">Target Roas</option>
-              <option value="lc">Lowest Cost</option>
-            </select></div>
+          <div style={field}><label style={lbl}>Bid Strategy (per feed)</label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {p.feeds.map((f) => (
+                <div key={f} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <span style={{ fontSize: 11.5, width: 48, flexShrink: 0, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={FEED_LABEL[f] || f}>{FEED_LABEL[f] || f}</span>
+                  <select style={{ ...sel, flex: 1, minWidth: 0, padding: '4px 6px', fontSize: 12 }} value={p.bidStrategyByFeed[f] || 'troas'}
+                    title="Auto preset selection uses this feed's Troas100 presets (Target Roas) or LC presets (Lowest Cost)."
+                    onChange={(e) => set('bidStrategyByFeed', { ...p.bidStrategyByFeed, [f]: e.target.value })}>
+                    <option value="troas">Target Roas</option>
+                    <option value="lc">Lowest Cost</option>
+                  </select>
+                </div>
+              ))}
+              {!p.feeds.length && <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Select feeds first</span>}
+            </div></div>
           <div style={field}><label style={lbl}>Preset</label>
             <select style={sel} value={p.presetSel} onChange={(e) => set('presetSel', e.target.value)}>
               <option value="auto">Auto (by category)</option>
               {presets.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
             </select></div>
         </div>
-        {(() => {
-          const lc = p.bidStrategy === 'lc';
-          const cov = lc ? opts.presetCoverageLC : opts.presetCoverage;
-          if (!cov || p.presetSel !== 'auto') return null;
-          const tok = lc ? 'LC' : 'Troas100';
-          return (
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
-              Auto presets — {tok} (per feed): {['none', 'credit', 'employment', 'housing'].map((c) => `${CAT[c][0]} ${cov[c] ? '✓' : '✗'}`).join('  ·  ')}
-              {(!cov.none || !cov.credit || !cov.employment || !cov.housing) && (
-                <span style={{ color: 'var(--danger)' }}> — each category needs an “MM …” (Mine), “TZ …” (Tarzo), and “PRD …” (Predicto) {tok} preset; a missing feed-preset hard-skips that feed.</span>
-              )}
-            </div>
-          );
-        })()}
+        {opts.presetCoverageByFeed && p.presetSel === 'auto' && p.feeds.length > 0 && (
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
+            {p.feeds.map((f) => {
+              const lc = (p.bidStrategyByFeed[f] || 'troas') === 'lc';
+              const tok = lc ? 'LC' : 'Troas100';
+              const cov = (opts.presetCoverageByFeed[f] || {})[lc ? 'lc' : 'troas'] || {};
+              return (
+                <div key={f} style={{ marginBottom: 2 }}>
+                  {FEED_LABEL[f] || f} — {tok}: {['none', 'credit', 'employment', 'housing'].map((c) => `${CAT[c][0]} ${cov[c] ? '✓' : '✗'}`).join('  ·  ')}
+                  {(!cov.none || !cov.credit || !cov.employment || !cov.housing) && (
+                    <span style={{ color: 'var(--danger)' }}> — missing a {tok} preset hard-skips that category for this feed.</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* ===== GROUP 4 — Creative ===== */}
