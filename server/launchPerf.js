@@ -48,31 +48,27 @@ export async function getLaunchPerformance(client, { launchTags = [], date } = {
         DBG(`  sample row keys=[${keysOf(s)}]`);
         DBG(`  sample campaignId=${s.campaignId} facebookCampaignId=${s.facebookCampaignId} feed=${JSON.stringify(s.feed)} status=${s.status} name=${JSON.stringify(s.campaignName)}`);
       }
-      for (const r of rows) { if (r.campaignId) campToFeed.set(String(r.campaignId), feedCode(r.feed)); }
+      // The old-API performance keys campaigns by the FACEBOOK campaign id (e.g. 120249675770740028),
+      // NOT the Skalio uuid — so map the FB id → feed (campaign-logs rows carry both).
+      for (const r of rows) { if (r.facebookCampaignId) campToFeed.set(String(r.facebookCampaignId), feedCode(r.feed)); }
       if (!rows.length || page * 100 >= total) break;
       await sleep(PERF_DELAY_MS);
     }
     await sleep(PERF_DELAY_MS);
   }
-  const ids = new Set(campToFeed.keys());
-  // campaign-logs ids carry a trailing numeric suffix (`<uuid>-495020`); the perf API keys by the bare
-  // uuid. Build a bare-uuid → feed map so we can match perf rows regardless of the suffix.
-  const bare = (s) => String(s).replace(/-\d+$/, '');
-  const bareToFeed = new Map([...campToFeed.entries()].map(([k, v]) => [bare(k), v]));
-  const bareIds = new Set(bareToFeed.keys());
-  DBG(`campToFeed size=${ids.size} | bareIds size=${bareIds.size}`);
+  const ids = new Set(campToFeed.keys());   // Facebook campaign ids (perf rows key on these)
+  DBG(`campToFeed size=${ids.size} (keyed by facebookCampaignId)`);
   DBG('campToFeed sample:', JSON.stringify([...campToFeed.entries()].slice(0, 8)));
-  DBG('bareIds sample:', JSON.stringify([...bareIds].slice(0, 8)));
   if (!ids.size) {
-    DBG('!! ids.size===0 → returning found:0 (tag search matched no campaign-logs rows)');
+    DBG('!! ids.size===0 → returning found:0 (no facebookCampaignId on the tag-matched campaign-logs rows)');
     return { found: 0, total: zero(), perFeed: {}, perDay: [], start, end, fetchedAt: new Date().toISOString() };
   }
 
-  // 2) Performance for EXACTLY our campaigns via the old API (filtered by bare campaign_id → fast).
+  // 2) Performance for EXACTLY our campaigns via the old API, filtered by Facebook campaign id (fast).
   //    Falls back to an unfiltered buyer query inside the client if the filter surprises us; either way
-  //    we keep only rows whose bare campaign_id is one of ours.
+  //    we keep only rows whose campaign_id is one of ours.
   const idList = [...ids];
-  DBG(`--- old-API perf query (filtered by ${idList.length} campaign_ids) start=${start} end=${end} ---`);
+  DBG(`--- old-API perf query (filtered by ${idList.length} FB campaign_ids) start=${start} end=${end} ---`);
   let fetched = [];
   try {
     fetched = await client.getCampaignPerfByIds({ ids: idList, startDate: start, endDate: end });
@@ -84,7 +80,7 @@ export async function getLaunchPerformance(client, { launchTags = [], date } = {
     DBG(`perf sample campaign_id=${s.campaign_id} date=${s.date} total_cost=${s.total_cost} total_revenue=${s.total_revenue} net_profit=${s.net_profit}`);
     DBG('perf fetched sampleIds=' + JSON.stringify(fetched.slice(0, 5).map((r) => r.campaign_id)));
   }
-  const rowsAll = fetched.filter((r) => bareIds.has(bare(r.campaign_id)));
+  const rowsAll = fetched.filter((r) => ids.has(String(r.campaign_id)));
   DBG(`perf rows matching our campaigns=${rowsAll.length} / ${fetched.length} fetched`);
 
   // 3) Aggregate. ROI is recomputed per bucket (profit/cost) in the UI — we only carry cost/rev/profit.
@@ -92,7 +88,7 @@ export async function getLaunchPerformance(client, { launchTags = [], date } = {
   const perFeed = {};                  // feed -> {cost,revenue,profit}
   const perDayMap = new Map();         // date -> { date, total:{...}, feeds:{ feed:{...} } }
   for (const r of rowsAll) {
-    const feed = bareToFeed.get(bare(r.campaign_id)) || 'other';
+    const feed = campToFeed.get(String(r.campaign_id)) || 'other';
     const cost = num(r.total_cost ?? r.cost ?? r.spend);
     const rev = num(r.total_revenue ?? r.revenue);
     const profit = num(r.net_profit);

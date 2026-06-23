@@ -436,7 +436,11 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     // Unique launch tag — written into EVERY launched feed's campaign note so we can later find exactly
     // this launch's campaigns via campaign-logs `search` (the ai-campaigns response times out, so we can't
     // rely on processIds). The user's visible per-feed notes (for History display) stay clean.
-    const launchTag = `agrslnch-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    // Compact, opaque tracking tag written into each campaign note (searched later via campaign-logs).
+    // Uniqueness = base36 ms timestamp + 2 random chars; the short "agx" prefix is just a recognizable
+    // marker (the FULL string is what we search, so it never collides with real note/keyword text).
+    // e.g. "agxmqo93wnuab" (~13 chars) vs the old "agrslnch-…" (~21).
+    const launchTag = `agx${Date.now().toString(36)}${Math.random().toString(36).slice(2, 4)}`;
     const displayNotesByFeed = (body.notesByFeed && typeof body.notesByFeed === 'object') ? body.notesByFeed : {};
     const launchFeeds = body.feeds || DEFAULT_FEEDS;
     const taggedNotesByFeed = {};
