@@ -62,40 +62,23 @@ export async function getLaunchPerformance(client, { launchTags = [], date } = {
     return { found: 0, total: zero(), perFeed: {}, perDay: [], start, end, fetchedAt: new Date().toISOString() };
   }
 
-  // 2) Performance grouped by date+campaign_id, narrowed to campaigns CREATED in the window, then kept
-  //    only for our campaign_ids. Paced, paginated.
-  const rowsAll = [];
-  let perfSeen = 0, perfMatched = 0;
-  for (let page = 1; page <= 100; page++) {
-    let res;
-    try {
-      // NO filters — the token already scopes to this buyer, and we keep only our campaign_ids below.
-      // (An explicit buyer/created_time filter returned zero rows → every campaign showed $0.)
-      res = await client.queryPublicPerformance({
-        startDate: start, endDate: end, levelTab: 'campaign',
-        groupBy: ['date', 'campaign_id'],
-        displayFields: ['spend', 'revenue', 'net_profit', 'roi'],
-        sortBy: 'roi', sortDir: 'desc', page, pageSize: 200,
-      });
-    } catch (e) { DBG(`performance page ${page} THREW:`, e?.message || e); break; }
-    const data = (res && res.data) || [];
-    const total = res?.meta?.pagination?.total ?? res?.pagination?.total ?? data.length;
-    perfSeen += data.length;
-    DBG(`--- performance page ${page}: data=${data.length} total=${total} resKeys=[${keysOf(res)}] metaKeys=[${keysOf(res?.meta)}]`);
-    if (data.length) {
-      const s = data[0];
-      DBG(`  perf sample row keys=[${keysOf(s)}]`);
-      DBG(`  perf sample campaign_id=${s.campaign_id} date=${s.date} total_cost=${s.total_cost} cost=${s.cost} spend=${s.spend} total_revenue=${s.total_revenue} revenue=${s.revenue} net_profit=${s.net_profit} roi=${s.roi}`);
-      DBG(`  perf sample FULL:`, JSON.stringify(s));
-    }
-    let matchedThisPage = 0;
-    for (const r of data) { if (ids.has(String(r.campaign_id))) { rowsAll.push(r); matchedThisPage++; } }
-    perfMatched += matchedThisPage;
-    DBG(`  matched this page=${matchedThisPage} (cumulative matched=${perfMatched} / seen=${perfSeen})`);
-    if (!data.length || page * 200 >= total) break;
-    await sleep(PERF_DELAY_MS);
+  // 2) Performance for EXACTLY our campaign_ids via the old API filtered by campaign_id.
+  //    (The public /performance/query with no filter scans the whole account and times out at 45s;
+  //    filtering by campaign_id makes it a tiny, fast query.) Returns per-day rows per campaign.
+  const idList = [...ids];
+  DBG(`--- old-API perf query (filtered by ${idList.length} campaign_ids) start=${start} end=${end} ---`);
+  let rowsAll = [];
+  try {
+    rowsAll = await client.getCampaignPerfByIds({ ids: idList, startDate: start, endDate: end });
+  } catch (e) { DBG('getCampaignPerfByIds THREW:', e?.message || e); }
+  DBG(`perf rows returned=${rowsAll.length}`);
+  if (rowsAll.length) {
+    const s = rowsAll[0];
+    DBG('perf sample row keys=[' + keysOf(s) + ']');
+    DBG(`perf sample campaign_id=${s.campaign_id} date=${s.date} total_cost=${s.total_cost} total_revenue=${s.total_revenue} net_profit=${s.net_profit}`);
+    const matched = rowsAll.filter((r) => ids.has(String(r.campaign_id))).length;
+    DBG(`perf rows matching our ids=${matched} / ${rowsAll.length}`);
   }
-  DBG(`performance done: rowsAll=${rowsAll.length} (matched ${perfMatched} of ${perfSeen} seen) against ${ids.size} ids`);
 
   // 3) Aggregate. ROI is recomputed per bucket (profit/cost) in the UI — we only carry cost/rev/profit.
   const total = zero();

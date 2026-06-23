@@ -222,6 +222,39 @@ export class SkalioClient {
     }));
   }
 
+  // Per-day rows for a SPECIFIC set of campaign_ids (old API, filtered → fast, no full-account scan).
+  // Used by launch-performance: the public /performance/query with no filter scans the whole account
+  // and times out, so we filter by campaign_id here. Chunks the id list and returns raw rows
+  // [{ campaign_id, date, total_cost, total_revenue, net_profit }].
+  async getCampaignPerfByIds({ ids = [], startDate, endDate } = {}) {
+    const list = [...new Set(ids.map(String))].filter(Boolean);
+    const out = [];
+    for (let i = 0; i < list.length; i += 50) {
+      const chunk = list.slice(i, i + 50);
+      const body = {
+        startDate, endDate,
+        groupBy: ['date', 'campaign_id'],
+        metrics: METRICS,
+        filters: { ad_account_id: this.adAccountIds, buyer: [this.buyerCode], campaign_id: chunk },
+        metricsFilters: [],
+        levelTab: 'campaign',
+        sortBy: 'date', sortDir: 'desc',
+        page: 1, pageSize: 1000,
+      };
+      const json = await this.#req('/api/performance/dynamic-analytics/v2/query', { method: 'POST', body, category: 'read' });
+      for (const d of (json.data || [])) {
+        out.push({
+          campaign_id: d.campaign_id,
+          date: d.date,
+          total_cost: Number(d.total_cost) || 0,
+          total_revenue: Number(d.total_revenue) || 0,
+          net_profit: Number(d.net_profit) || 0,
+        });
+      }
+    }
+    return out;
+  }
+
   // ---- WRITES (used in Phase 2) ----
   async updateBudget({ adSetId, budgetDollars }) {
     return this.#req('/api/facebook/adSet/update', {
