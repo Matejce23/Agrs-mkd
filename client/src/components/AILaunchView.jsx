@@ -122,7 +122,7 @@ export default function AILaunchView() {
   const [launchNote, setLaunchNote] = useState('');     // free-text launch note — shown in Launch History
   const [launchCountByFeed, setLaunchCountByFeed] = useState({});   // per-feed launch cap (top-N of previewed keywords; blank = all)
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', bidStrategy: 'troas', creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [previewProg, setPreviewProg] = useState(null);   // { status, found, scanned, total } while a preview job runs
@@ -199,6 +199,7 @@ export default function AILaunchView() {
     introText: p.introText.trim() || undefined,
     lastDays: Number(p.lastDays) || 7, daysActiveMin: p.daysActiveMin || undefined, daysActiveMax: p.daysActiveMax || undefined,
     quantity: Number(p.quantity) || 1, geoMode: p.geoMode, feeds: p.feeds,
+    bidStrategy: p.bidStrategy,   // 'troas' (Troas100 presets) or 'lc' (LC presets) — drives Auto preset selection
     customGeo: p.geoMode === 'custom' ? customGeo : undefined,
     keywordProvider: p.keywordProvider, textTemplate: p.textTemplate, scanImages: p.scanImages,
     articleModeByFeed: p.articleModeByFeed,
@@ -550,20 +551,31 @@ export default function AILaunchView() {
               ))}
               {!p.feeds.length && <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Select feeds first</span>}
             </div></div>
+          <div style={field}><label style={lbl}>Bid Strategy</label>
+            <select style={sel} value={p.bidStrategy} onChange={(e) => set('bidStrategy', e.target.value)} title="Auto preset selection uses your Troas100 presets (Target Roas) or your LC presets (Lowest Cost).">
+              <option value="troas">Target Roas</option>
+              <option value="lc">Lowest Cost</option>
+            </select></div>
           <div style={field}><label style={lbl}>Preset</label>
             <select style={sel} value={p.presetSel} onChange={(e) => set('presetSel', e.target.value)}>
-              <option value="auto">Auto tROAS (by category)</option>
+              <option value="auto">Auto (by category)</option>
               {presets.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
             </select></div>
         </div>
-        {opts.presetCoverage && p.presetSel === 'auto' && (
-          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
-            Auto-tROAS presets (per feed): {['none', 'credit', 'employment', 'housing'].map((c) => `${CAT[c][0]} ${opts.presetCoverage[c] ? '✓' : '✗'}`).join('  ·  ')}
-            {(!opts.presetCoverage.none || !opts.presetCoverage.credit || !opts.presetCoverage.employment || !opts.presetCoverage.housing) && (
-              <span style={{ color: 'var(--danger)' }}> — each category needs an “MM …” (Mine), “TZ …” (Tarzo), and “PRD …” (Predicto) Troas100 preset; a missing feed-preset hard-skips that feed.</span>
-            )}
-          </div>
-        )}
+        {(() => {
+          const lc = p.bidStrategy === 'lc';
+          const cov = lc ? opts.presetCoverageLC : opts.presetCoverage;
+          if (!cov || p.presetSel !== 'auto') return null;
+          const tok = lc ? 'LC' : 'Troas100';
+          return (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
+              Auto presets — {tok} (per feed): {['none', 'credit', 'employment', 'housing'].map((c) => `${CAT[c][0]} ${cov[c] ? '✓' : '✗'}`).join('  ·  ')}
+              {(!cov.none || !cov.credit || !cov.employment || !cov.housing) && (
+                <span style={{ color: 'var(--danger)' }}> — each category needs an “MM …” (Mine), “TZ …” (Tarzo), and “PRD …” (Predicto) {tok} preset; a missing feed-preset hard-skips that feed.</span>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* ===== GROUP 4 — Creative ===== */}

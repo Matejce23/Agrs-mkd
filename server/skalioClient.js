@@ -226,33 +226,43 @@ export class SkalioClient {
   // Used by launch-performance: the public /performance/query with no filter scans the whole account
   // and times out, so we filter by campaign_id here. Chunks the id list and returns raw rows
   // [{ campaign_id, date, total_cost, total_revenue, net_profit }].
+  //
+  // campaign-logs gives ids like `<uuid>-495020`; the perf API keys by the BARE uuid, so we strip the
+  // trailing numeric suffix for the filter. If the filtered query still yields nothing (id-format
+  // surprise), we fall back to ONE unfiltered buyer query for the window and let the caller match.
   async getCampaignPerfByIds({ ids = [], startDate, endDate } = {}) {
-    const list = [...new Set(ids.map(String))].filter(Boolean);
+    const bare = (s) => String(s).replace(/-\d+$/, '');
+    const list = [...new Set(ids.map(bare))].filter(Boolean);
+    const mapRows = (data) => (data || []).map((d) => ({
+      campaign_id: d.campaign_id,
+      date: d.date,
+      total_cost: Number(d.total_cost) || 0,
+      total_revenue: Number(d.total_revenue) || 0,
+      net_profit: Number(d.net_profit) || 0,
+    }));
+    const queryBody = (extraFilters) => ({
+      startDate, endDate,
+      groupBy: ['date', 'campaign_id'],
+      metrics: METRICS,
+      filters: { ad_account_id: this.adAccountIds, buyer: [this.buyerCode], ...extraFilters },
+      metricsFilters: [],
+      levelTab: 'campaign',
+      sortBy: 'date', sortDir: 'desc',
+      page: 1, pageSize: 1000,
+    });
     const out = [];
     for (let i = 0; i < list.length; i += 50) {
       const chunk = list.slice(i, i + 50);
-      const body = {
-        startDate, endDate,
-        groupBy: ['date', 'campaign_id'],
-        metrics: METRICS,
-        filters: { ad_account_id: this.adAccountIds, buyer: [this.buyerCode], campaign_id: chunk },
-        metricsFilters: [],
-        levelTab: 'campaign',
-        sortBy: 'date', sortDir: 'desc',
-        page: 1, pageSize: 1000,
-      };
-      const json = await this.#req('/api/performance/dynamic-analytics/v2/query', { method: 'POST', body, category: 'read' });
-      for (const d of (json.data || [])) {
-        out.push({
-          campaign_id: d.campaign_id,
-          date: d.date,
-          total_cost: Number(d.total_cost) || 0,
-          total_revenue: Number(d.total_revenue) || 0,
-          net_profit: Number(d.net_profit) || 0,
-        });
-      }
+      const json = await this.#req('/api/performance/dynamic-analytics/v2/query', { method: 'POST', body: queryBody({ campaign_id: chunk }), category: 'read' });
+      out.push(...mapRows(json.data));
     }
-    return out;
+    if (out.length) return out;
+    // Fallback: unfiltered buyer query for the window (proven path, like getCampaigns). Caller filters
+    // client-side by bare-uuid match. Logs a sample so we can confirm the real id format.
+    const json = await this.#req('/api/performance/dynamic-analytics/v2/query', { method: 'POST', body: queryBody({}), category: 'read' });
+    const all = mapRows(json.data);
+    console.log('[launch-perf] (client) filtered=0 → unfiltered fallback rows=' + all.length + ' sampleIds=' + JSON.stringify(all.slice(0, 5).map((r) => r.campaign_id)));
+    return all;
   }
 
   // ---- WRITES (used in Phase 2) ----

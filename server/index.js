@@ -151,17 +151,29 @@ app.post('/api/settings/telegram-disconnect', requireAuth, (req, res) => {
 });
 
 // ---- AI Launch (bulk from competitor) ----
-// Auto-tROAS presets are PER FEED now. A preset matches a (feed, category) when its name, with
-// spaces/dashes stripped, STARTS with the feed marker AND contains "troas100" AND a category fragment.
-//   Mine:  "MM -5$ - Troas100 - Housing - Schedule"   (marker "mm")
-//   Tarzo: "TZ -5$ - Troas100 - Employment - Schedule" (marker "tz")
+// Auto presets are PER FEED and PER BID-STRATEGY. A preset matches a (feed, category, strategy) when its
+// name, with spaces/dashes stripped, STARTS with the feed marker AND contains the strategy token AND a
+// category fragment. The strategy token is "troas100" (Target ROAS) or "lc" (Lowest Cost):
+//   Target ROAS:  "MM -5$ - Troas100 - Housing - Schedule"     (marker "mm", token "troas100")
+//   Lowest Cost:  "MM -1$ - LC - Housing - Schedule"           (marker "mm", token "lc")
+// The two token sets are mutually exclusive (a Troas100 name never contains "lc" and vice versa), so the
+// Bid Strategy selector cleanly switches which preset set is used without colliding.
 const normName = (s) => (s || '').toLowerCase().replace(/[\s\-_.]/g, '');
+// Strategy token must be a STANDALONE segment (not a substring) so the short "lc" can't accidentally hit
+// an unrelated preset (e.g. "MM Calculator …" contains "lc" inside "calc"). We split the name on
+// spaces/dashes/underscores/dots and require an exact token match.
+const nameTokens = (s) => (s || '').toLowerCase().replace(/[\s\-_.]+/g, ' ').trim().split(' ');
 const FEED_MARKER = { mine: 'mm', tarzo: 'tz', predicto: 'prd' };
-function matchPreset(presets, feed, cat) {
+const strategyToken = (strategy) => (strategy === 'lc' ? 'lc' : 'troas100');
+function matchPreset(presets, feed, cat, strategy = 'troas') {
   const marker = FEED_MARKER[feed];
   if (!marker) return null;
+  const token = strategyToken(strategy);
   const words = (CATEGORY_PRESET_MATCH[cat] || []).map(normName);
-  return presets.find((x) => { const n = normName(x.name); return n.startsWith(marker) && n.includes('troas100') && words.some((w) => n.includes(w)); }) || null;
+  return presets.find((x) => {
+    const n = normName(x.name);
+    return n.startsWith(marker) && nameTokens(x.name).includes(token) && words.some((w) => n.includes(w));
+  }) || null;
 }
 
 // Per-feed preset map: { mine: {none,credit,employment,housing}, tarzo: {...} }. Auto mode matches each
@@ -169,7 +181,7 @@ function matchPreset(presets, feed, cat) {
 // at launch (no fallback). Static mode applies one explicitly-chosen preset to every feed+category.
 const PRESET_FEEDS = ['mine', 'tarzo', 'predicto'];
 const blankCats = () => ({ none: null, credit: null, employment: null, housing: null });
-async function buildPresetMap({ client, user, presetMode, presetId }) {
+async function buildPresetMap({ client, user, presetMode, presetId, bidStrategy = 'troas' }) {
   const map = {}; for (const f of PRESET_FEEDS) map[f] = blankCats();
   let presets = [];
   // listPresets uses the public API when there's no old-api token, so don't gate on skalioUserId.
@@ -177,7 +189,7 @@ async function buildPresetMap({ client, user, presetMode, presetId }) {
 
   if (presetMode === 'auto') {
     for (const feed of PRESET_FEEDS) for (const cat of Object.keys(blankCats())) {
-      const p = matchPreset(presets, feed, cat);
+      const p = matchPreset(presets, feed, cat, bidStrategy);
       if (p) map[feed][cat] = { presetId: p.id, presetData: p.feeds };
     }
     return map;
@@ -264,14 +276,17 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
       try { channels = await buildClient(sharedUser).freeChannelsCount(); } catch (e) { console.warn('[channels shared]', e.message); }
     }
     const LAUNCH_FEEDS = ['predicto', 'mine', 'tarzo']; // publishable feeds
-    // Per-feed preset coverage: a category counts as covered only when BOTH the Mine (MM) and Tarzo (TZ)
-    // Troas100 presets exist, since launches are split per feed and each feed needs its own preset.
+    // Per-feed preset coverage, computed for BOTH bid strategies. A category counts as covered only when
+    // ALL feeds (MM/TZ/PRD) have a matching preset for that strategy, since launches are split per feed
+    // and each feed needs its own preset. presetCoverage = Troas100 (back-compat); presetCoverageLC = LC.
     const user = getUserByUsername(req.user.sub);
     const presetCoverage = { none: false, credit: false, employment: false, housing: false };
+    const presetCoverageLC = { none: false, credit: false, employment: false, housing: false };
     try {
       const presets = await client.listPresets(user?.skalioUserId, 'ai');
       for (const cat of Object.keys(presetCoverage)) {
-        presetCoverage[cat] = PRESET_FEEDS.every((feed) => !!matchPreset(presets, feed, cat));
+        presetCoverage[cat] = PRESET_FEEDS.every((feed) => !!matchPreset(presets, feed, cat, 'troas'));
+        presetCoverageLC[cat] = PRESET_FEEDS.every((feed) => !!matchPreset(presets, feed, cat, 'lc'));
       }
     } catch (e) { console.warn('[preset-coverage]', e.message); }
     res.json({
@@ -279,6 +294,7 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
       languages: facetsData.languages || [],
       feeds: LAUNCH_FEEDS.map((name) => ({ name, channels: Number(channels?.[name] ?? channels?.data?.[name] ?? 0) })),
       presetCoverage,
+      presetCoverageLC,
       // fixed geo templates (country-code lists) so the Custom geo builder can offer them
       geoTemplates: Object.fromEntries(Object.entries(GEO_TEMPLATES).filter(([, v]) => Array.isArray(v))),
     });
@@ -379,7 +395,8 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     if (!items.length) return res.status(400).json({ error: 'No campaigns to launch.' });
 
     const customPreset = body.presetMode === 'custom';
-    const presetForCategory = customPreset ? {} : await buildPresetMap({ client, user, presetMode: body.presetMode || 'auto', presetId: body.presetId });
+    const bidStrategy = body.bidStrategy === 'lc' ? 'lc' : 'troas';   // Bid Strategy selector: 'troas' (Troas100) or 'lc' (LC) presets
+    const presetForCategory = customPreset ? {} : await buildPresetMap({ client, user, presetMode: body.presetMode || 'auto', presetId: body.presetId, bidStrategy });
     const creatives = await resolveCreatives({ client, user, creativeMode: body.creativeMode, creativePresetId: body.creativePresetId });
 
     // Per-feed launch counts: each feed launches only the FIRST N previewed keywords (top-N by rank).

@@ -55,37 +55,44 @@ export async function getLaunchPerformance(client, { launchTags = [], date } = {
     await sleep(PERF_DELAY_MS);
   }
   const ids = new Set(campToFeed.keys());
-  DBG(`campToFeed size=${ids.size}`);
+  // campaign-logs ids carry a trailing numeric suffix (`<uuid>-495020`); the perf API keys by the bare
+  // uuid. Build a bare-uuid → feed map so we can match perf rows regardless of the suffix.
+  const bare = (s) => String(s).replace(/-\d+$/, '');
+  const bareToFeed = new Map([...campToFeed.entries()].map(([k, v]) => [bare(k), v]));
+  const bareIds = new Set(bareToFeed.keys());
+  DBG(`campToFeed size=${ids.size} | bareIds size=${bareIds.size}`);
   DBG('campToFeed sample:', JSON.stringify([...campToFeed.entries()].slice(0, 8)));
+  DBG('bareIds sample:', JSON.stringify([...bareIds].slice(0, 8)));
   if (!ids.size) {
     DBG('!! ids.size===0 → returning found:0 (tag search matched no campaign-logs rows)');
     return { found: 0, total: zero(), perFeed: {}, perDay: [], start, end, fetchedAt: new Date().toISOString() };
   }
 
-  // 2) Performance for EXACTLY our campaign_ids via the old API filtered by campaign_id.
-  //    (The public /performance/query with no filter scans the whole account and times out at 45s;
-  //    filtering by campaign_id makes it a tiny, fast query.) Returns per-day rows per campaign.
+  // 2) Performance for EXACTLY our campaigns via the old API (filtered by bare campaign_id → fast).
+  //    Falls back to an unfiltered buyer query inside the client if the filter surprises us; either way
+  //    we keep only rows whose bare campaign_id is one of ours.
   const idList = [...ids];
   DBG(`--- old-API perf query (filtered by ${idList.length} campaign_ids) start=${start} end=${end} ---`);
-  let rowsAll = [];
+  let fetched = [];
   try {
-    rowsAll = await client.getCampaignPerfByIds({ ids: idList, startDate: start, endDate: end });
+    fetched = await client.getCampaignPerfByIds({ ids: idList, startDate: start, endDate: end });
   } catch (e) { DBG('getCampaignPerfByIds THREW:', e?.message || e); }
-  DBG(`perf rows returned=${rowsAll.length}`);
-  if (rowsAll.length) {
-    const s = rowsAll[0];
+  DBG(`perf rows fetched=${fetched.length}`);
+  if (fetched.length) {
+    const s = fetched[0];
     DBG('perf sample row keys=[' + keysOf(s) + ']');
     DBG(`perf sample campaign_id=${s.campaign_id} date=${s.date} total_cost=${s.total_cost} total_revenue=${s.total_revenue} net_profit=${s.net_profit}`);
-    const matched = rowsAll.filter((r) => ids.has(String(r.campaign_id))).length;
-    DBG(`perf rows matching our ids=${matched} / ${rowsAll.length}`);
+    DBG('perf fetched sampleIds=' + JSON.stringify(fetched.slice(0, 5).map((r) => r.campaign_id)));
   }
+  const rowsAll = fetched.filter((r) => bareIds.has(bare(r.campaign_id)));
+  DBG(`perf rows matching our campaigns=${rowsAll.length} / ${fetched.length} fetched`);
 
   // 3) Aggregate. ROI is recomputed per bucket (profit/cost) in the UI — we only carry cost/rev/profit.
   const total = zero();
   const perFeed = {};                  // feed -> {cost,revenue,profit}
   const perDayMap = new Map();         // date -> { date, total:{...}, feeds:{ feed:{...} } }
   for (const r of rowsAll) {
-    const feed = campToFeed.get(String(r.campaign_id)) || 'other';
+    const feed = bareToFeed.get(bare(r.campaign_id)) || 'other';
     const cost = num(r.total_cost ?? r.cost ?? r.spend);
     const rev = num(r.total_revenue ?? r.revenue);
     const profit = num(r.net_profit);
