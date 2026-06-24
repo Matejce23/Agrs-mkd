@@ -76,6 +76,11 @@ export function autoOpenClear({ from, to } = {}) { return req('/api/auto-open/cl
 
 export function csvPrepare({ mode, feed, language, rows }) { return req('/api/launch/csv/prepare', { method: 'POST', body: JSON.stringify({ mode, feed, language, rows }) }); }
 
+// AI Expansion (mat/tale, test)
+export function getExpansionCampaigns({ minDays, minRoi } = {}) { const q = new URLSearchParams(); if (minDays != null) q.set('minDays', minDays); if (minRoi != null) q.set('minRoi', minRoi); const s = q.toString(); return req(`/api/expansion/campaigns${s ? `?${s}` : ''}`); }
+export function expansionBreakdown({ campaignId, fbCampaignId, startDate }) { return req('/api/expansion/breakdown', { method: 'POST', body: JSON.stringify({ campaignId, fbCampaignId, startDate }) }); }
+export function expansionProbe({ campaignId, fbCampaignId, name }) { return req('/api/expansion/probe', { method: 'POST', body: JSON.stringify({ campaignId, fbCampaignId, name }) }); }
+
 export function getAiInstructions() { return req('/api/launch/ai-instructions'); }
 export function saveAiInstructions(instructions) { return req('/api/launch/ai-instructions', { method: 'PUT', body: JSON.stringify({ instructions }) }); }
 

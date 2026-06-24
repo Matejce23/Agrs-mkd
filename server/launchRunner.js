@@ -435,10 +435,14 @@ export async function launchOne(client, item, ctx) {
   // A fixed geo TEMPLATE chosen in the UI ("Tier 1 English", "Worldwide", …) is authoritative for the
   // SCRAPE language — use it directly instead of the per-item geo baked in at preview time (which can
   // still hold the competitor's countries if the preview was generated before the template was picked).
-  // competitor / ai / custom modes return [] here, so those keep their per-item geo (= spec.countries).
-  // A CSV per-row geo override (csvGeo) wins over everything — that row targets exactly its listed countries.
+  // competitor / ai modes return [] here, so those keep their per-item geo (= spec.countries).
   const fixedGeo = resolveGeo(ctx.opts.geoMode, []);
-  const scrapeGeo = csvGeo || ((fixedGeo && fixedGeo.length) ? fixedGeo : spec.countries);
+  // Custom geo: the chosen country codes live in ctx.opts.customGeo. The ad-spy flow ALSO bakes them into
+  // item.geo at preview time, but CSV launches have NO preview (item.geo = []), so without this they'd send
+  // no countries and Skalio defaults to WORLDWIDE. Applying customGeo here fixes CSV "US only" → US.
+  const customGeo = (ctx.opts.geoMode === 'custom' && Array.isArray(ctx.opts.customGeo) && ctx.opts.customGeo.length) ? ctx.opts.customGeo : null;
+  // A CSV per-row geo override (csvGeo) wins over everything — that row targets exactly its listed countries.
+  const scrapeGeo = csvGeo || customGeo || ((fixedGeo && fixedGeo.length) ? fixedGeo : spec.countries);
   const sent = [];   // [{ feeds, res }] — one entry per (language × group) call
   const warmMap = new Map();   // articleUrl -> {articleUrl, agrsaid, feed, keyword} — manual landings to warm later (deduped)
   const presetSkips = new Set();   // "Mine: no Housing preset" — feeds hard-skipped for a missing MM/TZ preset

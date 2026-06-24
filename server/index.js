@@ -13,6 +13,7 @@ import { getLaunchPerformance } from './launchPerf.js';
 import { gatherWarmUrls } from './autoOpen.js';
 import { getPromptStore, savePromptStore } from './promptStore.js';
 import { listGreenCampaigns, relaunchCampaign } from './relaunch.js';
+import { listExpandableCampaigns, getCountryBreakdown, probeCampaign, EXP_LOG } from './expansion.js';
 import { botConfigured, deepLink, sendTelegram, findChat } from './telegram.js';
 import { computeSuggestions, buildClient, TIMEZONE } from './optimizer.js';
 import { runForUser, startScheduler } from './botRunner.js';
@@ -29,6 +30,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Admins who can see the live token-usage dashboard (mat by default). Comma-separated usernames.
 const ADMIN_USERS = (process.env.ADMIN_USERS || 'mat').split(',').map((s) => s.trim()).filter(Boolean);
+// AI Expansion is in test — restricted to these users until enabled for everyone.
+const EXPANSION_USERS = (process.env.EXPANSION_USERS || 'mat,tale').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+const canExpand = (sub) => EXPANSION_USERS.includes(String(sub || '').toLowerCase());
 const app = express();
 app.use(express.json({ limit: '25mb' })); // large AI-launch batches (items + fix creatives)
 
@@ -486,6 +490,7 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
         mineDomain: body.mineDomain, predictoDomain: body.predictoDomain,   // 'auto' = rotate per feed
         mineStyle: body.mineStyle, mineAdsCategory: body.mineAdsCategory,   // Mine landing style + ads category
         geoMode: body.geoMode,   // UI geo selection — a fixed template is authoritative for the scrape language
+        customGeo: Array.isArray(body.customGeo) ? body.customGeo : undefined,   // Custom geo country codes (needed for CSV, which has no preview to bake them into items)
       },
       presetFor: presetForCategory, language: launchLanguage(body.language), feeds: body.feeds || DEFAULT_FEEDS,
       // Target launch languages = scrape language + "Also launch in" extras (deduped, normalized).
@@ -771,6 +776,41 @@ app.post('/api/launch/csv/prepare', requireAuth, async (req, res) => {
     }
     return res.json({ mode, feed, items, total: rows.length, loaded: items.length, notFound });
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+// ---- AI EXPANSION (mat/tale only, in test) ----
+// Phase 1: source-campaign list + country breakdown + a probe that logs the API shapes we need for
+// Phase 2. All responses are also logged ([expansion] …) so we can confirm every call from Render.
+const expansionGate = (req, res, next) => canExpand(req.user.sub) ? next() : res.status(403).json({ error: 'forbidden' });
+
+app.get('/api/expansion/campaigns', requireAuth, expansionGate, async (req, res) => {
+  try {
+    const client = buildClient(req.user.sub);
+    const minDays = Number(req.query.minDays) || 2;
+    const minRoi = req.query.minRoi != null ? Number(req.query.minRoi) : 0.20;
+    const campaigns = await listExpandableCampaigns(client, { minDays, minRoi });
+    // Auto-probe the TOP campaign so simply opening the screen surfaces the Phase-2 recon logs.
+    if (campaigns[0]) { try { await probeCampaign(client, { campaignId: campaigns[0].campaignId, fbCampaignId: campaigns[0].fbCampaignId, name: campaigns[0].name }); } catch (e) { EXP_LOG('auto-probe failed:', e?.message || e); } }
+    res.json({ campaigns });
+  } catch (e) { EXP_LOG('campaigns endpoint FAILED:', e?.message || e); res.status(e.status || 502).json({ error: e.message }); }
+});
+
+app.post('/api/expansion/breakdown', requireAuth, expansionGate, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const client = buildClient(req.user.sub);
+    const countries = await getCountryBreakdown(client, { campaignId: b.campaignId, fbCampaignId: b.fbCampaignId, startDate: b.startDate });
+    res.json({ countries });
+  } catch (e) { EXP_LOG('breakdown endpoint FAILED:', e?.message || e); res.status(e.status || 502).json({ error: e.message }); }
+});
+
+app.post('/api/expansion/probe', requireAuth, expansionGate, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const client = buildClient(req.user.sub);
+    await probeCampaign(client, { campaignId: b.campaignId, fbCampaignId: b.fbCampaignId, name: b.name });
+    res.json({ ok: true, note: 'Probe logged to Render ([expansion] …).' });
+  } catch (e) { EXP_LOG('probe endpoint FAILED:', e?.message || e); res.status(e.status || 502).json({ error: e.message }); }
 });
 
 // Manual article search for the per-feed card fields. Full results (no tight limit)

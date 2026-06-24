@@ -581,8 +581,10 @@ export class SkalioClient {
   // Returns { platform, data:[{ campaignId, status, feed, vertical, country, mainKeyword, createdAt, ... }], pagination }.
   // Retries on the frequent slow-timeout (the public API is slow while others are launching) so a single
   // stalled page doesn't fail the whole read. Gated by the global read cap so it never overloads the API.
-  async getCampaignLogs({ from, to, status, feedProvider, search, mainKeyword, page = 1, pageSize = 100 } = {}) {
-    const qs = buildQuery({ from, to, status, feedProvider, search, mainKeyword, page, pageSize, sortBy: 'createdAt', sortDir: 'desc' });
+  async getCampaignLogs({ from, to, status, feedProvider, search, mainKeyword, expand, page = 1, pageSize = 100 } = {}) {
+    // expand='request' adds originalRequestData (echo of the original ai-campaigns POST body) — used by
+    // AI Expansion to re-drive a campaign with new keywords/article/creative/language.
+    const qs = buildQuery({ from, to, status, feedProvider, search, mainKeyword, expand, page, pageSize, sortBy: 'createdAt', sortDir: 'desc' });
     let lastErr;
     for (let attempt = 0; attempt < 3; attempt++) {
       try { return await this.#publicReq(`/public/v1/campaign-logs?${qs}`, { method: 'GET', category: 'read', timeoutMs: 45000 }); }
