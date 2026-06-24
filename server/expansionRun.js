@@ -11,6 +11,7 @@
 
 import { EXP_LOG } from './expansion.js';
 import { buildFeedSetup } from './launchConfig.js';
+import { buildPublicCreative } from './aiLaunchV1.js';
 
 // clone-template returns the domain markdown-wrapped (e.g. "[www.x.com](https://www.x.com)"); ai-campaigns
 // validation wants the bare host. Extract the link text when present.
@@ -29,8 +30,21 @@ const sanitizeClone = (tpl) => {
   if (!t.adsCategory) t.adsCategory = 'low';
   if (!t.mainKeyword) t.mainKeyword = (Array.isArray(t.keywords) ? t.keywords.find(Boolean) : null) || undefined;
   if (t.targetRoas == null || t.targetRoas === '') t.targetRoas = 0.7;
+  // Tarzo (dynamic feed) has NO 'general' vertical — it keys articles by the keyword. clone-template
+  // returns vertical='general', which stalls Tarzo ad-set creation. Use the main keyword instead.
+  if (t.feed === 'tarzo' && (!t.vertical || String(t.vertical).toLowerCase() === 'general')) {
+    t.vertical = t.mainKeyword || (Array.isArray(t.keywords) ? t.keywords.find(Boolean) : '') || t.vertical;
+  }
   return t;
 };
+
+// Reuse the ORIGINAL image(s) verbatim on ai-campaigns (no AI regeneration): mode:manual + files[].
+const manualCreative = (tpl) => ({ mode: 'manual', files: origImages(tpl).map((u) => ({ URL: u })) });
+// Proper AI reference-creative (regenerate the image with this banner over the given reference images).
+const aiRefCreative = (images, banner) => buildPublicCreative(
+  { images: (images || []).map((u) => ({ URL: u })), bannerHeadline: banner || '' },
+  { creativeMode: 'ai', creativePreset: 'general', textSource: 'keyword' },
+);
 
 // Apply the user-chosen daily budget + bid strategy to EVERY expansion campaign (so nothing inherits the
 // source's budget by surprise). strategy: 'target_roas' (min_roas + roas%) or 'lowest_cost'.
@@ -74,8 +88,9 @@ const aiBody = (tpl, ai, suf) => ({
   feedSetupConfig: feedSetupFor(tpl),   // per-feed domain + adsCategory + style (ai-campaigns requires this)
   article: ai.article || { mode: 'ai' },
   keywords: ai.keywords || { mode: 'ai', provider: 'openai' },
-  texts: ai.texts || { mode: 'ai', amount: 1 },
-  creative: ai.creative !== undefined ? ai.creative : tpl.creative,
+  texts: ai.texts || { mode: 'ai', amount: 1, template: 'RSOC Template 5' },   // always RSOC Template 5 (not the default T1)
+  // Default = reuse the ORIGINAL image as-is (manual). Only Creative/Angle pass an AI creative.
+  creative: ai.creative !== undefined ? ai.creative : manualCreative(tpl),
   // config (no preset) — all carried from the clone:
   accountId: tpl.accountId, dailyBudget: tpl.dailyBudget, bidStrategy: tpl.bidStrategy,
   targetRoas: tpl.targetRoas, bidAmount: tpl.bidAmount, optimization: tpl.optimization,
@@ -135,7 +150,7 @@ export function buildExpansionTasks(tplRaw, selections = {}) {
     const refs = (cr.source === 'reference' && Array.isArray(cr.refUrls) && cr.refUrls.length) ? cr.refUrls : origImages(tpl);
     for (const banner of cr.banners.map((s) => String(s).trim()).filter(Boolean)) {
       tasks.push(task('ai-campaigns', aiBody(tpl, {
-        creative: { mode: 'ai', textSource: 'keyword', bannerHeadline: banner, referenceImages: refs },
+        creative: aiRefCreative(refs, banner),
       }, 'cr-exp'), 'creative', `${name} cr-exp "${banner.slice(0, 24)}"`));
     }
   }
@@ -146,10 +161,12 @@ export function buildExpansionTasks(tplRaw, selections = {}) {
   }
 
   // Language Expansion — ai-campaigns, same keyword + reference images, full-AI in each selected language.
-  for (const code of isoCodes(selections.languages)) {
-    const label = LANG_LABEL[code]; if (!label) continue;
+  // Languages arrive as full "Label - code" strings (same as AI launch "also launch in") — use as-is.
+  for (const lang of (Array.isArray(selections.languages) ? selections.languages : [])) {
+    const label = String(lang).trim(); if (!label) continue;
+    const code = (label.includes(' - ') ? label.split(' - ')[1] : label).toUpperCase();
     tasks.push(task('ai-campaigns', aiBody(tpl, {
-      language: label, article: { mode: 'ai' }, creative: tpl.creative,
+      language: label, article: { mode: 'ai' },   // creative defaults to manual = original image kept
     }, 'lang-exp'), 'language', `${name} lang-exp [${code}]`));
   }
 
@@ -162,7 +179,7 @@ export function buildExpansionTasks(tplRaw, selections = {}) {
       mainKeyword: kw,
       article: { mode: 'ai' },
       keywords: { mode: 'ai', provider: 'openai' },
-      creative: { mode: 'ai', textSource: 'keyword', bannerHeadline: banner || kw, referenceImages: origImages(tpl) },
+      creative: aiRefCreative(origImages(tpl), banner || kw),
     }, 'angle-exp'), 'angle', `${name} angle "${kw.slice(0, 20)}"`));
   }
 
@@ -178,7 +195,7 @@ export function countExpansionTasks(selections = {}) {
     + (selections.ddfb ? 1 : 0) + (selections.ddig ? 1 : 0)
     + (isoCodes(c.multi).length ? 1 : 0) + isoCodes(c.single).length
     + arrLen(selections.keywordSets) + arrLen(selections.keywordAi)
-    + arrLen(cr.banners) + arrLen(selections.articles) + isoCodes(selections.languages).length
+    + arrLen(cr.banners) + arrLen(selections.articles) + arrLen(selections.languages)
     + (Array.isArray(selections.angles) ? selections.angles.filter((a) => String(a?.keyword || '').trim()).length : 0);
 }
 

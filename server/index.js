@@ -815,6 +815,22 @@ app.post('/api/expansion/probe', requireAuth, expansionGate, async (req, res) =>
   } catch (e) { EXP_LOG('probe endpoint FAILED:', e?.message || e); res.status(e.status || 502).json({ error: e.message }); }
 });
 
+// Source-campaign details for the Expand panel: original main keyword, related keywords, language.
+app.post('/api/expansion/details', requireAuth, expansionGate, async (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!b.fbId) return res.status(400).json({ error: 'fbId required' });
+    const client = buildClient(req.user.sub);
+    const tpl = await client.getCloneTemplate(b.fbId);
+    res.json({
+      mainKeyword: tpl?.mainKeyword || tpl?.vertical || (Array.isArray(tpl?.keywords) ? tpl.keywords[0] : '') || '',
+      keywords: Array.isArray(tpl?.keywords) ? tpl.keywords : [],
+      language: tpl?.language || '',
+      articleTitle: tpl?.articleTitle || '',
+    });
+  } catch (e) { EXP_LOG('details endpoint FAILED:', e?.message || e); res.status(e.status || 502).json({ error: e.message }); }
+});
+
 // Fire expansions for ONE source campaign onto the SHARED launch queue (merges with any running launch).
 app.post('/api/expansion/run', requireAuth, expansionGate, async (req, res) => {
   try {

@@ -40,6 +40,7 @@ function defaults() {
     prompts: [],       // user's Prompt Library entries {id,name,category,text,images:[dataUrl]}
     relaunchHistory: [], // AI Relaunch actions {name, mode, at, ok, newCampaignId?}
     launchHistory: [], // AI Launch history {launchNote, feeds, notesByFeed, launched, total, date, categoryCounts}
+    expansionHistory: [], // AI Expansion history {sourceFbId, sourceName, feed, selections, total, at}
     warmArticles: [],  // manual-article launches captured for Auto Open Articles {articleUrl, agrsaid, feed, keyword, ts}
   };
 }
@@ -75,6 +76,7 @@ export function getState(username) {
       prompts: Array.isArray(s.prompts) ? s.prompts : [],
       relaunchHistory: Array.isArray(s.relaunchHistory) ? s.relaunchHistory : [],
       launchHistory: Array.isArray(s.launchHistory) ? s.launchHistory : [],
+      expansionHistory: Array.isArray(s.expansionHistory) ? s.expansionHistory : [],
       warmArticles: Array.isArray(s.warmArticles) ? s.warmArticles : [],
     };
   } catch {

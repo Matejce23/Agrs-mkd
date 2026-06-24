@@ -80,6 +80,7 @@ export function csvPrepare({ mode, feed, language, rows }) { return req('/api/la
 export function getExpansionCampaigns({ minDays, minRoi, minCost } = {}) { const q = new URLSearchParams(); if (minDays != null) q.set('minDays', minDays); if (minRoi != null) q.set('minRoi', minRoi); if (minCost != null) q.set('minCost', minCost); const s = q.toString(); return req(`/api/expansion/campaigns${s ? `?${s}` : ''}`); }
 export function expansionBreakdown({ fbId, startDate }) { return req('/api/expansion/breakdown', { method: 'POST', body: JSON.stringify({ fbId, startDate }) }); }
 export function expansionProbe({ fbId, uuid, name }) { return req('/api/expansion/probe', { method: 'POST', body: JSON.stringify({ fbId, uuid, name }) }); }
+export function expansionDetails({ fbId }) { return req('/api/expansion/details', { method: 'POST', body: JSON.stringify({ fbId }) }); }
 export function expansionRun({ fbId, name, feed, selections }) { return req('/api/expansion/run', { method: 'POST', body: JSON.stringify({ fbId, name, feed, selections }) }); }
 export function getExpansionHistory() { return req('/api/expansion/history'); }
 

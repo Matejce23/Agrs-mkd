@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getExpansionCampaigns, expansionBreakdown, expansionRun, getActiveJob, getExpansionHistory } from '../api.js';
+import { getExpansionCampaigns, expansionBreakdown, expansionRun, getActiveJob, getExpansionHistory, expansionDetails } from '../api.js';
 
 // AI Expansion (mat/tale, test). Lists the buyer's own campaigns (running ≥ 2 days, overall ROI ≥ 20%)
 // and fires structural expansions (Duplicate N / DD-FB / DD-IG / Country) onto the SHARED launch queue.
@@ -16,7 +16,7 @@ const countExp = (e) => (Math.max(0, Number(e.duplicates) || 0)) + (e.ddfb ? 1 :
   + e.keywordAi.length + e.keywordSets.length + lines(e.articles).length + e.languages.length + lines(e.creBanners).length
   + (e.angles || []).filter((a) => String(a.keyword || '').trim()).length;
 const toggle = (arr, v) => arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
-const LANGS = ['ES', 'DE', 'FR', 'IT', 'PT'];
+const LAUNCH_LANGUAGES = ['English - en', 'Spanish - es', 'French - fr', 'German - de', 'Italian - it', 'Portuguese - pt', 'Dutch - nl', 'Japanese - ja', 'Korean - ko', 'Swedish - sv', 'Arabic - ar', 'Turkish - tr', 'Russian - ru', 'Hindi - hi', 'Norwegian - no', 'Danish - da', 'Finnish - fi', 'Hebrew - he', 'Greek - el', 'Romanian - ro', 'Polish - pl', 'Hungarian - hu', 'Bulgarian - bg', 'Czech - cs'];
 const KW_AI = [['gem', 'Gemini'], ['gpt', 'ChatGPT'], ['cld', 'Claude']];
 
 export default function ExpansionView() {
@@ -32,6 +32,7 @@ export default function ExpansionView() {
   const [minCost, setMinCost] = useState('');
   const [expanded, setExpanded] = useState({});      // sourceFbId -> times expanded (from history)
   const [filter, setFilter] = useState('all');       // all | expanded | not
+  const [details, setDetails] = useState({});        // fbId -> { mainKeyword, keywords, language }
 
   const getExp = (id) => exp[id] || blankExp();
   const setExpFor = (id, patch) => setExp((m) => ({ ...m, [id]: { ...getExp(id), ...patch } }));
@@ -70,6 +71,9 @@ export default function ExpansionView() {
     const e = getExp(c.fbId);
     setExpFor(c.fbId, { open: !e.open });
     if (!e.open && !breakdown[c.fbId]) loadBreakdown(c);
+    if (!e.open && !details[c.fbId]) {
+      expansionDetails({ fbId: c.fbId }).then((d) => setDetails((m) => ({ ...m, [c.fbId]: d }))).catch(() => {});
+    }
   }
   async function launch(c) {
     const e = getExp(c.fbId);
@@ -173,6 +177,15 @@ export default function ExpansionView() {
 
                   {e.open && (
                     <tr><td style={{ ...td, background: 'var(--surface-2)' }} colSpan={11}>
+                      {/* Original campaign details */}
+                      <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: 'var(--bg)', border: '1px solid var(--border)' }}>
+                        {!details[c.fbId] ? <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Loading campaign details…</span>
+                          : <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap', fontSize: 12 }}>
+                            <div><span style={{ color: 'var(--text-muted)' }}>Main keyword: </span><b>{details[c.fbId].mainKeyword || '—'}</b></div>
+                            <div><span style={{ color: 'var(--text-muted)' }}>Language: </span><b>{details[c.fbId].language || '—'}</b></div>
+                            <div style={{ flex: 1, minWidth: 240 }}><span style={{ color: 'var(--text-muted)' }}>Keywords: </span>{(details[c.fbId].keywords || []).length ? (details[c.fbId].keywords || []).join(' · ') : '—'}</div>
+                          </div>}
+                      </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'flex-start' }}>
                         {/* Structural toggles */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -251,9 +264,16 @@ export default function ExpansionView() {
                               <div style={lbl2}>Keyword AI</div>
                               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{KW_AI.map(([k, l]) => <button key={k} style={chip(e.keywordAi.includes(k))} onClick={() => setExpFor(c.fbId, { keywordAi: toggle(e.keywordAi, k) })}>{l}</button>)}</div>
                             </div>
-                            <div style={{ minWidth: 150 }}>
-                              <div style={lbl2}>Languages</div>
-                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{LANGS.map((L) => <button key={L} style={chip(e.languages.includes(L))} onClick={() => setExpFor(c.fbId, { languages: toggle(e.languages, L) })}>{L}</button>)}</div>
+                            <div style={{ minWidth: 200 }}>
+                              <div style={lbl2}>Languages (excludes the campaign's own)</div>
+                              <select value="" onChange={(ev) => { const v = ev.target.value; if (v && !e.languages.includes(v)) setExpFor(c.fbId, { languages: [...e.languages, v] }); }}
+                                style={{ width: '100%', boxSizing: 'border-box', padding: '6px 8px', fontSize: 12, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)' }}>
+                                <option value="">Add language…</option>
+                                {LAUNCH_LANGUAGES.filter((l) => l !== (details[c.fbId]?.language) && !e.languages.includes(l)).map((l) => <option key={l} value={l}>{l}</option>)}
+                              </select>
+                              {e.languages.length > 0 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                                {e.languages.map((l) => <span key={l} style={{ ...setChip, display: 'inline-flex', gap: 5 }} onClick={() => setExpFor(c.fbId, { languages: e.languages.filter((x) => x !== l) })}>{l.split(' - ')[0]} ✕</span>)}
+                              </div>}
                             </div>
                             <div style={{ minWidth: 210, flex: 1 }}>
                               <div style={lbl2}>Article — new main keywords (1 per line)</div>
