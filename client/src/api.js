@@ -77,7 +77,7 @@ export function autoOpenClear({ from, to } = {}) { return req('/api/auto-open/cl
 export function csvPrepare({ mode, feed, language, rows }) { return req('/api/launch/csv/prepare', { method: 'POST', body: JSON.stringify({ mode, feed, language, rows }) }); }
 
 // AI Expansion (mat/tale, test)
-export function getExpansionCampaigns({ minDays, minRoi } = {}) { const q = new URLSearchParams(); if (minDays != null) q.set('minDays', minDays); if (minRoi != null) q.set('minRoi', minRoi); const s = q.toString(); return req(`/api/expansion/campaigns${s ? `?${s}` : ''}`); }
+export function getExpansionCampaigns({ minDays, minRoi, minCost } = {}) { const q = new URLSearchParams(); if (minDays != null) q.set('minDays', minDays); if (minRoi != null) q.set('minRoi', minRoi); if (minCost != null) q.set('minCost', minCost); const s = q.toString(); return req(`/api/expansion/campaigns${s ? `?${s}` : ''}`); }
 export function expansionBreakdown({ fbId, startDate }) { return req('/api/expansion/breakdown', { method: 'POST', body: JSON.stringify({ fbId, startDate }) }); }
 export function expansionProbe({ fbId, uuid, name }) { return req('/api/expansion/probe', { method: 'POST', body: JSON.stringify({ fbId, uuid, name }) }); }
 export function expansionRun({ fbId, name, feed, selections }) { return req('/api/expansion/run', { method: 'POST', body: JSON.stringify({ fbId, name, feed, selections }) }); }

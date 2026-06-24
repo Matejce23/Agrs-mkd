@@ -10,6 +10,13 @@
 // runExpansionTask via the queue's runner.
 
 import { EXP_LOG } from './expansion.js';
+import { buildFeedSetup } from './launchConfig.js';
+
+// clone-template returns the domain markdown-wrapped (e.g. "[www.x.com](https://www.x.com)"); ai-campaigns
+// validation wants the bare host. Extract the link text when present.
+const cleanDomain = (d) => { const m = /^\[([^\]]+)\]\(/.exec(String(d || '')); return m ? m[1] : String(d || ''); };
+// ai-campaigns requires per-feed feedSetupConfig.{feed}.{domain,adsCategory,...} — build it from the clone.
+const feedSetupFor = (tpl) => buildFeedSetup([tpl.feed], { domainByFeed: { [tpl.feed]: cleanDomain(tpl.domain) }, mineStyle: tpl.articleStyle, mineAdsCategory: tpl.adsCategory });
 
 // Append a short marker to the campaign NOTES (Skalio builds the campaign name from it), e.g. "…-dup".
 const withSuffix = (notes, suf) => `${String(notes || '').trim()} ${suf}`.trim();
@@ -39,6 +46,7 @@ const applyBidBudget = (t, sel = {}) => {
     out.bidStrategy = 'lowest_cost'; out.bidAmount = 0; out.optimization = 'value';
     if (out.targetRoas == null) out.targetRoas = 0.7;
   }
+  out.startTime = 'tomorrow';   // expansions always schedule for TOMORROW (never launch immediately)
   return out;
 };
 
@@ -62,7 +70,8 @@ const aiBody = (tpl, ai, suf) => ({
   platform: 'Facebook', mediaBuyer: tpl.mediaBuyer, feed: tpl.feed, vertical: tpl.vertical,
   language: ai.language || tpl.language,
   mainKeyword: ai.mainKeyword !== undefined ? ai.mainKeyword : tpl.mainKeyword,
-  country: tpl.country, domain: tpl.domain, notes: withSuffix(tpl.notes, suf), campaignsAmount: 1,
+  country: tpl.country, domain: cleanDomain(tpl.domain), notes: withSuffix(tpl.notes, suf), campaignsAmount: 1,
+  feedSetupConfig: feedSetupFor(tpl),   // per-feed domain + adsCategory + style (ai-campaigns requires this)
   article: ai.article || { mode: 'ai' },
   keywords: ai.keywords || { mode: 'ai', provider: 'openai' },
   texts: ai.texts || { mode: 'ai', amount: 1 },
@@ -144,6 +153,19 @@ export function buildExpansionTasks(tplRaw, selections = {}) {
     }, 'lang-exp'), 'language', `${name} lang-exp [${code}]`));
   }
 
+  // Article + Creative Angle — FULL AI launch per (keyword, banner) pair off the ORIGINAL reference image:
+  // AI article (new main keyword) + AI keywords + AI texts + AI creative (banner text over original images).
+  for (const a of (Array.isArray(selections.angles) ? selections.angles : [])) {
+    const kw = String(a?.keyword || '').trim(); const banner = String(a?.banner || '').trim();
+    if (!kw) continue;
+    tasks.push(task('ai-campaigns', aiBody(tpl, {
+      mainKeyword: kw,
+      article: { mode: 'ai' },
+      keywords: { mode: 'ai', provider: 'openai' },
+      creative: { mode: 'ai', textSource: 'keyword', bannerHeadline: banner || kw, referenceImages: origImages(tpl) },
+    }, 'angle-exp'), 'angle', `${name} angle "${kw.slice(0, 20)}"`));
+  }
+
   return tasks;
 }
 
@@ -156,7 +178,8 @@ export function countExpansionTasks(selections = {}) {
     + (selections.ddfb ? 1 : 0) + (selections.ddig ? 1 : 0)
     + (isoCodes(c.multi).length ? 1 : 0) + isoCodes(c.single).length
     + arrLen(selections.keywordSets) + arrLen(selections.keywordAi)
-    + arrLen(cr.banners) + arrLen(selections.articles) + isoCodes(selections.languages).length;
+    + arrLen(cr.banners) + arrLen(selections.articles) + isoCodes(selections.languages).length
+    + (Array.isArray(selections.angles) ? selections.angles.filter((a) => String(a?.keyword || '').trim()).length : 0);
 }
 
 // Run ONE expansion task (called by the shared queue's dispatcher). Returns the same shape launchOne does.

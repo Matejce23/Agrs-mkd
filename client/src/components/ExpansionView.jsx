@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getExpansionCampaigns, expansionBreakdown, expansionRun, getActiveJob } from '../api.js';
+import { getExpansionCampaigns, expansionBreakdown, expansionRun, getActiveJob, getExpansionHistory } from '../api.js';
 
 // AI Expansion (mat/tale, test). Lists the buyer's own campaigns (running ≥ 2 days, overall ROI ≥ 20%)
 // and fires structural expansions (Duplicate N / DD-FB / DD-IG / Country) onto the SHARED launch queue.
@@ -10,10 +10,11 @@ const flag = (cc) => { const s = String(cc || '').toUpperCase(); return /^[A-Z]{
 const roiBadge = (roi) => ({ display: 'inline-block', minWidth: 52, textAlign: 'center', padding: '2px 8px', borderRadius: 999, fontWeight: 700, fontSize: 11.5, color: roi >= 0 ? '#16a34a' : '#dc2626', background: roi >= 0 ? 'rgba(22,163,74,0.12)' : 'rgba(220,38,38,0.12)' });
 
 const blankExp = () => ({ open: false, duplicates: '', ddfb: false, ddig: false, multi: [], single: [], bidStrategy: 'lowest', roas: '70', budget: '1',
-  keywordAi: [], keywordSets: [], kwDraft: '', articles: '', languages: [], creSource: 'original', creBanners: '', creRefs: '' });
+  keywordAi: [], keywordSets: [], kwDraft: '', articles: '', languages: [], creSource: 'original', creBanners: '', creRefs: '', angles: [] });
 const lines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
 const countExp = (e) => (Math.max(0, Number(e.duplicates) || 0)) + (e.ddfb ? 1 : 0) + (e.ddig ? 1 : 0) + (e.multi.length ? 1 : 0) + e.single.length
-  + e.keywordAi.length + e.keywordSets.length + lines(e.articles).length + e.languages.length + lines(e.creBanners).length;
+  + e.keywordAi.length + e.keywordSets.length + lines(e.articles).length + e.languages.length + lines(e.creBanners).length
+  + (e.angles || []).filter((a) => String(a.keyword || '').trim()).length;
 const toggle = (arr, v) => arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
 const LANGS = ['ES', 'DE', 'FR', 'IT', 'PT'];
 const KW_AI = [['gem', 'Gemini'], ['gpt', 'ChatGPT'], ['cld', 'Claude']];
@@ -28,18 +29,25 @@ export default function ExpansionView() {
   const [copied, setCopied] = useState('');
   const [job, setJob] = useState(null);
   const [note, setNote] = useState('');
+  const [minCost, setMinCost] = useState('');
+  const [expanded, setExpanded] = useState({});      // sourceFbId -> times expanded (from history)
+  const [filter, setFilter] = useState('all');       // all | expanded | not
 
   const getExp = (id) => exp[id] || blankExp();
   const setExpFor = (id, patch) => setExp((m) => ({ ...m, [id]: { ...getExp(id), ...patch } }));
 
   function copyName(c) { try { navigator.clipboard.writeText(c.name || ''); setCopied(c.fbId); setTimeout(() => setCopied(''), 1200); } catch { /* */ } }
 
+  // Campaigns load ON THE FETCH BUTTON (not automatically).
   async function load() {
     setErr(''); setBusy('load');
-    try { setRows((await getExpansionCampaigns()).campaigns || []); }
+    try { setRows((await getExpansionCampaigns({ minCost: Number(minCost) || 0 })).campaigns || []); }
     catch (e) { setErr(e.message); } finally { setBusy(''); }
   }
-  useEffect(() => { load(); }, []);
+  async function loadHistory() {
+    try { const h = (await getExpansionHistory()).history || []; const m = {}; for (const x of h) { const k = String(x.sourceFbId); m[k] = (m[k] || 0) + 1; } setExpanded(m); } catch { /* */ }
+  }
+  useEffect(() => { loadHistory(); }, []);   // tags only; campaigns are fetched on demand
 
   // Poll the shared launch job for live progress.
   useEffect(() => {
@@ -79,9 +87,11 @@ export default function ExpansionView() {
         articles: lines(e.articles),
         languages: e.languages,
         creative: { source: e.creSource, banners: lines(e.creBanners), refUrls: lines(e.creRefs) },
+        angles: (e.angles || []).filter((a) => String(a.keyword || '').trim()),
       } });
       setNote(`Queued ${r.total} expansion campaign(s) for "${c.name.slice(0, 40)}…" on the shared launch queue.`);
       setExpFor(c.fbId, blankExp());
+      loadHistory();
     } catch (e2) { setErr(e2.message); } finally { setBusy(''); }
   }
 
@@ -91,13 +101,23 @@ export default function ExpansionView() {
   const lbl2 = { fontSize: 11.5, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 5 };
   const ta = { width: '100%', boxSizing: 'border-box', padding: '6px 8px', fontSize: 12, fontFamily: 'inherit', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)', resize: 'vertical' };
   const setChip = { fontSize: 11.5, padding: '3px 8px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--surface-2)', cursor: 'pointer' };
+  const inp1 = { padding: '6px 8px', fontSize: 12, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)' };
 
   return (
     <div className="main">
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
         <h1>AI Expansion</h1>
-        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>test — mat/tale only · running ≥ 2 days · overall ROI ≥ 20%</span>
-        <button className="btn" style={{ marginLeft: 'auto' }} onClick={load} disabled={!!busy}>{busy === 'load' ? 'Loading…' : 'Refresh'}</button>
+        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>test — mat/tale only · running ≥ 2 days · ROI ≥ 20% · scheduled for tomorrow</span>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 14, flexWrap: 'wrap', margin: '12px 0' }}>
+        <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4 }}>Min cost ($)
+          <input type="number" min="0" value={minCost} onChange={(e) => setMinCost(e.target.value)} placeholder="0"
+            style={{ width: 90, padding: '7px 9px', fontSize: 13, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)' }} />
+        </label>
+        <button className="btn primary" onClick={load} disabled={!!busy}>{busy === 'load' ? 'Fetching…' : 'Fetch campaigns'}</button>
+        {rows && <div style={{ display: 'flex', gap: 6, marginLeft: 8 }}>
+          {[['all', 'All'], ['expanded', 'Expanded'], ['not', 'Not expanded']].map(([k, l]) => <button key={k} style={chip(filter === k)} onClick={() => setFilter(k)}>{l}</button>)}
+        </div>}
       </div>
 
       {job && job.status === 'running' && (
@@ -118,19 +138,24 @@ export default function ExpansionView() {
             </tr>
           </thead>
           <tbody>
-            {rows == null && <tr><td style={td} colSpan={11}>Loading…</td></tr>}
-            {rows && rows.length === 0 && <tr><td style={td} colSpan={11}>No campaigns match (running ≥ 2 days & ROI ≥ 20%).</td></tr>}
-            {rows && rows.map((c) => {
+            {rows == null && <tr><td style={td} colSpan={11}>Click <b>Fetch campaigns</b> to load.</td></tr>}
+            {rows && rows.length === 0 && <tr><td style={td} colSpan={11}>No campaigns match (ROI ≥ 20% · 2+ days · min cost).</td></tr>}
+            {(rows || []).filter((c) => filter === 'all' || (filter === 'expanded' ? expanded[String(c.fbId)] : !expanded[String(c.fbId)])).map((c) => {
               const e = getExp(c.fbId);
               const bd = breakdown[c.fbId];
               const n = countExp(e);
+              const exCount = expanded[String(c.fbId)] || 0;
               return (
                 <React.Fragment key={c.fbId || c.name}>
                   <tr>
                     <td style={td}><span style={{ color: 'var(--text-muted)' }}>—</span></td>
-                    <td style={{ ...td, maxWidth: 340 }}>
-                      <div onClick={() => copyName(c)} title="Click to copy name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer' }}>
-                        {c.name || '(unnamed)'}{copied === c.fbId && <span style={{ marginLeft: 6, color: 'var(--success, #16a34a)', fontSize: 11 }}>Copied!</span>}
+                    <td style={{ ...td, maxWidth: 360 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {exCount ? <span title={`expanded ${exCount}×`} style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 999, color: '#fff', background: 'var(--success,#16a34a)', flexShrink: 0 }}>EXPANDED{exCount > 1 ? ` ×${exCount}` : ''}</span>
+                          : <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 999, color: 'var(--text-muted)', border: '1px solid var(--border)', flexShrink: 0 }}>NEW</span>}
+                        <span onClick={() => copyName(c)} title="Click to copy name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer' }}>
+                          {c.name || '(unnamed)'}{copied === c.fbId && <span style={{ marginLeft: 6, color: 'var(--success, #16a34a)', fontSize: 11 }}>Copied!</span>}
+                        </span>
                       </div>
                     </td>
                     <td style={td}>{c.feed || '—'}</td>
@@ -163,28 +188,31 @@ export default function ExpansionView() {
                           </div>
                         </div>
 
-                        {/* Country expansion */}
-                        <div style={{ flex: 1, minWidth: 420 }}>
+                        {/* Country expansion — compact boxes side by side */}
+                        <div style={{ flex: 1, minWidth: 300 }}>
                           <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 2 }}>🌍 Country expansion</div>
-                          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>ROI ≥ 1% · check a country to add it to one combined campaign · <b>Single</b> fires one campaign per country (US/CA/AU/GB/NZ/IE)</div>
+                          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>ROI ≥ 1% · click a box to add to one combined campaign · <b>Single</b> = one campaign for that country</div>
                           {bd == null ? <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{busy === 'bd:' + c.fbId ? 'Loading breakdown…' : '—'}</span>
                             : bd.length === 0 ? <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No countries with ROI ≥ 1%.</span>
-                              : <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', background: 'var(--bg)' }}>
-                                <div style={{ display: 'grid', gridTemplateColumns: '34px 1.4fr 1fr 1fr 1fr 72px 64px', gap: 0, fontSize: 10.5, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: 'var(--text-muted)', padding: '7px 10px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>
-                                  <span></span><span>Country</span><span style={{ textAlign: 'right' }}>Cost</span><span style={{ textAlign: 'right' }}>Rev</span><span style={{ textAlign: 'right' }}>Profit</span><span style={{ textAlign: 'right' }}>ROI</span><span style={{ textAlign: 'center' }}>Single</span>
-                                </div>
-                                {bd.map((x, i) => {
+                              : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                                {bd.map((x) => {
                                   const sel = e.multi.includes(x.country);
                                   return (
-                                    <div key={x.country} style={{ display: 'grid', gridTemplateColumns: '34px 1.4fr 1fr 1fr 1fr 72px 64px', alignItems: 'center', padding: '7px 10px', fontSize: 12.5, borderBottom: i < bd.length - 1 ? '1px solid var(--border)' : 'none', background: sel ? 'var(--surface-2)' : 'transparent', cursor: 'pointer' }}
-                                      onClick={() => setExpFor(c.fbId, { multi: toggle(e.multi, x.country) })}>
-                                      <input type="checkbox" checked={sel} readOnly style={{ pointerEvents: 'none' }} />
-                                      <span style={{ fontWeight: 600 }}><span style={{ marginRight: 6 }}>{flag(x.country)}</span>{x.country}</span>
-                                      <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{money(x.cost)}</span>
-                                      <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{money(x.revenue)}</span>
-                                      <span style={{ textAlign: 'right', fontWeight: 600, color: x.profit >= 0 ? '#16a34a' : '#dc2626' }}>{money(x.profit)}</span>
-                                      <span style={{ textAlign: 'right' }}><span style={roiBadge(x.roi)}>{pct(x.roi)}</span></span>
-                                      <span style={{ textAlign: 'center' }} onClick={(ev) => ev.stopPropagation()}>{SINGLE_SET.includes(x.country) ? <input type="checkbox" checked={e.single.includes(x.country)} onChange={() => setExpFor(c.fbId, { single: toggle(e.single, x.country) })} /> : <span style={{ color: 'var(--text-muted)' }}>—</span>}</span>
+                                    <div key={x.country} onClick={() => setExpFor(c.fbId, { multi: toggle(e.multi, x.country) })}
+                                      style={{ width: 132, padding: '8px 10px', borderRadius: 10, cursor: 'pointer', background: sel ? 'rgba(99,102,241,0.10)' : 'var(--bg)', border: `1.5px solid ${sel ? 'var(--primary,#6366f1)' : 'var(--border)'}` }}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                                        <span style={{ fontSize: 15 }}>{flag(x.country)}</span>
+                                        <span style={{ fontWeight: 700, fontSize: 13 }}>{x.country}</span>
+                                        <span style={{ marginLeft: 'auto', ...roiBadge(x.roi), minWidth: 0 }}>{pct(x.roi)}</span>
+                                      </div>
+                                      <div style={{ fontSize: 10.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                                        Cost {money(x.cost)}<br />Profit <b style={{ color: x.profit >= 0 ? '#16a34a' : '#dc2626' }}>{money(x.profit)}</b>
+                                      </div>
+                                      {SINGLE_SET.includes(x.country) && (
+                                        <label onClick={(ev) => ev.stopPropagation()} style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 6, fontSize: 11, cursor: 'pointer' }}>
+                                          <input type="checkbox" checked={e.single.includes(x.country)} onChange={() => setExpFor(c.fbId, { single: toggle(e.single, x.country) })} /> Single
+                                        </label>
+                                      )}
                                     </div>
                                   );
                                 })}
@@ -247,6 +275,21 @@ export default function ExpansionView() {
                               </div>
                               <textarea value={e.creBanners} onChange={(ev) => setExpFor(c.fbId, { creBanners: ev.target.value })} rows={2} style={ta} placeholder={'Banner text one\nBanner text two'} />
                               {e.creSource === 'reference' && <textarea value={e.creRefs} onChange={(ev) => setExpFor(c.fbId, { creRefs: ev.target.value })} rows={2} style={{ ...ta, marginTop: 5 }} placeholder={'https://image1.jpg\nhttps://image2.jpg'} />}
+                            </div>
+                          </div>
+
+                          {/* Article + Creative Angle — full AI launch (article+keywords+texts+creative) per keyword/banner pair on the ORIGINAL image */}
+                          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed var(--border)' }}>
+                            <div style={lbl2}>Article + Creative Angle <span style={{ fontWeight: 400 }}>· main keyword + banner text → full AI launch on the original image (each pair = 1 campaign)</span></div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 760 }}>
+                              {(e.angles || []).map((a, i) => (
+                                <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                  <input value={a.keyword} onChange={(ev) => { const arr = [...e.angles]; arr[i] = { ...arr[i], keyword: ev.target.value }; setExpFor(c.fbId, { angles: arr }); }} placeholder="main keyword (→ AI article)" style={{ ...inp1, flex: 1 }} />
+                                  <input value={a.banner} onChange={(ev) => { const arr = [...e.angles]; arr[i] = { ...arr[i], banner: ev.target.value }; setExpFor(c.fbId, { angles: arr }); }} placeholder="banner text (on image)" style={{ ...inp1, flex: 1 }} />
+                                  <span title="remove" onClick={() => setExpFor(c.fbId, { angles: e.angles.filter((_, j) => j !== i) })} style={{ cursor: 'pointer', color: 'var(--text-muted)', fontWeight: 700 }}>✕</span>
+                                </div>
+                              ))}
+                              <button className="btn" style={{ padding: '4px 12px', fontSize: 12, alignSelf: 'flex-start' }} onClick={() => setExpFor(c.fbId, { angles: [...(e.angles || []), { keyword: '', banner: '' }] })}>+ Add angle</button>
                             </div>
                           </div>
                         </div>

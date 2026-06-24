@@ -789,7 +789,8 @@ app.get('/api/expansion/campaigns', requireAuth, expansionGate, async (req, res)
     const client = buildClient(req.user.sub);
     const minDays = Number(req.query.minDays) || 2;
     const minRoi = req.query.minRoi != null ? Number(req.query.minRoi) : 0.20;
-    const campaigns = await listExpandableCampaigns(client, { minDays, minRoi });
+    const minCost = Number(req.query.minCost) || 0;
+    const campaigns = await listExpandableCampaigns(client, { minDays, minRoi, minCost });
     // Auto-probe the TOP campaign (clone-template only — fast) so opening the screen surfaces the recon log.
     if (campaigns[0]) { try { await probeCampaign(client, { fbId: campaigns[0].fbId, uuid: campaigns[0].uuid, name: campaigns[0].name }); } catch (e) { EXP_LOG('auto-probe failed:', e?.message || e); } }
     res.json({ campaigns });

@@ -21,6 +21,7 @@ function typeRows(sel = {}) {
     { key: 'creative', label: 'Creative Expansion', count: arr(cr.banners).length, detail: arr(cr.banners).map((b) => `"${String(b).slice(0, 18)}"`).join(', ') },
     { key: 'article', label: 'Article Expansion', count: arr(sel.articles).length, detail: arr(sel.articles).map((k) => `"${String(k).slice(0, 18)}"`).join(', ') },
     { key: 'language', label: 'Language Expansion', count: arr(sel.languages).length, detail: arr(sel.languages).join(', ') },
+    { key: 'angle', label: 'Article + Creative Angle', count: arr(sel.angles).filter((a) => String(a?.keyword || '').trim()).length, detail: arr(sel.angles).map((a) => `"${String(a?.keyword || '').slice(0, 16)}"`).join(', ') },
   ];
 }
 

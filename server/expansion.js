@@ -15,7 +15,7 @@ export const EXP_LOG = (...a) => { if (process.env.EXPANSION_DEBUG !== 'off') co
 //    aggregated client-side) so it doesn't time out on heavy accounts. Returns ROI as a RATIO (profit/
 //    cost), running days from the `days_running` field. NO image enrichment here (file_urls is a heavy
 //    post-query enrichment that helped blow the 45s timeout) — images come in a follow-up step.
-export async function listExpandableCampaigns(client, { minDays = 2, minRoi = 0.20, lookbackDays = 7 } = {}) {
+export async function listExpandableCampaigns(client, { minDays = 2, minRoi = 0.20, minCost = 0, lookbackDays = 7 } = {}) {
   const endDate = ymd(new Date());
   const startDate = ymd(new Date(Date.now() - (Math.max(1, lookbackDays) - 1) * 86400000));
   EXP_LOG('listExpandableCampaigns window', startDate, '->', endDate, '| minDays', minDays, 'minRoi', minRoi);
@@ -69,8 +69,8 @@ export async function listExpandableCampaigns(client, { minDays = 2, minRoi = 0.
       images: null,   // filled by a follow-up image fetch (kept out of the heavy list query)
     });
   }
-  const kept = out.filter((c) => c.daysRunning >= minDays && c.roi >= minRoi).sort((a, b) => b.profit - a.profit);
-  EXP_LOG(`kept ${kept.length}/${out.length} (running>=${minDays}d & roi>=${minRoi})`);
+  const kept = out.filter((c) => c.daysRunning >= minDays && c.roi >= minRoi && c.cost >= minCost).sort((a, b) => b.profit - a.profit);
+  EXP_LOG(`kept ${kept.length}/${out.length} (running>=${minDays}d & roi>=${minRoi} & cost>=${minCost})`);
   if (kept.length) EXP_LOG('kept sample:', JSON.stringify(kept.slice(0, 4)));
   return kept;
 }
