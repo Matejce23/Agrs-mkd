@@ -79,7 +79,10 @@ export async function listExpandableCampaigns(client, { minDays = 2, minRoi = 0.
 //    by campaign_id, which public perf can't). fbId = the FB campaign id ("120…"). Only ROI >= minRoi.
 export async function getCountryBreakdown(client, { fbId, startDate, lookbackDays = 14, minRoi = 0.01 } = {}) {
   const endDate = ymd(new Date());
-  const start = startDate || ymd(new Date(Date.now() - (Math.max(1, lookbackDays) - 1) * 86400000));
+  // AdInsights drops revenue/ROI over long ranges (returns cost-only rows), so CLAMP to at most ~14 days
+  // back regardless of what the caller passed.
+  const maxBack = ymd(new Date(Date.now() - (Math.max(1, lookbackDays) - 1) * 86400000));
+  const start = (startDate && startDate > maxBack) ? startDate : maxBack;
   EXP_LOG('getCountryBreakdown (AdInsights) fbId=', fbId, 'window', start, '->', endDate);
   let rows; try { rows = await client.getCampaignCountryInsights({ fbId, startDate: start, endDate }); }
   catch (e) { EXP_LOG('AdInsights breakdown FAILED:', e?.message || e); return []; }

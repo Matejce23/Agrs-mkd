@@ -8,12 +8,13 @@ import { randomBytes } from 'node:crypto';
 import { verifyCredentials, getUserByUsername } from './store.js';
 import { issueSession, requireAuth } from './auth.js';
 import { RULE_TYPES, METRICS, OPS, ACTIONS } from './ruleEngine.js';
-import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords, appendRelaunchHistory, getRelaunchHistory, appendLaunchHistory, getLaunchHistory, getLaunchHistoryEntry, setLaunchEntryPerf, recordWarmArticles, clearWarmArticles } from './rulesStore.js';
+import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords, appendRelaunchHistory, getRelaunchHistory, appendLaunchHistory, getLaunchHistory, getLaunchHistoryEntry, setLaunchEntryPerf, recordWarmArticles, clearWarmArticles, appendExpansionHistory, getExpansionHistory } from './rulesStore.js';
 import { getLaunchPerformance } from './launchPerf.js';
 import { gatherWarmUrls } from './autoOpen.js';
 import { getPromptStore, savePromptStore } from './promptStore.js';
 import { listGreenCampaigns, relaunchCampaign } from './relaunch.js';
 import { listExpandableCampaigns, getCountryBreakdown, probeCampaign, EXP_LOG } from './expansion.js';
+import { buildExpansionTasks, countExpansionTasks } from './expansionRun.js';
 import { botConfigured, deepLink, sendTelegram, findChat } from './telegram.js';
 import { computeSuggestions, buildClient, TIMEZONE } from './optimizer.js';
 import { runForUser, startScheduler } from './botRunner.js';
@@ -811,6 +812,40 @@ app.post('/api/expansion/probe', requireAuth, expansionGate, async (req, res) =>
     await probeCampaign(client, { fbId: b.fbId, uuid: b.uuid, name: b.name });
     res.json({ ok: true, note: 'Probe logged to Render ([expansion] …).' });
   } catch (e) { EXP_LOG('probe endpoint FAILED:', e?.message || e); res.status(e.status || 502).json({ error: e.message }); }
+});
+
+// Fire expansions for ONE source campaign onto the SHARED launch queue (merges with any running launch).
+app.post('/api/expansion/run', requireAuth, expansionGate, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const fbId = b.fbId;
+    const selections = b.selections || {};
+    if (!fbId) return res.status(400).json({ error: 'fbId required' });
+    const count = countExpansionTasks(selections);
+    if (!count) return res.status(400).json({ error: 'No expansions selected.' });
+    const username = req.user.sub;
+    const client = buildClient(username);
+    EXP_LOG('RUN fbId=', fbId, 'plannedCount=', count, 'selections=', JSON.stringify(selections));
+    let tpl;
+    try { tpl = await client.getCloneTemplate(fbId); }
+    catch (e) { EXP_LOG('clone-template FAILED:', e?.message); return res.status(502).json({ error: 'Could not load campaign template: ' + e.message }); }
+    const tasks = buildExpansionTasks({ ...tpl, fb_campaign_name: b.name || tpl.fb_campaign_name }, selections);
+    EXP_LOG('built tasks=', tasks.length, 'kinds=', JSON.stringify(tasks.map((t) => t.kind)));
+    if (!tasks.length) return res.status(400).json({ error: 'No expansions selected.' });
+    const ctx = { opts: { buyer: getUserByUsername(username)?.buyerCode }, feeds: ['_'], languages: ['_'], language: '_' };
+    enqueueLaunch(username, client, tasks, ctx, {});
+    try {
+      appendExpansionHistory(username, {
+        sourceFbId: String(fbId), sourceName: b.name || tpl.fb_campaign_name || '', feed: b.feed || tpl.feed || '',
+        selections, total: tasks.length,
+      });
+    } catch (e) { EXP_LOG('expansion history FAILED:', e?.message); }
+    res.json({ started: true, total: tasks.length, job: getActiveJob(username) });
+  } catch (e) { EXP_LOG('run endpoint FAILED:', e?.message || e); res.status(e.status || 502).json({ error: e.message }); }
+});
+
+app.get('/api/expansion/history', requireAuth, expansionGate, (req, res) => {
+  res.json({ history: getExpansionHistory(req.user.sub) });
 });
 
 // Manual article search for the per-feed card fields. Full results (no tight limit)

@@ -160,6 +160,18 @@ export function setLaunchEntryPerf(username, id, perf) {
   return write(username, s);
 }
 
+// ---- AI Expansion history (per-buyer, persistent) ----
+// One entry per "Expand" click on a source campaign: source info + per-type counts/values used. The UI
+// always shows every expansion type (even 0) so you can see what's been done and what hasn't.
+export function appendExpansionHistory(username, entry) {
+  const s = getState(username);
+  const list = s.expansionHistory || [];
+  list.unshift({ ...entry, id: `xp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, at: new Date().toISOString() });
+  s.expansionHistory = list.slice(0, 500);
+  return write(username, s);
+}
+export function getExpansionHistory(username) { return getState(username).expansionHistory || []; }
+
 // ---- Auto Open Articles: manual-article launch capture ----
 // Record the live landing URL(s) of MANUAL-article campaigns at launch time, so Auto Open Articles
 // can warm them directly (no per-campaign API lookup) — and so OLD reused articles, which won't be in

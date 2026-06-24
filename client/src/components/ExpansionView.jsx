@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { getExpansionCampaigns, expansionBreakdown, expansionProbe } from '../api.js';
+import { getExpansionCampaigns, expansionBreakdown, expansionRun, getActiveJob } from '../api.js';
 
-// AI Expansion — Phase 1 foundation (mat/tale, test). Lists the buyer's own campaigns (running >= 2 days,
-// overall ROI >= 20%) with images + core metrics, and lets you fire a country breakdown / probe whose full
-// API responses are logged in Render ([expansion] …). Expansion actions themselves arrive in Phase 2.
+// AI Expansion (mat/tale, test). Lists the buyer's own campaigns (running ≥ 2 days, overall ROI ≥ 20%)
+// and fires structural expansions (Duplicate N / DD-FB / DD-IG / Country) onto the SHARED launch queue.
 const pct = (r) => `${(Number(r) * 100).toFixed(0)}%`;
 const money = (n) => `$${(Number(n) || 0).toFixed(2)}`;
-const firstImg = (images) => Array.isArray(images) ? images[0] : (typeof images === 'string' ? images.split(',')[0] : null);
+const SINGLE_SET = ['US', 'CA', 'AU', 'GB', 'NZ', 'IE'];   // countries that also get a one-per-country launch
+
+const blankExp = () => ({ open: false, duplicates: '', ddfb: false, ddig: false, multi: [], single: [] });
+const countExp = (e) => (Math.max(0, Number(e.duplicates) || 0)) + (e.ddfb ? 1 : 0) + (e.ddig ? 1 : 0) + (e.multi.length ? 1 : 0) + e.single.length;
+const toggle = (arr, v) => arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
 
 export default function ExpansionView() {
   const [rows, setRows] = useState(null);
@@ -14,38 +17,60 @@ export default function ExpansionView() {
   const [busy, setBusy] = useState('');
   const [lightbox, setLightbox] = useState(null);
   const [breakdown, setBreakdown] = useState({});   // fbId -> countries[]
+  const [exp, setExp] = useState({});                // fbId -> expansion selection
   const [copied, setCopied] = useState('');
+  const [job, setJob] = useState(null);
+  const [note, setNote] = useState('');
 
-  function copyName(c) {
-    try { navigator.clipboard.writeText(c.name || ''); setCopied(c.fbId); setTimeout(() => setCopied(''), 1200); } catch { /* */ }
-  }
+  const getExp = (id) => exp[id] || blankExp();
+  const setExpFor = (id, patch) => setExp((m) => ({ ...m, [id]: { ...getExp(id), ...patch } }));
+
+  function copyName(c) { try { navigator.clipboard.writeText(c.name || ''); setCopied(c.fbId); setTimeout(() => setCopied(''), 1200); } catch { /* */ } }
 
   async function load() {
     setErr(''); setBusy('load');
     try { setRows((await getExpansionCampaigns()).campaigns || []); }
-    catch (e) { setErr(e.message); }
-    finally { setBusy(''); }
+    catch (e) { setErr(e.message); } finally { setBusy(''); }
   }
   useEffect(() => { load(); }, []);
 
-  async function doBreakdown(c) {
+  // Poll the shared launch job for live progress.
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => { try { const r = await getActiveJob(); if (alive) setJob(r.job); } catch { /* */ } };
+    tick(); const id = setInterval(tick, 4000);
+    return () => { alive = false; clearInterval(id); };
+  }, []);
+
+  async function loadBreakdown(c) {
     setBusy('bd:' + c.fbId);
-    // Window = campaign start (today − daysRunning) → today, so per-country ROI reflects its whole run.
-    const days = Math.max(1, Number(c.daysRunning) || 14);
-    const startDate = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+    // Window = last 14 days (or the campaign's age if younger). Longer ranges make AdInsights drop
+    // revenue/ROI and return cost-only rows.
+    const days = Math.min(14, Math.max(1, Number(c.daysRunning) || 14));
+    const startDate = new Date(Date.now() - (days - 1) * 86400000).toISOString().slice(0, 10);
     try { const r = await expansionBreakdown({ fbId: c.fbId, startDate }); setBreakdown((m) => ({ ...m, [c.fbId]: r.countries || [] })); }
-    catch (e) { setErr(e.message); }
-    finally { setBusy(''); }
+    catch (e) { setErr(e.message); } finally { setBusy(''); }
   }
-  async function doProbe(c) {
-    setBusy('pr:' + c.fbId);
-    try { await expansionProbe({ fbId: c.fbId, uuid: c.uuid, name: c.name }); }
-    catch (e) { setErr(e.message); }
-    finally { setBusy(''); }
+  function openExpand(c) {
+    const e = getExp(c.fbId);
+    setExpFor(c.fbId, { open: !e.open });
+    if (!e.open && !breakdown[c.fbId]) loadBreakdown(c);
+  }
+  async function launch(c) {
+    const e = getExp(c.fbId);
+    const total = countExp(e);
+    if (!total) return;
+    setBusy('go:' + c.fbId); setNote('');
+    try {
+      const r = await expansionRun({ fbId: c.fbId, name: c.name, feed: c.feed, selections: { duplicates: Number(e.duplicates) || 0, ddfb: e.ddfb, ddig: e.ddig, country: { multi: e.multi, single: e.single } } });
+      setNote(`Queued ${r.total} expansion campaign(s) for "${c.name.slice(0, 40)}…" on the shared launch queue.`);
+      setExpFor(c.fbId, blankExp());
+    } catch (e2) { setErr(e2.message); } finally { setBusy(''); }
   }
 
   const th = { textAlign: 'left', fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, padding: '6px 10px', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' };
   const td = { fontSize: 12.5, padding: '8px 10px', borderBottom: '1px solid var(--border)', verticalAlign: 'middle' };
+  const chip = (on) => ({ fontSize: 12, padding: '4px 10px', borderRadius: 8, border: `1px solid ${on ? 'var(--primary, #6366f1)' : 'var(--border)'}`, background: on ? 'var(--primary, #6366f1)' : 'transparent', color: on ? '#fff' : 'var(--text)', cursor: 'pointer' });
 
   return (
     <div className="main">
@@ -54,10 +79,13 @@ export default function ExpansionView() {
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>test — mat/tale only · running ≥ 2 days · overall ROI ≥ 20%</span>
         <button className="btn" style={{ marginLeft: 'auto' }} onClick={load} disabled={!!busy}>{busy === 'load' ? 'Loading…' : 'Refresh'}</button>
       </div>
-      <p style={{ color: 'var(--text-muted)', fontSize: 13, marginTop: 4 }}>
-        Phase 1 foundation. Open this page (or click Probe / Breakdown) and the full API responses are written to Render logs as <code>[expansion] …</code> — send those over and I'll wire the expansion actions next.
-      </p>
 
+      {job && job.status === 'running' && (
+        <div style={{ marginTop: 10, fontSize: 12.5, color: 'var(--text-muted)' }}>
+          Shared launch queue: <b>{job.launched}/{job.total}</b> launched{job.failed ? `, ${job.failed} failed` : ''} · {job.remaining} queued.
+        </div>
+      )}
+      {note && <div style={{ marginTop: 8, fontSize: 13, color: 'var(--success, #16a34a)' }}>{note}</div>}
       {err && <div style={{ color: 'var(--danger)', fontSize: 13, margin: '10px 0' }}>{err}</div>}
 
       <div className="stat" style={{ padding: 0, overflow: 'auto', marginTop: 12 }}>
@@ -73,12 +101,13 @@ export default function ExpansionView() {
             {rows == null && <tr><td style={td} colSpan={11}>Loading…</td></tr>}
             {rows && rows.length === 0 && <tr><td style={td} colSpan={11}>No campaigns match (running ≥ 2 days & ROI ≥ 20%).</td></tr>}
             {rows && rows.map((c) => {
-              const img = firstImg(c.images);
+              const e = getExp(c.fbId);
               const bd = breakdown[c.fbId];
+              const n = countExp(e);
               return (
                 <React.Fragment key={c.fbId || c.name}>
                   <tr>
-                    <td style={td}>{img ? <img src={img} alt="" onClick={() => setLightbox(img)} style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--border)' }} /> : <span style={{ color: 'var(--text-muted)' }}>—</span>}</td>
+                    <td style={td}><span style={{ color: 'var(--text-muted)' }}>—</span></td>
                     <td style={{ ...td, maxWidth: 340 }}>
                       <div onClick={() => copyName(c)} title="Click to copy name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer' }}>
                         {c.name || '(unnamed)'}{copied === c.fbId && <span style={{ marginLeft: 6, color: 'var(--success, #16a34a)', fontSize: 11 }}>Copied!</span>}
@@ -93,24 +122,53 @@ export default function ExpansionView() {
                     <td style={td}>{pct(c.ctr)}</td>
                     <td style={td}>{c.daysRunning}d</td>
                     <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                      <button className="btn" style={{ padding: '3px 9px', fontSize: 11.5 }} onClick={() => doBreakdown(c)} disabled={!!busy}>{busy === 'bd:' + c.fbId ? '…' : 'Breakdown'}</button>{' '}
-                      <button className="btn" style={{ padding: '3px 9px', fontSize: 11.5 }} onClick={() => doProbe(c)} disabled={!!busy}>{busy === 'pr:' + c.fbId ? '…' : 'Probe'}</button>
+                      <button className="btn" style={{ padding: '3px 11px', fontSize: 12 }} onClick={() => openExpand(c)}>{e.open ? 'Close' : 'Expand'}{n > 0 ? ` (${n})` : ''}</button>
                     </td>
                   </tr>
-                  {bd && (
+
+                  {e.open && (
                     <tr><td style={{ ...td, background: 'var(--surface-2)' }} colSpan={11}>
-                      {bd.length === 0 ? <span style={{ color: 'var(--text-muted)' }}>No countries with ROI ≥ 1%.</span>
-                        : <table style={{ borderCollapse: 'collapse', fontSize: 12 }}>
-                          <thead><tr>{['Country', 'Cost', 'Rev', 'Profit', 'ROI'].map((h) => <th key={h} style={{ textAlign: 'left', padding: '2px 18px 4px 0', color: 'var(--text-muted)', fontWeight: 600 }}>{h}</th>)}</tr></thead>
-                          <tbody>{bd.map((x) => (
-                            <tr key={x.country}>
-                              <td style={{ padding: '2px 18px 2px 0', fontWeight: 600 }}>{x.country}</td>
-                              <td style={{ padding: '2px 18px 2px 0' }}>{money(x.cost)}</td>
-                              <td style={{ padding: '2px 18px 2px 0' }}>{money(x.revenue)}</td>
-                              <td style={{ padding: '2px 18px 2px 0', color: x.profit >= 0 ? 'var(--success, #16a34a)' : 'var(--danger)' }}>{money(x.profit)}</td>
-                              <td style={{ padding: '2px 18px 2px 0', fontWeight: 700, color: x.roi >= 0 ? 'var(--success, #16a34a)' : 'var(--danger)' }}>{pct(x.roi)}</td>
-                            </tr>))}</tbody>
-                        </table>}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'flex-start' }}>
+                        {/* Structural toggles */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+                            Duplicate
+                            <input type="number" min="0" max="100" value={e.duplicates} onChange={(ev) => setExpFor(c.fbId, { duplicates: ev.target.value })}
+                              style={{ width: 64, padding: '4px 6px', fontSize: 12, background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)' }} placeholder="0" />
+                            <span style={{ color: 'var(--text-muted)' }}>exact copies</span>
+                          </label>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button style={chip(e.ddfb)} onClick={() => setExpFor(c.fbId, { ddfb: !e.ddfb })}>DD-FB (Facebook only)</button>
+                            <button style={chip(e.ddig)} onClick={() => setExpFor(c.fbId, { ddig: !e.ddig })}>DD-IG (Instagram only)</button>
+                          </div>
+                        </div>
+
+                        {/* Country expansion */}
+                        <div style={{ flex: 1, minWidth: 360 }}>
+                          <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Country expansion <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>· ROI ≥ 1% · ✓ = one combined campaign · single = one campaign per country (US/CA/AU/GB/NZ/IE)</span></div>
+                          {bd == null ? <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{busy === 'bd:' + c.fbId ? 'Loading breakdown…' : '—'}</span>
+                            : bd.length === 0 ? <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No countries with ROI ≥ 1%.</span>
+                              : <table style={{ borderCollapse: 'collapse', fontSize: 12 }}>
+                                <thead><tr>{['', 'Country', 'Cost', 'Rev', 'Profit', 'ROI', 'Single'].map((h) => <th key={h} style={{ textAlign: 'left', padding: '2px 14px 4px 0', color: 'var(--text-muted)', fontWeight: 600 }}>{h}</th>)}</tr></thead>
+                                <tbody>{bd.map((x) => (
+                                  <tr key={x.country}>
+                                    <td style={{ padding: '2px 14px 2px 0' }}><input type="checkbox" checked={e.multi.includes(x.country)} onChange={() => setExpFor(c.fbId, { multi: toggle(e.multi, x.country) })} /></td>
+                                    <td style={{ padding: '2px 14px 2px 0', fontWeight: 600 }}>{x.country}</td>
+                                    <td style={{ padding: '2px 14px 2px 0' }}>{money(x.cost)}</td>
+                                    <td style={{ padding: '2px 14px 2px 0' }}>{money(x.revenue)}</td>
+                                    <td style={{ padding: '2px 14px 2px 0', color: x.profit >= 0 ? 'var(--success, #16a34a)' : 'var(--danger)' }}>{money(x.profit)}</td>
+                                    <td style={{ padding: '2px 14px 2px 0', fontWeight: 700, color: x.roi >= 0 ? 'var(--success, #16a34a)' : 'var(--danger)' }}>{pct(x.roi)}</td>
+                                    <td style={{ padding: '2px 14px 2px 0' }}>{SINGLE_SET.includes(x.country) ? <input type="checkbox" checked={e.single.includes(x.country)} onChange={() => setExpFor(c.fbId, { single: toggle(e.single, x.country) })} /> : <span style={{ color: 'var(--text-muted)' }}>—</span>}</td>
+                                  </tr>))}</tbody>
+                              </table>}
+                        </div>
+
+                        {/* Launch */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-end' }}>
+                          <div style={{ fontSize: 13 }}>Will create <b>{n}</b> campaign{n === 1 ? '' : 's'}</div>
+                          <button className="btn primary" disabled={!n || !!busy} onClick={() => launch(c)}>{busy === 'go:' + c.fbId ? 'Queuing…' : `Launch ${n || ''}`.trim()}</button>
+                        </div>
+                      </div>
                     </td></tr>
                   )}
                 </React.Fragment>

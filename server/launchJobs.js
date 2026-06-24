@@ -9,7 +9,13 @@
 // job), but NOT a server restart (a deploy/crash stops an in-flight job — by design).
 // Merge: a new launch while one is running APPENDS to that job (total grows).
 
-import { launchOne as defaultLaunchOne } from './launchRunner.js';
+import { launchOne } from './launchRunner.js';
+import { runExpansionTask } from './expansionRun.js';
+
+// Unified runner: AI-Expansion items (item.__expand) run an expansion task; everything else is a normal
+// AI-launch. ONE dispatcher means expansion + launch share a buyer's job without the merge overwriting
+// each other's runner — so firing expansions while a competitor launch runs just appends to the batch.
+const defaultLaunchOne = (client, item, ctx) => (item && item.__expand) ? runExpansionTask(client, item) : launchOne(client, item, ctx);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CONCURRENCY = Math.max(1, Number(process.env.LAUNCH_CONCURRENCY) || 6);
