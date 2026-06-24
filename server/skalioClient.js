@@ -227,12 +227,13 @@ export class SkalioClient {
   // and times out, so we filter by campaign_id here. Chunks the id list and returns raw rows
   // [{ campaign_id, date, total_cost, total_revenue, net_profit }].
   //
-  // campaign-logs gives ids like `<uuid>-495020`; the perf API keys by the BARE uuid, so we strip the
-  // trailing numeric suffix for the filter. If the filtered query still yields nothing (id-format
-  // surprise), we fall back to ONE unfiltered buyer query for the window and let the caller match.
+  // We filter ONLY by campaign_id. We deliberately do NOT add ad_account_id/buyer filters: campaign_id
+  // is already the exact selector, those filters only risk over-restricting, and many buyers have an
+  // empty adAccountIds in config (which would match nothing → $0). Ownership is enforced server-side by
+  // the API, so campaign_id-only is both correct and safe. If the filter still yields nothing, we fall
+  // back to ONE unfiltered query for the window and let the caller match client-side.
   async getCampaignPerfByIds({ ids = [], startDate, endDate } = {}) {
-    const bare = (s) => String(s).replace(/-\d+$/, '');
-    const list = [...new Set(ids.map(bare))].filter(Boolean);
+    const list = [...new Set(ids.map((s) => String(s)))].filter(Boolean);
     const mapRows = (data) => (data || []).map((d) => ({
       campaign_id: d.campaign_id,
       date: d.date,
@@ -244,7 +245,7 @@ export class SkalioClient {
       startDate, endDate,
       groupBy: ['date', 'campaign_id'],
       metrics: METRICS,
-      filters: { ad_account_id: this.adAccountIds, buyer: [this.buyerCode], ...extraFilters },
+      filters: { ...extraFilters },   // campaign_id only (no ad_account_id/buyer) — ownership is server-side
       metricsFilters: [],
       levelTab: 'campaign',
       sortBy: 'date', sortDir: 'desc',

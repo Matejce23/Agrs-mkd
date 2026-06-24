@@ -445,6 +445,28 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     const launchFeeds = body.feeds || DEFAULT_FEEDS;
     const taggedNotesByFeed = {};
     for (const f of launchFeeds) taggedNotesByFeed[f] = `${(displayNotesByFeed[f] || '').trim()} ${launchTag}`.trim();
+
+    // Record Launch History RIGHT NOW (on click), NOT when the job finishes. Recording on done was
+    // unreliable: adding a second batch to a running job overwrites the job's onDone hook, so only the
+    // last batch was ever recorded (and it absorbed the combined count) — earlier batches were lost.
+    // Recording here means every click is its own entry with its own note. Counts are computed from the
+    // items we're about to launch (campaigns = per-item feeds × languages); launched is optimistic.
+    try {
+      const langCount = Math.max(1, launchLanguageSet(body.language, body.extraLanguages).length);
+      const feedsSelLocal = body.feeds || DEFAULT_FEEDS;
+      const expectedTotal = items.reduce((s, it) => s + (Array.isArray(it.launchFeeds) ? it.launchFeeds.length : feedsSelLocal.length), 0) * langCount;
+      const categoryCounts = items.reduce((acc, it) => { const c = it.category || 'none'; acc[c] = (acc[c] || 0) + 1; return acc; }, {});
+      appendLaunchHistory(username, {
+        date: new Date().toISOString(),
+        launchNote: (body.launchNote || '').toString().slice(0, 2000),
+        feeds: launchFeeds,
+        notesByFeed: displayNotesByFeed,   // CLEAN notes for display (tag is only in the sent campaign note)
+        launchTag,                         // breadcrumb to find this launch's campaigns later (Get Data)
+        launched: expectedTotal, total: expectedTotal, categoryCounts,
+        source: body.skipDedupe ? 'csv' : 'preview',
+      });
+    } catch (e) { console.warn('[launch history]', e.message); }
+
     const ctx = {
       opts: {
         buyer: user.buyerCode, notes: body.notes,
@@ -481,18 +503,8 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
           launched: job.launched, total: job.total, categoryCounts: job.categoryCounts,
           results: (job.results || []).map((x) => ({ keyword: x.keyword, category: x.category, ok: x.ok, error: x.error || x.skipped })),
         });
-        // Launch History (per-buyer, persistent) — recorded for EVERY launch path (Preview, CSV, batch).
-        try {
-          appendLaunchHistory(username, {
-            date: new Date().toISOString(),
-            launchNote: (body.launchNote || '').toString().slice(0, 2000),
-            feeds: launchFeeds,
-            notesByFeed: displayNotesByFeed,   // CLEAN notes for display (tag is only in the sent campaign note)
-            launchTag,                         // breadcrumb to find this launch's campaigns later
-            launched: job.launched, total: job.total, categoryCounts: job.categoryCounts,
-            source: body.skipDedupe ? 'csv' : 'preview',
-          });
-        } catch (e) { console.warn('[launch history]', e.message); }
+        // NOTE: Launch History is now recorded UP FRONT (on click, above), not here — so adding a second
+        // batch to a running job no longer overwrites/loses the first batch's history entry.
         const tg = getState(username).settings.telegram;
         if (tg.connected && tg.chatId) { sendTelegram(tg.chatId, launchReport(job, body)).catch((e) => console.warn('[launch tg]', e.message)); }
       },
