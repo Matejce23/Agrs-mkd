@@ -13,7 +13,12 @@ export default function ExpansionView() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
   const [lightbox, setLightbox] = useState(null);
-  const [breakdown, setBreakdown] = useState({});   // campaignId -> countries[]
+  const [breakdown, setBreakdown] = useState({});   // fbId -> countries[]
+  const [copied, setCopied] = useState('');
+
+  function copyName(c) {
+    try { navigator.clipboard.writeText(c.name || ''); setCopied(c.fbId); setTimeout(() => setCopied(''), 1200); } catch { /* */ }
+  }
 
   async function load() {
     setErr(''); setBusy('load');
@@ -25,7 +30,10 @@ export default function ExpansionView() {
 
   async function doBreakdown(c) {
     setBusy('bd:' + c.fbId);
-    try { const r = await expansionBreakdown({ fbId: c.fbId }); setBreakdown((m) => ({ ...m, [c.fbId]: r.countries || [] })); }
+    // Window = campaign start (today − daysRunning) → today, so per-country ROI reflects its whole run.
+    const days = Math.max(1, Number(c.daysRunning) || 14);
+    const startDate = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+    try { const r = await expansionBreakdown({ fbId: c.fbId, startDate }); setBreakdown((m) => ({ ...m, [c.fbId]: r.countries || [] })); }
     catch (e) { setErr(e.message); }
     finally { setBusy(''); }
   }
@@ -71,7 +79,11 @@ export default function ExpansionView() {
                 <React.Fragment key={c.fbId || c.name}>
                   <tr>
                     <td style={td}>{img ? <img src={img} alt="" onClick={() => setLightbox(img)} style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--border)' }} /> : <span style={{ color: 'var(--text-muted)' }}>—</span>}</td>
-                    <td style={{ ...td, maxWidth: 320 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={c.name}>{c.name || '(unnamed)'}</div></td>
+                    <td style={{ ...td, maxWidth: 340 }}>
+                      <div onClick={() => copyName(c)} title="Click to copy name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer' }}>
+                        {c.name || '(unnamed)'}{copied === c.fbId && <span style={{ marginLeft: 6, color: 'var(--success, #16a34a)', fontSize: 11 }}>Copied!</span>}
+                      </div>
+                    </td>
                     <td style={td}>{c.feed || '—'}</td>
                     <td style={td}>{money(c.cost)}</td>
                     <td style={td}>{money(c.revenue)}</td>
@@ -88,10 +100,17 @@ export default function ExpansionView() {
                   {bd && (
                     <tr><td style={{ ...td, background: 'var(--surface-2)' }} colSpan={11}>
                       {bd.length === 0 ? <span style={{ color: 'var(--text-muted)' }}>No countries with ROI ≥ 1%.</span>
-                        : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{bd.map((x) => (
-                          <span key={x.country} style={{ fontSize: 12, padding: '3px 8px', borderRadius: 999, border: '1px solid var(--border)' }}>
-                            {x.country} · <b style={{ color: x.roi >= 0 ? 'var(--success, #16a34a)' : 'var(--danger)' }}>{pct(x.roi)}</b> · {money(x.cost)}
-                          </span>))}</div>}
+                        : <table style={{ borderCollapse: 'collapse', fontSize: 12 }}>
+                          <thead><tr>{['Country', 'Cost', 'Rev', 'Profit', 'ROI'].map((h) => <th key={h} style={{ textAlign: 'left', padding: '2px 18px 4px 0', color: 'var(--text-muted)', fontWeight: 600 }}>{h}</th>)}</tr></thead>
+                          <tbody>{bd.map((x) => (
+                            <tr key={x.country}>
+                              <td style={{ padding: '2px 18px 2px 0', fontWeight: 600 }}>{x.country}</td>
+                              <td style={{ padding: '2px 18px 2px 0' }}>{money(x.cost)}</td>
+                              <td style={{ padding: '2px 18px 2px 0' }}>{money(x.revenue)}</td>
+                              <td style={{ padding: '2px 18px 2px 0', color: x.profit >= 0 ? 'var(--success, #16a34a)' : 'var(--danger)' }}>{money(x.profit)}</td>
+                              <td style={{ padding: '2px 18px 2px 0', fontWeight: 700, color: x.roi >= 0 ? 'var(--success, #16a34a)' : 'var(--danger)' }}>{pct(x.roi)}</td>
+                            </tr>))}</tbody>
+                        </table>}
                     </td></tr>
                   )}
                 </React.Fragment>

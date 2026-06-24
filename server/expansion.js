@@ -80,23 +80,16 @@ export async function listExpandableCampaigns(client, { minDays = 2, minRoi = 0.
 export async function getCountryBreakdown(client, { fbId, startDate, lookbackDays = 14, minRoi = 0.01 } = {}) {
   const endDate = ymd(new Date());
   const start = startDate || ymd(new Date(Date.now() - (Math.max(1, lookbackDays) - 1) * 86400000));
-  EXP_LOG('getCountryBreakdown fbId=', fbId, 'window', start, '->', endDate);
-  // 'country' rolls multi-country campaigns into "MIX"; 'fb_countries' is the per-delivery-country split
-  // we want. Try fb_countries first; fall back to country. Log both so we can confirm the right one.
-  const realCountries = (rs) => rs.filter((r) => /^[A-Z]{2}$/.test(String(r.country || ''))).length;
-  let rows = [];
-  for (const groupField of ['fb_countries', 'country']) {
-    try {
-      const rs = await client.getCampaignCountryPerf({ fbId, startDate: start, endDate, groupField });
-      EXP_LOG(`breakdown groupBy=${groupField} rows=${rs.length} sample=`, JSON.stringify(rs.slice(0, 6)));
-      if (realCountries(rs) >= 1) { rows = rs; break; }   // got real 2-letter countries → use this dimension
-      if (!rows.length) rows = rs;                        // keep as fallback (e.g. MIX) if nothing better
-    } catch (e) { EXP_LOG(`breakdown groupBy=${groupField} FAILED:`, e?.message || e); }
-  }
-  const out = rows.map((r) => { const cost = num(r.total_cost), profit = num(r.net_profit); return { country: r.country, cost, revenue: num(r.total_revenue), profit, roi: cost > 0 ? profit / cost : 0 }; })
-    .filter((c) => c.country && c.roi >= minRoi)
+  EXP_LOG('getCountryBreakdown (AdInsights) fbId=', fbId, 'window', start, '->', endDate);
+  let rows; try { rows = await client.getCampaignCountryInsights({ fbId, startDate: start, endDate }); }
+  catch (e) { EXP_LOG('AdInsights breakdown FAILED:', e?.message || e); return []; }
+  EXP_LOG('AdInsights rows=', rows.length, 'sample=', JSON.stringify(rows.slice(0, 8)));
+  // roi/ctr come back as PERCENTS → convert to ratios for the UI. Keep only real 2-letter countries that
+  // actually spent (cost>0) and clear the ROI floor (default +1%).
+  const out = rows.map((r) => ({ country: r.country, cost: r.cost, revenue: r.revenue, profit: r.profit, roi: (Number(r.roiPct) || 0) / 100 }))
+    .filter((c) => /^[A-Z]{2}$/.test(String(c.country || '').trim()) && c.cost > 0 && c.roi >= minRoi)
     .sort((a, b) => b.roi - a.roi);
-  EXP_LOG(`breakdown kept ${out.length} countries roi>=${minRoi}:`, JSON.stringify(out.slice(0, 14)));
+  EXP_LOG(`breakdown kept ${out.length} countries (cost>0 & roi>=${minRoi}):`, JSON.stringify(out));
   return out;
 }
 

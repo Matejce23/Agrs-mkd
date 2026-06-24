@@ -289,6 +289,19 @@ export class SkalioClient {
     }));
   }
 
+  // Per-DELIVERY-COUNTRY breakdown for ONE campaign — the dashboard's AdInsights endpoint (old API, each
+  // user's own JWT). This is the ONLY source that truly splits US/CA/… (dynamic-analytics rolls them into
+  // one row). fbId = FB campaign id ("120…"). NOTE: roi/ctr here are PERCENTS (31.98 = 31.98%).
+  async getCampaignCountryInsights({ fbId, startDate, endDate } = {}) {
+    const path = `/api/AdInsights/ad-insights?accountId=&Id=${encodeURIComponent(fbId)}&filterBy=country&daterange=${startDate},${endDate}&sort=`;
+    const json = await this.#req(path, { method: 'GET', category: 'read' });
+    return (json.data || []).map((d) => ({
+      country: d.country,
+      cost: Number(d.cost) || 0, revenue: Number(d.revenue) || 0, profit: Number(d.net_profit) || 0,
+      roiPct: Number(d.roi) || 0, ctrPct: Number(d.ctr) || 0, tsRpc: Number(d.ts_rpc) || 0,
+    }));
+  }
+
   // ---- WRITES (used in Phase 2) ----
   async updateBudget({ adSetId, budgetDollars }) {
     return this.#req('/api/facebook/adSet/update', {
