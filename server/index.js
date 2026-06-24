@@ -789,8 +789,8 @@ app.get('/api/expansion/campaigns', requireAuth, expansionGate, async (req, res)
     const minDays = Number(req.query.minDays) || 2;
     const minRoi = req.query.minRoi != null ? Number(req.query.minRoi) : 0.20;
     const campaigns = await listExpandableCampaigns(client, { minDays, minRoi });
-    // Auto-probe the TOP campaign so simply opening the screen surfaces the Phase-2 recon logs.
-    if (campaigns[0]) { try { await probeCampaign(client, { campaignId: campaigns[0].campaignId, fbCampaignId: campaigns[0].fbCampaignId, name: campaigns[0].name }); } catch (e) { EXP_LOG('auto-probe failed:', e?.message || e); } }
+    // Auto-probe the TOP campaign (clone-template only — fast) so opening the screen surfaces the recon log.
+    if (campaigns[0]) { try { await probeCampaign(client, { fbId: campaigns[0].fbId, uuid: campaigns[0].uuid, name: campaigns[0].name }); } catch (e) { EXP_LOG('auto-probe failed:', e?.message || e); } }
     res.json({ campaigns });
   } catch (e) { EXP_LOG('campaigns endpoint FAILED:', e?.message || e); res.status(e.status || 502).json({ error: e.message }); }
 });
@@ -799,7 +799,7 @@ app.post('/api/expansion/breakdown', requireAuth, expansionGate, async (req, res
   try {
     const b = req.body || {};
     const client = buildClient(req.user.sub);
-    const countries = await getCountryBreakdown(client, { campaignId: b.campaignId, fbCampaignId: b.fbCampaignId, startDate: b.startDate });
+    const countries = await getCountryBreakdown(client, { fbId: b.fbId, startDate: b.startDate });
     res.json({ countries });
   } catch (e) { EXP_LOG('breakdown endpoint FAILED:', e?.message || e); res.status(e.status || 502).json({ error: e.message }); }
 });
@@ -808,7 +808,7 @@ app.post('/api/expansion/probe', requireAuth, expansionGate, async (req, res) =>
   try {
     const b = req.body || {};
     const client = buildClient(req.user.sub);
-    await probeCampaign(client, { campaignId: b.campaignId, fbCampaignId: b.fbCampaignId, name: b.name });
+    await probeCampaign(client, { fbId: b.fbId, uuid: b.uuid, name: b.name });
     res.json({ ok: true, note: 'Probe logged to Render ([expansion] …).' });
   } catch (e) { EXP_LOG('probe endpoint FAILED:', e?.message || e); res.status(e.status || 502).json({ error: e.message }); }
 });

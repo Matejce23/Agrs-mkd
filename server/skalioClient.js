@@ -269,6 +269,24 @@ export class SkalioClient {
     return all;
   }
 
+  // Per-COUNTRY performance for ONE campaign (old API, fast — can filter by campaign_id, unlike public).
+  // fbId = the Facebook campaign id ("120…"). Returns [{ country, total_cost, total_revenue, net_profit }].
+  async getCampaignCountryPerf({ fbId, startDate, endDate } = {}) {
+    const filters = { campaign_id: [String(fbId)] };
+    if (this.adAccountIds?.length) filters.ad_account_id = this.adAccountIds;
+    if (this.buyerCode) filters.buyer = [this.buyerCode];
+    const body = {
+      startDate, endDate, groupBy: ['country'], metrics: METRICS,
+      filters, metricsFilters: [], levelTab: 'campaign',
+      sortBy: 'roi', sortDir: 'desc', page: 1, pageSize: 500,
+    };
+    const json = await this.#req('/api/performance/dynamic-analytics/v2/query', { method: 'POST', body, category: 'read' });
+    return (json.data || []).map((d) => ({
+      country: d.country, total_cost: Number(d.total_cost) || 0,
+      total_revenue: Number(d.total_revenue) || 0, net_profit: Number(d.net_profit) || 0,
+    }));
+  }
+
   // ---- WRITES (used in Phase 2) ----
   async updateBudget({ adSetId, budgetDollars }) {
     return this.#req('/api/facebook/adSet/update', {

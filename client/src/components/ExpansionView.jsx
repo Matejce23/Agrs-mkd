@@ -24,14 +24,14 @@ export default function ExpansionView() {
   useEffect(() => { load(); }, []);
 
   async function doBreakdown(c) {
-    setBusy('bd:' + c.campaignId);
-    try { const r = await expansionBreakdown({ campaignId: c.campaignId, fbCampaignId: c.fbCampaignId }); setBreakdown((m) => ({ ...m, [c.campaignId]: r.countries || [] })); }
+    setBusy('bd:' + c.fbId);
+    try { const r = await expansionBreakdown({ fbId: c.fbId }); setBreakdown((m) => ({ ...m, [c.fbId]: r.countries || [] })); }
     catch (e) { setErr(e.message); }
     finally { setBusy(''); }
   }
   async function doProbe(c) {
-    setBusy('pr:' + c.campaignId);
-    try { await expansionProbe({ campaignId: c.campaignId, fbCampaignId: c.fbCampaignId, name: c.name }); }
+    setBusy('pr:' + c.fbId);
+    try { await expansionProbe({ fbId: c.fbId, uuid: c.uuid, name: c.name }); }
     catch (e) { setErr(e.message); }
     finally { setBusy(''); }
   }
@@ -66,9 +66,9 @@ export default function ExpansionView() {
             {rows && rows.length === 0 && <tr><td style={td} colSpan={10}>No campaigns match (running ≥ 2 days & ROI ≥ 20%).</td></tr>}
             {rows && rows.map((c) => {
               const img = firstImg(c.images);
-              const bd = breakdown[c.campaignId];
+              const bd = breakdown[c.fbId];
               return (
-                <React.Fragment key={c.campaignId || c.name}>
+                <React.Fragment key={c.fbId || c.name}>
                   <tr>
                     <td style={td}>{img ? <img src={img} alt="" onClick={() => setLightbox(img)} style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--border)' }} /> : <span style={{ color: 'var(--text-muted)' }}>—</span>}</td>
                     <td style={{ ...td, maxWidth: 320 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={c.name}>{c.name || '(unnamed)'}</div></td>
@@ -80,8 +80,8 @@ export default function ExpansionView() {
                     <td style={td}>{(Number(c.tsRpc) || 0).toFixed(2)}</td>
                     <td style={td}>{pct(c.ctr)}</td>
                     <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                      <button className="btn" style={{ padding: '3px 9px', fontSize: 11.5 }} onClick={() => doBreakdown(c)} disabled={!!busy}>{busy === 'bd:' + c.campaignId ? '…' : 'Breakdown'}</button>{' '}
-                      <button className="btn" style={{ padding: '3px 9px', fontSize: 11.5 }} onClick={() => doProbe(c)} disabled={!!busy}>{busy === 'pr:' + c.campaignId ? '…' : 'Probe'}</button>
+                      <button className="btn" style={{ padding: '3px 9px', fontSize: 11.5 }} onClick={() => doBreakdown(c)} disabled={!!busy}>{busy === 'bd:' + c.fbId ? '…' : 'Breakdown'}</button>{' '}
+                      <button className="btn" style={{ padding: '3px 9px', fontSize: 11.5 }} onClick={() => doProbe(c)} disabled={!!busy}>{busy === 'pr:' + c.fbId ? '…' : 'Probe'}</button>
                     </td>
                   </tr>
                   {bd && (
