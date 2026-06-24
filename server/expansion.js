@@ -11,63 +11,71 @@ const keysOf = (o) => (o && typeof o === 'object') ? Object.keys(o) : [];
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 export const EXP_LOG = (...a) => { if (process.env.EXPANSION_DEBUG !== 'off') console.log('[expansion]', ...a); };
 
-// Normalize a performance row into a campaign card. Field names vary, so we read every likely alias and
-// log the raw row once so we can lock the exact names from real data.
-function normRow(r) {
-  return {
-    campaignId: r.campaign_id ?? r.campaignId ?? null,
-    fbCampaignId: r.external_campaign_id ?? r.facebookCampaignId ?? r.fb_campaign_id ?? null,
-    name: r.fb_campaign_name ?? r.campaign_name ?? r.rsoc_campaign_name ?? '',
-    status: r.campaign_status ?? r.campaign_effective_status ?? '',
-    createdTime: r.campaign_created_time ?? r.created_time ?? null,
-    feed: r.feed_provider ?? r.rsoc_feed_name ?? r.feed ?? '',
-    cost: num(r.total_cost ?? r.cost ?? r.spend),
-    revenue: num(r.total_revenue ?? r.revenue),
-    profit: num(r.net_profit),
-    roi: num(r.roi),
-    tsRpc: num(r.ts_rpc),
-    ctr: num(r.ctr),
-    images: r.file_urls ?? r.file_image_hashes ?? r.image_hashes ?? r.image_urls ?? null,
-  };
-}
-
-const daysBetween = (fromIso, to = new Date()) => {
-  const f = new Date(fromIso); if (Number.isNaN(f.getTime())) return null;
-  return Math.floor((to.getTime() - f.getTime()) / 86400000);
-};
-
-// 1) Source campaigns to expand: the buyer's own campaigns, default running >= minDays and overall ROI
-//    >= minRoi. We pull a wide window so "overall" reflects the campaign's whole life, then filter.
-export async function listExpandableCampaigns(client, { minDays = 2, minRoi = 0.20, lookbackDays = 90 } = {}) {
+// 1) Source campaigns to expand. Mirrors the PROVEN relaunch list query (short window + per-day rows
+//    aggregated client-side) so it doesn't time out on heavy accounts. Returns ROI as a RATIO (profit/
+//    cost), running days from the `days_running` field. NO image enrichment here (file_urls is a heavy
+//    post-query enrichment that helped blow the 45s timeout) — images come in a follow-up step.
+export async function listExpandableCampaigns(client, { minDays = 2, minRoi = 0.20, lookbackDays = 7 } = {}) {
   const endDate = ymd(new Date());
-  const startDate = ymd(new Date(Date.now() - lookbackDays * 86400000));
-  const body = {
-    startDate, endDate, levelTab: 'campaign',
-    groupBy: ['campaign_id', 'fb_campaign_name', 'campaign_status', 'campaign_created_time', 'feed_provider', 'external_campaign_id'],
-    displayFields: ['spend', 'revenue', 'net_profit', 'roi', 'ts_rpc', 'ctr', 'file_urls', 'image_hashes'],
-    sortBy: 'roi', sortDir: 'desc', page: 1, pageSize: 500,
-  };
+  const startDate = ymd(new Date(Date.now() - (Math.max(1, lookbackDays) - 1) * 86400000));
   EXP_LOG('listExpandableCampaigns window', startDate, '->', endDate, '| minDays', minDays, 'minRoi', minRoi);
-  let res; try { res = await client.queryPublicPerformance(body); }
-  catch (e) { EXP_LOG('listExpandableCampaigns query FAILED:', e?.message || e); return []; }
-  const data = (res && res.data) || [];
-  EXP_LOG('perf rows=', data.length, 'resKeys=[' + keysOf(res) + ']');
-  if (data.length) { EXP_LOG('SAMPLE perf row keys=[' + keysOf(data[0]) + ']'); EXP_LOG('SAMPLE perf row FULL:', JSON.stringify(data[0]).slice(0, 1200)); }
-  const all = data.map(normRow);
-  const kept = all.filter((c) => {
-    const d = c.createdTime ? daysBetween(c.createdTime) : minDays;   // missing created = don't exclude on age
-    return (d == null || d >= minDays) && c.roi >= minRoi && c.cost > 0;
-  });
-  EXP_LOG(`kept ${kept.length}/${all.length} (running>=${minDays}d & roi>=${minRoi})`);
-  if (kept.length) EXP_LOG('kept sample:', JSON.stringify(kept.slice(0, 3)));
+  // Paginate per-day campaign rows (date adds the only real cardinality; the other dims are 1:1 per campaign).
+  let rows = [], page = 1, total = Infinity;
+  while (rows.length < total && page <= 60) {
+    let res;
+    try {
+      res = await client.queryPublicPerformance({
+        startDate, endDate,
+        groupBy: ['date', 'campaign_id', 'external_campaign_id', 'fb_campaign_name', 'campaign_status', 'feed_provider'],
+        sortBy: 'roi', sortDir: 'desc', page, pageSize: 200,
+      });
+    } catch (e) { EXP_LOG(`perf page ${page} FAILED:`, e?.message || e); break; }
+    const data = (res && res.data) || [];
+    if (page === 1) { EXP_LOG('perf page1 rows=', data.length, 'resKeys=[' + keysOf(res) + ']'); if (data[0]) { EXP_LOG('SAMPLE row keys=[' + keysOf(data[0]) + ']'); EXP_LOG('SAMPLE row FULL:', JSON.stringify(data[0]).slice(0, 1400)); } }
+    rows = rows.concat(data);
+    total = res?.meta?.pagination?.total ?? rows.length;
+    if (!data.length) break;
+    page += 1;
+  }
+  EXP_LOG('perf total rows fetched=', rows.length);
+
+  // Aggregate per campaign.
+  const byCamp = new Map();
+  for (const r of rows) { const id = r.campaign_id; if (!id) continue; if (!byCamp.has(id)) byCamp.set(id, []); byCamp.get(id).push(r); }
+  const out = [];
+  for (const [id, list] of byCamp) {
+    const rs = list.slice().sort((a, b) => (a.date < b.date ? 1 : -1));   // newest first
+    const latest = rs[0];
+    const daysRunning = Math.max(0, ...rs.map((r) => num(r.days_running)));
+    let cost = 0, revenue = 0, profit = 0, clicks = 0, impressions = 0, tsRev = 0;
+    for (const r of rs) {
+      cost += num(r.total_cost); revenue += num(r.total_revenue); profit += num(r.net_profit);
+      clicks += num(r.total_clicks); impressions += num(r.total_impressions);
+      tsRev += num(r.ts_rpc) * num(r.total_clicks);
+    }
+    if (cost <= 0) continue;
+    const roi = profit / cost;   // ratio (0.20 = 20%)
+    out.push({
+      campaignId: id, fbCampaignId: latest.external_campaign_id ?? null,
+      name: latest.fb_campaign_name || '(unnamed)', status: latest.campaign_status || '',
+      feed: latest.feed_provider || '', daysRunning,
+      cost, revenue, profit, roi,
+      ctr: impressions > 0 ? clicks / impressions : 0,
+      tsRpc: clicks > 0 ? tsRev / clicks : 0,
+      images: null,   // filled by a follow-up image fetch (kept out of the heavy list query)
+    });
+  }
+  const kept = out.filter((c) => c.daysRunning >= minDays && c.roi >= minRoi).sort((a, b) => b.profit - a.profit);
+  EXP_LOG(`kept ${kept.length}/${out.length} (running>=${minDays}d & roi>=${minRoi})`);
+  if (kept.length) EXP_LOG('kept sample:', JSON.stringify(kept.slice(0, 4)));
   return kept;
 }
 
 // 2) Country breakdown for ONE campaign (campaign start -> today), only countries with ROI > minRoi.
 //    Public perf has no campaign_id FILTER, so we group by campaign_id+country and keep our id (uuid).
-export async function getCountryBreakdown(client, { campaignId, fbCampaignId, startDate, minRoi = 0.01 } = {}) {
+export async function getCountryBreakdown(client, { campaignId, fbCampaignId, startDate, lookbackDays = 14, minRoi = 0.01 } = {}) {
   const endDate = ymd(new Date());
-  const start = startDate || ymd(new Date(Date.now() - 90 * 86400000));
+  const start = startDate || ymd(new Date(Date.now() - (Math.max(1, lookbackDays) - 1) * 86400000));
   const ids = new Set([campaignId, fbCampaignId].filter(Boolean).map(String));
   const body = {
     startDate: start, endDate, levelTab: 'campaign',

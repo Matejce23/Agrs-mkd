@@ -25,7 +25,7 @@ export default function ExpansionView() {
 
   async function doBreakdown(c) {
     setBusy('bd:' + c.campaignId);
-    try { const r = await expansionBreakdown({ campaignId: c.campaignId, fbCampaignId: c.fbCampaignId, startDate: c.createdTime ? String(c.createdTime).slice(0, 10) : undefined }); setBreakdown((m) => ({ ...m, [c.campaignId]: r.countries || [] })); }
+    try { const r = await expansionBreakdown({ campaignId: c.campaignId, fbCampaignId: c.fbCampaignId }); setBreakdown((m) => ({ ...m, [c.campaignId]: r.countries || [] })); }
     catch (e) { setErr(e.message); }
     finally { setBusy(''); }
   }
