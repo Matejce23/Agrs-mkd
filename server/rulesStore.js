@@ -168,8 +168,22 @@ export function setLaunchEntryPerf(username, id, perf) {
 export function appendExpansionHistory(username, entry) {
   const s = getState(username);
   const list = s.expansionHistory || [];
-  list.unshift({ ...entry, id: `xp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, at: new Date().toISOString() });
-  s.expansionHistory = list.slice(0, 500);
+  const run = { at: new Date().toISOString(), selections: entry.selections || {}, total: entry.total || 0 };
+  // MERGE per source campaign: every Expand on the same campaign appends a dated run to ONE entry.
+  const ex = list.find((x) => String(x.sourceFbId) === String(entry.sourceFbId));
+  if (ex) {
+    if (!Array.isArray(ex.runs)) ex.runs = ex.selections ? [{ at: ex.at, selections: ex.selections, total: ex.total || 0 }] : [];
+    delete ex.selections;
+    ex.runs.unshift(run);
+    ex.total = ex.runs.reduce((sum, r) => sum + (r.total || 0), 0);
+    ex.at = run.at;
+    ex.sourceName = entry.sourceName || ex.sourceName;
+    ex.feed = entry.feed || ex.feed;
+    s.expansionHistory = [ex, ...list.filter((x) => x !== ex)];   // move to top
+  } else {
+    list.unshift({ id: `xp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, sourceFbId: String(entry.sourceFbId || ''), sourceName: entry.sourceName || '', feed: entry.feed || '', runs: [run], total: run.total, at: run.at });
+    s.expansionHistory = list.slice(0, 500);
+  }
   return write(username, s);
 }
 export function getExpansionHistory(username) { return getState(username).expansionHistory || []; }

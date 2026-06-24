@@ -85,15 +85,18 @@ export async function getCountryBreakdown(client, { fbId, startDate, lookbackDay
   const start = (startDate && startDate > maxBack) ? startDate : maxBack;
   EXP_LOG('getCountryBreakdown (AdInsights) fbId=', fbId, 'window', start, '->', endDate);
   let rows; try { rows = await client.getCampaignCountryInsights({ fbId, startDate: start, endDate }); }
-  catch (e) { EXP_LOG('AdInsights breakdown FAILED:', e?.message || e); return []; }
+  catch (e) { EXP_LOG('AdInsights breakdown FAILED:', e?.message || e); return { countries: [], pending: false }; }
   EXP_LOG('AdInsights rows=', rows.length, 'sample=', JSON.stringify(rows.slice(0, 8)));
-  // roi/ctr come back as PERCENTS → convert to ratios for the UI. Keep only real 2-letter countries that
-  // actually spent (cost>0) and clear the ROI floor (default +1%).
-  const out = rows.map((r) => ({ country: r.country, cost: r.cost, revenue: r.revenue, profit: r.profit, roi: (Number(r.roiPct) || 0) / 100 }))
-    .filter((c) => /^[A-Z]{2}$/.test(String(c.country || '').trim()) && c.cost > 0 && c.roi >= minRoi)
-    .sort((a, b) => b.roi - a.roi);
-  EXP_LOG(`breakdown kept ${out.length} countries (cost>0 & roi>=${minRoi}):`, JSON.stringify(out));
-  return out;
+  // roi/ctr come back as PERCENTS → convert to ratios for the UI. Keep real 2-letter countries that spent.
+  const mapped = rows.map((r) => ({ country: r.country, cost: r.cost, revenue: r.revenue, profit: r.profit, roi: (Number(r.roiPct) || 0) / 100 }))
+    .filter((c) => /^[A-Z]{2}$/.test(String(c.country || '').trim()) && c.cost > 0);
+  const real = mapped.filter((c) => c.roi >= minRoi).sort((a, b) => b.roi - a.roi);
+  if (real.length) { EXP_LOG(`breakdown kept ${real.length} countries (cost>0 & roi>=${minRoi})`); return { countries: real, pending: false }; }
+  // No ROI≥floor but cost IS present → Skalio hasn't attributed RSOC revenue yet (data lag). Return the
+  // countries by cost so the user still sees the spread, flagged pending.
+  const costOnly = mapped.slice().sort((a, b) => b.cost - a.cost);
+  EXP_LOG(`breakdown: no country cleared roi>=${minRoi}; returning ${costOnly.length} by cost (revenue pending=${costOnly.length > 0})`);
+  return { countries: costOnly, pending: costOnly.length > 0 };
 }
 
 // 3) PROBE — logs the clone-template body (it's fast and contains EVERYTHING we need to re-drive a

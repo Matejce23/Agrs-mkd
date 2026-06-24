@@ -64,7 +64,7 @@ export default function ExpansionView() {
     // revenue/ROI and return cost-only rows.
     const days = Math.min(14, Math.max(1, Number(c.daysRunning) || 14));
     const startDate = new Date(Date.now() - (days - 1) * 86400000).toISOString().slice(0, 10);
-    try { const r = await expansionBreakdown({ fbId: c.fbId, startDate }); setBreakdown((m) => ({ ...m, [c.fbId]: r.countries || [] })); }
+    try { const r = await expansionBreakdown({ fbId: c.fbId, startDate }); setBreakdown((m) => ({ ...m, [c.fbId]: { countries: r.countries || [], pending: !!r.pending } })); }
     catch (e) { setErr(e.message); } finally { setBusy(''); }
   }
   function openExpand(c) {
@@ -183,7 +183,6 @@ export default function ExpansionView() {
                           : <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap', fontSize: 12 }}>
                             <div><span style={{ color: 'var(--text-muted)' }}>Main keyword: </span><b>{details[c.fbId].mainKeyword || '—'}</b></div>
                             <div><span style={{ color: 'var(--text-muted)' }}>Language: </span><b>{details[c.fbId].language || '—'}</b></div>
-                            <div style={{ flex: 1, minWidth: 240 }}><span style={{ color: 'var(--text-muted)' }}>Keywords: </span>{(details[c.fbId].keywords || []).length ? (details[c.fbId].keywords || []).join(' · ') : '—'}</div>
                           </div>}
                       </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'flex-start' }}>
@@ -203,12 +202,16 @@ export default function ExpansionView() {
 
                         {/* Country expansion — compact boxes side by side */}
                         <div style={{ flex: 1, minWidth: 300 }}>
-                          <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 2 }}>🌍 Country expansion</div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}>
+                            <span style={{ fontSize: 12.5, fontWeight: 700 }}>🌍 Country expansion</span>
+                            <button className="btn" style={{ padding: '2px 9px', fontSize: 11 }} onClick={() => loadBreakdown(c)} disabled={busy === 'bd:' + c.fbId}>{busy === 'bd:' + c.fbId ? '…' : '↻ Breakdown'}</button>
+                          </div>
                           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>ROI ≥ 1% · click a box to add to one combined campaign · <b>Single</b> = one campaign for that country</div>
+                          {bd?.pending && <div style={{ fontSize: 11, color: 'var(--danger)', marginBottom: 6 }}>⚠ Revenue not attributed yet (Skalio data lag) — showing by cost. Click ↻ Breakdown to retry.</div>}
                           {bd == null ? <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{busy === 'bd:' + c.fbId ? 'Loading breakdown…' : '—'}</span>
-                            : bd.length === 0 ? <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No countries with ROI ≥ 1%.</span>
+                            : (bd.countries || []).length === 0 ? <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No countries with ROI ≥ 1%.</span>
                               : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                                {bd.map((x) => {
+                                {bd.countries.map((x) => {
                                   const sel = e.multi.includes(x.country);
                                   return (
                                     <div key={x.country} onClick={() => setExpFor(c.fbId, { multi: toggle(e.multi, x.country) })}
@@ -230,6 +233,16 @@ export default function ExpansionView() {
                                   );
                                 })}
                               </div>}
+                        </div>
+
+                        {/* Original keywords — one per line */}
+                        <div style={{ minWidth: 180 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>🔑 Original keywords</div>
+                          {(details[c.fbId]?.keywords || []).length
+                            ? <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                              {(details[c.fbId].keywords || []).map((k, i) => <div key={i} style={{ fontSize: 12, padding: '3px 8px', borderRadius: 6, background: 'var(--bg)', border: '1px solid var(--border)' }}>{k}</div>)}
+                            </div>
+                            : <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>—</span>}
                         </div>
 
                         {/* Bid strategy + budget + Launch */}

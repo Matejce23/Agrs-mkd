@@ -801,8 +801,8 @@ app.post('/api/expansion/breakdown', requireAuth, expansionGate, async (req, res
   try {
     const b = req.body || {};
     const client = buildClient(req.user.sub);
-    const countries = await getCountryBreakdown(client, { fbId: b.fbId, startDate: b.startDate });
-    res.json({ countries });
+    const r = await getCountryBreakdown(client, { fbId: b.fbId, startDate: b.startDate });
+    res.json({ countries: r.countries || [], pending: !!r.pending });
   } catch (e) { EXP_LOG('breakdown endpoint FAILED:', e?.message || e); res.status(e.status || 502).json({ error: e.message }); }
 });
 
