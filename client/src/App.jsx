@@ -9,6 +9,7 @@ import AutoOpenView from './components/AutoOpenView.jsx';
 import TokenUsageView from './components/TokenUsageView.jsx';
 import AILaunchHistoryView from './components/AILaunchHistoryView.jsx';
 import ExpansionView from './components/ExpansionView.jsx';
+import ExpansionHistoryView from './components/ExpansionHistoryView.jsx';
 import { getToken, logout, getMe } from './api.js';
 
 export default function App() {
@@ -42,7 +43,8 @@ export default function App() {
       {page === 'launch' && <AILaunchView user={user} />}
       {page === 'launch-history' && <AILaunchHistoryView />}
       {(page === 'relaunch' || page === 'relaunch-history') && <RelaunchView tab={page === 'relaunch-history' ? 'history' : 'list'} />}
-      {(page === 'ai-expansion' || page === 'ai-expansion-history') && <ExpansionView />}
+      {page === 'ai-expansion' && <ExpansionView />}
+      {page === 'ai-expansion-history' && <ExpansionHistoryView />}
       {page === 'auto-open' && <AutoOpenView />}
       {page === 'prompts' && <PromptLibraryView />}
       {page === 'bot-settings' && <SettingsView />}

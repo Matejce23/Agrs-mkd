@@ -25,6 +25,23 @@ const sanitizeClone = (tpl) => {
   return t;
 };
 
+// Apply the user-chosen daily budget + bid strategy to EVERY expansion campaign (so nothing inherits the
+// source's budget by surprise). strategy: 'target_roas' (min_roas + roas%) or 'lowest_cost'.
+const applyBidBudget = (t, sel = {}) => {
+  const out = { ...t };
+  const budget = Number(sel.budget);
+  if (Number.isFinite(budget) && budget > 0) out.dailyBudget = budget;
+  const bid = sel.bid || {};
+  if (bid.strategy === 'target_roas') {
+    const roas = Math.max(0.01, (Number(bid.roas) || 70) / 100);   // % → decimal (70 → 0.70)
+    out.bidStrategy = 'min_roas'; out.targetRoas = roas; out.bidAmount = roas; out.optimization = 'value';
+  } else {
+    out.bidStrategy = 'lowest_cost'; out.bidAmount = 0; out.optimization = 'value';
+    if (out.targetRoas == null) out.targetRoas = 0.7;
+  }
+  return out;
+};
+
 // A queue item wrapping a ready-to-POST body. endpoint: 'campaigns' (structural) | 'ai-campaigns' (AI).
 const task = (endpoint, body, kind, label) => ({ __expand: true, endpoint, body, kind, label, launchFeeds: ['_'] });
 
@@ -32,6 +49,33 @@ const task = (endpoint, body, kind, label) => ({ __expand: true, endpoint, body,
 const make = (tpl, overrides, suf) => ({ ...tpl, ...overrides, notes: withSuffix(tpl.notes, suf) });
 
 const isoCodes = (arr) => [...new Set((Array.isArray(arr) ? arr : []).map((s) => String(s).trim().toUpperCase()).filter((s) => /^[A-Z]{2}$/.test(s)))];
+
+// ---- AI-regeneration expansions (ai-campaigns) ----
+const PROVIDER = { gem: 'gemini', gpt: 'openai', cld: 'claude' };
+const LANG_LABEL = { EN: 'English - en', ES: 'Spanish - es', DE: 'German - de', FR: 'French - fr', IT: 'Italian - it', PT: 'Portuguese - pt' };
+const origImages = (tpl) => (Array.isArray(tpl.creatives) ? tpl.creatives.map((x) => x?.image).filter(Boolean) : (tpl.creative?.image ? [tpl.creative.image] : []));
+
+// Build an ai-campaigns body (no-preset) from the clone-template's structural config + AI mode overrides.
+// The structural fields (account/budget/bid/placements/pixel/page/targeting) come straight from the clone;
+// the AI flow (article/keywords/texts/creative) is set per expansion type.
+const aiBody = (tpl, ai, suf) => ({
+  platform: 'Facebook', mediaBuyer: tpl.mediaBuyer, feed: tpl.feed, vertical: tpl.vertical,
+  language: ai.language || tpl.language,
+  mainKeyword: ai.mainKeyword !== undefined ? ai.mainKeyword : tpl.mainKeyword,
+  country: tpl.country, domain: tpl.domain, notes: withSuffix(tpl.notes, suf), campaignsAmount: 1,
+  article: ai.article || { mode: 'ai' },
+  keywords: ai.keywords || { mode: 'ai', provider: 'openai' },
+  texts: ai.texts || { mode: 'ai', amount: 1 },
+  creative: ai.creative !== undefined ? ai.creative : tpl.creative,
+  // config (no preset) — all carried from the clone:
+  accountId: tpl.accountId, dailyBudget: tpl.dailyBudget, bidStrategy: tpl.bidStrategy,
+  targetRoas: tpl.targetRoas, bidAmount: tpl.bidAmount, optimization: tpl.optimization,
+  pixelId: tpl.pixelId, pixelEvent: tpl.pixelEvent, page: tpl.page, format: tpl.format,
+  placements: tpl.placements, platforms: tpl.platforms, device: tpl.device, os: tpl.os,
+  minAge: tpl.minAge, maxAge: tpl.maxAge, gender: tpl.gender,
+  adsCategory: tpl.adsCategory, articleStyle: tpl.articleStyle, specialCategory: tpl.specialCategory,
+  startTime: tpl.startTime || 'now',
+});
 
 /**
  * Turn a source campaign's clone-template + the user's selections into a flat list of queue tasks.
@@ -42,7 +86,7 @@ const isoCodes = (arr) => [...new Set((Array.isArray(arr) ? arr : []).map((s) =>
  * }
  */
 export function buildExpansionTasks(tplRaw, selections = {}) {
-  const tpl = sanitizeClone(tplRaw);
+  const tpl = applyBidBudget(sanitizeClone(tplRaw), selections);
   const tasks = [];
   const name = tpl?.fb_campaign_name || tpl?.notes || 'campaign';
 
@@ -60,15 +104,59 @@ export function buildExpansionTasks(tplRaw, selections = {}) {
   if (multi.length) tasks.push(task('campaigns', make(tpl, { country: multi }, 'cntry-exp'), 'country', `${name} cntry-exp [${multi.join(',')}]`));
   for (const code of isoCodes(c.single)) tasks.push(task('campaigns', make(tpl, { country: [code] }, 'cntry-exp'), 'country', `${name} cntry-exp [${code}]`));
 
+  // Keyword Expansion (manual sets) — STRUCTURAL: same campaign, just a different keywords array per set.
+  for (const set of (Array.isArray(selections.keywordSets) ? selections.keywordSets : [])) {
+    const kws = (Array.isArray(set) ? set : []).map((s) => String(s).trim()).filter(Boolean);
+    if (kws.length) tasks.push(task('campaigns', make(tpl, { keywords: kws }, 'kw-exp'), 'keyword', `${name} kw-exp (${kws.length}kw)`));
+  }
+
+  // Keyword Expansion AI — ai-campaigns, AI keywords per provider, reuse the existing article + creative.
+  for (const p of (Array.isArray(selections.keywordAi) ? selections.keywordAi : [])) {
+    const prov = PROVIDER[p]; if (!prov) continue;
+    tasks.push(task('ai-campaigns', aiBody(tpl, {
+      article: tpl.agrsaid ? { mode: 'manual', id: tpl.agrsaid } : { mode: 'ai' },
+      keywords: { mode: 'ai', provider: prov },
+    }, `kwai-${p}`), 'keyword-ai', `${name} kwai-${p}`));
+  }
+
+  // Creative Expansion — ai-campaigns, regenerate creatives per banner text over the chosen reference images
+  // (the original campaign's images, or pasted reference URLs). One campaign per banner.
+  const cr = selections.creative || {};
+  if (Array.isArray(cr.banners) && cr.banners.length) {
+    const refs = (cr.source === 'reference' && Array.isArray(cr.refUrls) && cr.refUrls.length) ? cr.refUrls : origImages(tpl);
+    for (const banner of cr.banners.map((s) => String(s).trim()).filter(Boolean)) {
+      tasks.push(task('ai-campaigns', aiBody(tpl, {
+        creative: { mode: 'ai', textSource: 'keyword', bannerHeadline: banner, referenceImages: refs },
+      }, 'cr-exp'), 'creative', `${name} cr-exp "${banner.slice(0, 24)}"`));
+    }
+  }
+
+  // Article Expansion — ai-campaigns, new MAIN keyword → new AI article; keep the creative.
+  for (const kw of (Array.isArray(selections.articles) ? selections.articles : []).map((s) => String(s).trim()).filter(Boolean)) {
+    tasks.push(task('ai-campaigns', aiBody(tpl, { mainKeyword: kw, article: { mode: 'ai' } }, 'art-exp'), 'article', `${name} art-exp "${kw.slice(0, 24)}"`));
+  }
+
+  // Language Expansion — ai-campaigns, same keyword + reference images, full-AI in each selected language.
+  for (const code of isoCodes(selections.languages)) {
+    const label = LANG_LABEL[code]; if (!label) continue;
+    tasks.push(task('ai-campaigns', aiBody(tpl, {
+      language: label, article: { mode: 'ai' }, creative: tpl.creative,
+    }, 'lang-exp'), 'language', `${name} lang-exp [${code}]`));
+  }
+
   return tasks;
 }
 
 // Count how many campaigns a selection will create (for the UI live counter + history).
 export function countExpansionTasks(selections = {}) {
   const c = selections.country || {};
+  const cr = selections.creative || {};
+  const arrLen = (a) => (Array.isArray(a) ? a.length : 0);
   return (Math.max(0, Math.min(Number(selections.duplicates) || 0, 100)))
     + (selections.ddfb ? 1 : 0) + (selections.ddig ? 1 : 0)
-    + (isoCodes(c.multi).length ? 1 : 0) + isoCodes(c.single).length;
+    + (isoCodes(c.multi).length ? 1 : 0) + isoCodes(c.single).length
+    + arrLen(selections.keywordSets) + arrLen(selections.keywordAi)
+    + arrLen(cr.banners) + arrLen(selections.articles) + isoCodes(selections.languages).length;
 }
 
 // Run ONE expansion task (called by the shared queue's dispatcher). Returns the same shape launchOne does.
@@ -76,10 +164,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function runExpansionTask(client, item) {
   try {
+    if (item.endpoint === 'ai-campaigns') EXP_LOG(`ai-campaigns body kind=${item.kind}: ${JSON.stringify(item.body).slice(0, 600)}`);
     const r = item.endpoint === 'ai-campaigns'
       ? await client.createPublicAICampaign(item.body)
       : await client.createPublicCampaign(item.body);
-    const newId = r?.campaignId || r?.id || null;
+    EXP_LOG(`create response kind=${item.kind}: ${JSON.stringify(r).slice(0, 300)}`);
+    const newId = r?.campaignId || r?.id || r?.data?.campaignId || r?.data?.id || r?.facebookCampaignId || r?.fbCampaignId || null;
     // createPublicCampaign creates the campaign PAUSED — activate it (with retry, like relaunch).
     let activated = false;
     if (item.endpoint === 'campaigns' && newId) {
