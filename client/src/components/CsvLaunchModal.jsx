@@ -8,28 +8,39 @@ const inp = { background: 'var(--bg)', border: '1px solid var(--border)', border
 // Launch from a CSV instead of the ad-spy scan. Parses keyword;headline rows, resolves them
 // (fresh = AI keywords, existing = existing articles in a feed), shows readiness + count, then
 // hands the prepared items to the parent's normal launch path.
-export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', busy, onClose, onLaunch }) {
+export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', busy, canFormat = false, onClose, onLaunch }) {
   const [mode, setMode] = useState('fresh');           // fresh | existing
   const [feed, setFeed] = useState('mine');
+  const [format, setFormat] = useState('basic');       // basic = keyword;headline | full = +pills;lang;geo (mat/tale, fresh)
   const [fileName, setFileName] = useState('');
-  const [rows, setRows] = useState(null);
+  const [rawText, setRawText] = useState('');          // raw file text — rows re-parse when the format toggles
   const [prep, setPrep] = useState(null);              // { items, total, loaded, notFound }
   const [phase, setPhase] = useState('');              // '' | 'preparing'
   const [err, setErr] = useState('');
 
+  // "full" format is only available to mat/tale on fresh launches.
+  const fullFmt = canFormat && mode === 'fresh' && format === 'full';
+
+  // Parse the raw file text into rows for the current format. basic = keyword;headline (headline may
+  // contain ';'). full = keyword;headline;pills;lang;geo (5 semicolon fields).
+  const rows = useMemo(() => {
+    if (!rawText) return null;
+    const out = String(rawText).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+      if (fullFmt) {
+        const [keyword = '', headline = '', pills = '', lang = '', geo = ''] = l.split(';').map((s) => s.trim());
+        return keyword ? { keyword, headline, pills, lang, geo } : null;
+      }
+      const i = l.indexOf(';');
+      if (i < 0) return null;
+      return { keyword: l.slice(0, i).trim(), headline: l.slice(i + 1).trim() };
+    }).filter((r) => r && r.keyword);
+    return out.length ? out : null;
+  }, [rawText, fullFmt]);
+
   function parseFile(file) {
     setErr(''); setPrep(null); setFileName(file?.name || '');
     const reader = new FileReader();
-    reader.onload = () => {
-      const text = String(reader.result || '');
-      const parsed = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
-        const i = l.indexOf(';');
-        if (i < 0) return null;
-        return { keyword: l.slice(0, i).trim(), headline: l.slice(i + 1).trim() };
-      }).filter((r) => r && r.keyword);
-      if (!parsed.length) { setErr('No valid rows. Each line must be  keyword;headline'); setRows(null); return; }
-      setRows(parsed);
-    };
+    reader.onload = () => setRawText(String(reader.result || ''));
     reader.onerror = () => setErr('Could not read the file.');
     reader.readAsText(file);
   }
@@ -44,11 +55,13 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
   }
 
   const feedsCount = mode === 'existing' ? 1 : Math.max(1, feeds.length);
-  const campaigns = prep ? prep.loaded * feedsCount * Math.max(1, langCount) : 0;
+  // Full format launches each row in its own single language, so no language multiplier there.
+  const langMult = fullFmt ? 1 : Math.max(1, langCount);
+  const campaigns = prep ? prep.loaded * feedsCount * langMult : 0;
   const canLaunch = prep && prep.loaded > 0 && !busy && phase !== 'preparing';
 
   const formatHint = mode === 'fresh'
-    ? 'main-keyword;headline'
+    ? (fullFmt ? 'main-keyword;headline;pills;lang;geo' : 'main-keyword;headline')
     : 'article-keyword;headline';
 
   return (
@@ -70,6 +83,11 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
           <div style={{ marginTop: 3 }}>
             <b>Existing Articles</b> — <code>article-keyword;headline</code> where article-keyword is the exact, unique keyword of an article that already exists in the chosen feed. Launches in that feed only.
           </div>
+          {fullFmt && (
+            <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+              <b>Full format</b> — <code>main-keyword;headline;pills;lang;geo</code>. Pills are pipe-separated (<code>Light|Cushioned|Wide</code>) and fill the chosen prompt. <code>lang</code> = that row's language (e.g. <code>EN</code>). <code>geo</code> = country codes for one campaign (e.g. <code>us,ca,au</code>). Blank field falls back to the launch screen.
+            </div>
+          )}
         </div>
 
         {/* mode + feed */}
@@ -80,6 +98,14 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
               <option value="existing">Existing Articles</option>
             </select>
           </label>
+          {canFormat && mode === 'fresh' && (
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-muted)' }}>Format
+              <select style={inp} value={format} onChange={(e) => { setFormat(e.target.value); setPrep(null); }}>
+                <option value="basic">main keyword;headline</option>
+                <option value="full">main keyword;headline;pills;lang;geo</option>
+              </select>
+            </label>
+          )}
           {mode === 'existing' && (
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-muted)' }}>Articles feed
               <select style={inp} value={feed} onChange={(e) => { setFeed(e.target.value); setPrep(null); }}>

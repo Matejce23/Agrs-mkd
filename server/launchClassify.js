@@ -78,13 +78,13 @@ export function geoForLanguage(lang, scrapeLang, scrapeGeo) {
 //   • "lawyer" anywhere        -> ALWAYS No Special (overrides everything)
 //   • House/Housing/Home(s)/Apartment(s)/Rent/Rent-To-Own -> Housing
 //       (this also routes "Housing Grants" and "Home Loan" -> Housing as required)
-//   • Grants / Scholarships / Loans -> Credit
+//   • Grants / Scholarships / Loans / Insurance / Credit / Mortgage -> Credit (FB "Financial products & services")
 //   • Careers / Jobs / Training / Visa -> Employment
 //   • otherwise -> No Special
 // Per the bot-ai guide: Housing triggers ONLY on house/apartment words.
 export const HOUSING_TERMS = ['house', 'apartment', 'housing']; // house(s), apartment(s), housing
 export const CREDIT_TERMS = [
-  'scholarship', 'loan', 'mortgage', 'rent to own', 'rent-to-own', 'lease to own', 'lease-to-own',
+  'scholarship', 'loan', 'mortgage', 'insurance', 'credit', 'rent to own', 'rent-to-own', 'lease to own', 'lease-to-own',
   'grant', 'pay monthly', 'installment', 'pay', 'funding', 'funded',
   'assistance program', 'trial', 'clinical trial',
 ];

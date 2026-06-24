@@ -81,7 +81,11 @@ export function startOutboundLogger() {
   if (_logTimer) return;
   _logTimer = setInterval(() => {
     const s = outboundStats();
-    if (s.inFlight > 0 || s.timedOut > 0) console.log('[outbound] inFlight=%d peak=%d total=%d timedOut=%d errors=%d', s.inFlight, s.peak, s.total, s.timedOut, s.errors);
+    // Quiet by default. Only surface when there's an actual problem (timeouts/errors), or when
+    // LOG_VERBOSE=on for full socket visibility (leak debugging).
+    if (process.env.LOG_VERBOSE === 'on' ? (s.inFlight > 0 || s.timedOut > 0) : (s.timedOut > 0 || s.errors > 0)) {
+      console.log('[outbound] inFlight=%d peak=%d total=%d timedOut=%d errors=%d', s.inFlight, s.peak, s.total, s.timedOut, s.errors);
+    }
   }, Number(process.env.OUTBOUND_LOG_MS) || 30000);
   _logTimer.unref?.();
 }

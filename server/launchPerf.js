@@ -20,7 +20,8 @@ const feedCode = (label) => {
 const zero = () => ({ cost: 0, revenue: 0, profit: 0 });
 const add = (o, c, r, p) => { o.cost += c; o.revenue += r; o.profit += p; };
 
-const DBG = (...a) => console.log('[launch-perf]', ...a);
+// Verbose step-by-step trace — off by default; set LOG_VERBOSE=on in Render to bring it back for debugging.
+const DBG = (process.env.LOG_VERBOSE === 'on') ? (...a) => console.log('[launch-perf]', ...a) : () => {};
 const keysOf = (o) => (o && typeof o === 'object') ? Object.keys(o) : [];
 
 export async function getLaunchPerformance(client, { launchTags = [], date } = {}) {
@@ -32,14 +33,15 @@ export async function getLaunchPerformance(client, { launchTags = [], date } = {
   DBG('computed window  start:', start, '| end:', end);
 
   // 1) Resolve the launch's campaigns by tag (campaign-logs search). Paced, paginated.
-  const campToFeed = new Map();   // campaignId -> feed code
+  const campToFeed = new Map();   // facebookCampaignId -> feed code
+  const adAccounts = new Set();   // FB ad-account ids these campaigns ran under (for the perf filter)
   for (const tag of launchTags) {
     if (!tag) { DBG('skip empty tag'); continue; }
     DBG(`--- campaign-logs search for tag="${tag}" ---`);
     for (let page = 1; page <= 20; page++) {
       let res;
       try { res = await client.getCampaignLogs({ search: tag, from: start, to: end, page, pageSize: 100 }); }
-      catch (e) { DBG(`  campaign-logs page ${page} THREW:`, e?.message || e); break; }
+      catch (e) { console.warn(`[launch-perf] campaign-logs page ${page} failed:`, e?.message || e); break; }
       const rows = (res && res.data) || [];
       const total = res?.pagination?.total ?? rows.length;
       DBG(`  page ${page}: rows=${rows.length} pagination.total=${res?.pagination?.total} resKeys=[${keysOf(res)}]`);
@@ -49,8 +51,13 @@ export async function getLaunchPerformance(client, { launchTags = [], date } = {
         DBG(`  sample campaignId=${s.campaignId} facebookCampaignId=${s.facebookCampaignId} feed=${JSON.stringify(s.feed)} status=${s.status} name=${JSON.stringify(s.campaignName)}`);
       }
       // The old-API performance keys campaigns by the FACEBOOK campaign id (e.g. 120249675770740028),
-      // NOT the Skalio uuid — so map the FB id → feed (campaign-logs rows carry both).
-      for (const r of rows) { if (r.facebookCampaignId) campToFeed.set(String(r.facebookCampaignId), feedCode(r.feed)); }
+      // NOT the Skalio uuid — so map the FB id → feed (campaign-logs rows carry both). Also collect each
+      // row's adAccountId — the perf query needs an ad_account_id filter and most buyers have none in
+      // config, so we source it straight from these campaigns (no manual per-buyer setup).
+      for (const r of rows) {
+        if (r.facebookCampaignId) campToFeed.set(String(r.facebookCampaignId), feedCode(r.feed));
+        if (r.adAccountId) adAccounts.add(String(r.adAccountId));
+      }
       if (!rows.length || page * 100 >= total) break;
       await sleep(PERF_DELAY_MS);
     }
@@ -68,11 +75,12 @@ export async function getLaunchPerformance(client, { launchTags = [], date } = {
   //    Falls back to an unfiltered buyer query inside the client if the filter surprises us; either way
   //    we keep only rows whose campaign_id is one of ours.
   const idList = [...ids];
-  DBG(`--- old-API perf query (filtered by ${idList.length} FB campaign_ids) start=${start} end=${end} ---`);
+  const adAcctList = [...adAccounts];
+  DBG(`--- old-API perf query (${idList.length} FB campaign_ids, adAccounts=${JSON.stringify(adAcctList)}) start=${start} end=${end} ---`);
   let fetched = [];
   try {
-    fetched = await client.getCampaignPerfByIds({ ids: idList, startDate: start, endDate: end });
-  } catch (e) { DBG('getCampaignPerfByIds THREW:', e?.message || e); }
+    fetched = await client.getCampaignPerfByIds({ ids: idList, startDate: start, endDate: end, adAccountIds: adAcctList });
+  } catch (e) { console.warn('[launch-perf] getCampaignPerfByIds failed:', e?.message || e); }
   DBG(`perf rows fetched=${fetched.length}`);
   if (fetched.length) {
     const s = fetched[0];

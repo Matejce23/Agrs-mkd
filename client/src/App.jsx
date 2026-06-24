@@ -38,7 +38,7 @@ export default function App() {
         theme={theme} toggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
         onLogout={onLogout}
       />
-      {page === 'launch' && <AILaunchView />}
+      {page === 'launch' && <AILaunchView user={user} />}
       {page === 'launch-history' && <AILaunchHistoryView />}
       {(page === 'relaunch' || page === 'relaunch-history') && <RelaunchView tab={page === 'relaunch-history' ? 'history' : 'list'} />}
       {page === 'auto-open' && <AutoOpenView />}

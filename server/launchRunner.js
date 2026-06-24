@@ -28,6 +28,16 @@ export function launchLanguageSet(scrapeCode, extras) {
   return out;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// CSV "full" format (mat/tale): each row carries pre-generated pill labels that get PREPENDED into the
+// chosen library prompt, filled with that row's pills so every campaign's creative is unique. Edit the
+// wording here if the pill-card look needs to change. {n} = pill count, {pill_str} = labels in order.
+const PILL_BLOCK = 'a vertical stack of EXACTLY {n} white rounded-rectangle pill cards, each with a small flat line-icon + ONE short label in dark navy semibold, perfectly legible — the labels in order are: {pill_str}. Spell ALL on-image text EXACTLY as given.';
+export function fillPillBlock(pills) {
+  const list = (Array.isArray(pills) ? pills : []).map((s) => String(s).trim()).filter(Boolean);
+  if (!list.length) return '';
+  return PILL_BLOCK.replace('{n}', String(list.length)).replace('{pill_str}', list.join(', '));
+}
 const TIMEZONE = process.env.BOT_TIMEZONE || 'Europe/Skopje';
 const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 export const normKeyword = (k) => (k || '').trim().toLowerCase();
@@ -373,6 +383,15 @@ export async function launchOne(client, item, ctx) {
     // tarzoDomain kept for any older callers/tests that read it directly.
     tarzoDomain: domainByFeed.tarzo,
   };
+  // CSV "full" format: prepend this row's filled pill block to EACH chosen library prompt, so the row's
+  // unique pills drive its creative. No pills (or non-prompts creative) = unchanged.
+  if (Array.isArray(item.pills) && item.pills.length) {
+    const block = fillPillBlock(item.pills);
+    if (block) {
+      const base = (Array.isArray(baseOpts.creativePrompts) && baseOpts.creativePrompts.length) ? baseOpts.creativePrompts : [''];
+      baseOpts.creativePrompts = base.map((p) => `${block}\n\n${p || ''}`.trim());
+    }
+  }
   // Per-feed article mode: feeds with the same mode launch together; mixed modes split into
   // one campaign per mode-group (Skalio's articleMode is per-campaign). Uniform = one call.
   // Per-item override (the card's "AI Article" button) wins over the launch-wide feed map —
@@ -407,20 +426,28 @@ export async function launchOne(client, item, ctx) {
   // Multi-language: the harvested keyword launches in EVERY target language (scrape language +
   // any "Also launch in" extras). One call per language × article-group; Skalio's AI localizes
   // keywords/article/creative from the `language` field. Single-language = today's behaviour.
-  const languages = (ctx.languages && ctx.languages.length) ? ctx.languages : [ctx.language];
+  // CSV "full" format per-row override: item.csvLang = the single language this row launches in
+  // (replaces the global language set + ignores "Also launch in" for this item).
+  const csvGeo = (Array.isArray(item.csvGeo) && item.csvGeo.length) ? item.csvGeo : null;   // forced country set (all in ONE campaign)
+  const languages = item.csvLang
+    ? [launchLanguage(item.csvLang)]
+    : ((ctx.languages && ctx.languages.length) ? ctx.languages : [ctx.language]);
   // A fixed geo TEMPLATE chosen in the UI ("Tier 1 English", "Worldwide", …) is authoritative for the
   // SCRAPE language — use it directly instead of the per-item geo baked in at preview time (which can
   // still hold the competitor's countries if the preview was generated before the template was picked).
   // competitor / ai / custom modes return [] here, so those keep their per-item geo (= spec.countries).
+  // A CSV per-row geo override (csvGeo) wins over everything — that row targets exactly its listed countries.
   const fixedGeo = resolveGeo(ctx.opts.geoMode, []);
-  const scrapeGeo = (fixedGeo && fixedGeo.length) ? fixedGeo : spec.countries;
+  const scrapeGeo = csvGeo || ((fixedGeo && fixedGeo.length) ? fixedGeo : spec.countries);
   const sent = [];   // [{ feeds, res }] — one entry per (language × group) call
   const warmMap = new Map();   // articleUrl -> {articleUrl, agrsaid, feed, keyword} — manual landings to warm later (deduped)
   const presetSkips = new Set();   // "Mine: no Housing preset" — feeds hard-skipped for a missing MM/TZ preset
   for (const lang of languages) {
     // Scrape language uses the UI geo (fixed template if chosen, else per-item); EXTRA languages
     // override to their own markets.
-    const langCountries = geoForLanguage(lang, ctx.language, scrapeGeo);
+    // CSV per-row geo override → use its countries verbatim (no per-language remap). Otherwise the normal
+    // scrape-vs-extra-language geo logic applies.
+    const langCountries = csvGeo || geoForLanguage(lang, ctx.language, scrapeGeo);
     const langSpec = (langCountries === spec.countries) ? spec : { ...spec, countries: langCountries };
     for (const grp of groups) {
       // Per-feed preset (auto mode): the feed uses its OWN MM/TZ Troas100 [category] preset. HARD-SKIP

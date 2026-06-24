@@ -725,7 +725,14 @@ app.post('/api/launch/csv/prepare', requireAuth, async (req, res) => {
     const mode = b.mode === 'existing' ? 'existing' : 'fresh';
     const feed = b.feed;
     const language = LANG_LONG[(b.language || 'EN').toUpperCase()] || (b.language || 'English');
-    const rows = (Array.isArray(b.rows) ? b.rows : []).map((r) => ({ keyword: String(r.keyword || '').trim(), headline: String(r.headline || '').trim() })).filter((r) => r.keyword);
+    // "full" format (mat/tale, fresh only): each row may also carry pills | lang | geo overrides.
+    const pillsOf = (v) => String(v || '').split('|').map((s) => s.trim()).filter(Boolean);
+    const geoOf = (v) => String(v || '').split(',').map((s) => s.trim().toUpperCase()).filter((s) => /^[A-Z]{2}$/.test(s));
+    const langOf = (v) => { const c = String(v || '').trim().toUpperCase(); return /^[A-Z]{2}$/.test(c) ? c : ''; };
+    const rows = (Array.isArray(b.rows) ? b.rows : []).map((r) => ({
+      keyword: String(r.keyword || '').trim(), headline: String(r.headline || '').trim(),
+      pills: pillsOf(r.pills), csvLang: langOf(r.lang), csvGeo: geoOf(r.geo),
+    })).filter((r) => r.keyword);
     if (!rows.length) return res.status(400).json({ error: 'No valid rows (need keyword;headline).' });
     if (mode === 'existing' && !feed) return res.status(400).json({ error: 'Select which feed the articles belong to.' });
 
@@ -739,7 +746,12 @@ app.post('/api/launch/csv/prepare', requireAuth, async (req, res) => {
     });
 
     if (mode === 'fresh') {
-      const items = rows.map((r) => mkItem(r.keyword, r.headline));
+      // Attach per-row overrides (pills/lang/geo) when present — the runner reads item.pills/csvLang/csvGeo.
+      const items = rows.map((r) => mkItem(r.keyword, r.headline, {
+        ...(r.pills.length ? { pills: r.pills } : {}),
+        ...(r.csvLang ? { csvLang: r.csvLang } : {}),
+        ...(r.csvGeo.length ? { csvGeo: r.csvGeo } : {}),
+      }));
       return res.json({ mode, items, total: items.length, loaded: items.length, notFound: [] });
     }
 

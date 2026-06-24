@@ -104,7 +104,9 @@ const GROUP_ROW = { display: 'flex', gap: 14, alignItems: 'stretch', flexWrap: '
 const GROUP_BOX = { flex: '1 1 300px', minWidth: 0 };
 const CAT = { none: ['No special', 'var(--surface-2)', 'var(--text-muted)'], credit: ['Credit', 'var(--accent-soft)', 'var(--accent)'], employment: ['Employment', 'var(--warning-soft)', 'var(--warning)'], housing: ['Housing', 'var(--success-soft)', 'var(--success)'] };
 
-export default function AILaunchView() {
+export default function AILaunchView({ user } = {}) {
+  // CSV "full" format (pills/lang/geo per row) is restricted to these power users.
+  const canCsvFormat = ['mat', 'tale'].includes((user?.username || '').toLowerCase());
   const [opts, setOpts] = useState({ feedProviders: [], languages: [], feeds: [] });
   const [presets, setPresets] = useState([]);
   const [creativePresets, setCreativePresets] = useState([]);
@@ -990,7 +992,7 @@ export default function AILaunchView() {
 
       {csvOpen && (
         <CsvLaunchModal
-          feeds={p.feeds} langCount={1 + (p.extraLanguages?.length || 0)} language={p.language} busy={busy}
+          feeds={p.feeds} langCount={1 + (p.extraLanguages?.length || 0)} language={p.language} busy={busy} canFormat={canCsvFormat}
           onClose={() => setCsvOpen(false)} onLaunch={doCsvLaunch}
         />
       )}

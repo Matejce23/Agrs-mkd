@@ -227,13 +227,13 @@ export class SkalioClient {
   // and times out, so we filter by campaign_id here. Chunks the id list and returns raw rows
   // [{ campaign_id, date, total_cost, total_revenue, net_profit }].
   //
-  // We filter ONLY by campaign_id. We deliberately do NOT add ad_account_id/buyer filters: campaign_id
-  // is already the exact selector, those filters only risk over-restricting, and many buyers have an
-  // empty adAccountIds in config (which would match nothing → $0). Ownership is enforced server-side by
-  // the API, so campaign_id-only is both correct and safe. If the filter still yields nothing, we fall
-  // back to ONE unfiltered query for the window and let the caller match client-side.
-  async getCampaignPerfByIds({ ids = [], startDate, endDate } = {}) {
+  // The old perf API needs the ad_account_id + buyer filters (campaign_id alone returns nothing). Most
+  // buyers have an EMPTY adAccountIds in config, so the caller passes the ad-account ids discovered from
+  // the campaign-logs rows (each row carries adAccountId) — no manual per-buyer config needed. Falls back
+  // to this.adAccountIds (config) when none are passed (e.g. mat). buyer comes from config (this.buyerCode).
+  async getCampaignPerfByIds({ ids = [], startDate, endDate, adAccountIds } = {}) {
     const list = [...new Set(ids.map((s) => String(s)))].filter(Boolean);
+    const accts = (Array.isArray(adAccountIds) && adAccountIds.length) ? [...new Set(adAccountIds.map(String))] : (this.adAccountIds || []);
     const mapRows = (data) => (data || []).map((d) => ({
       campaign_id: d.campaign_id,
       date: d.date,
@@ -241,11 +241,14 @@ export class SkalioClient {
       total_revenue: Number(d.total_revenue) || 0,
       net_profit: Number(d.net_profit) || 0,
     }));
+    const baseFilters = {};
+    if (accts.length) baseFilters.ad_account_id = accts;
+    if (this.buyerCode) baseFilters.buyer = [this.buyerCode];
     const queryBody = (extraFilters) => ({
       startDate, endDate,
       groupBy: ['date', 'campaign_id'],
       metrics: METRICS,
-      filters: { ...extraFilters },   // campaign_id only (no ad_account_id/buyer) — ownership is server-side
+      filters: { ...baseFilters, ...extraFilters },   // ad_account_id (from logs) + buyer + campaign_id
       metricsFilters: [],
       levelTab: 'campaign',
       sortBy: 'date', sortDir: 'desc',
@@ -262,7 +265,7 @@ export class SkalioClient {
     // client-side by bare-uuid match. Logs a sample so we can confirm the real id format.
     const json = await this.#req('/api/performance/dynamic-analytics/v2/query', { method: 'POST', body: queryBody({}), category: 'read' });
     const all = mapRows(json.data);
-    console.log('[launch-perf] (client) filtered=0 → unfiltered fallback rows=' + all.length + ' sampleIds=' + JSON.stringify(all.slice(0, 5).map((r) => r.campaign_id)));
+    if (process.env.LOG_VERBOSE === 'on') console.log('[launch-perf] (client) filtered=0 → unfiltered fallback rows=' + all.length + ' sampleIds=' + JSON.stringify(all.slice(0, 5).map((r) => r.campaign_id)));
     return all;
   }
 
@@ -457,8 +460,10 @@ export class SkalioClient {
     // LOG_AI_PAYLOAD=off. Pair this with the campaign-logs status updates to debug what Skalio does
     // with what we send (e.g. the resolved pixel). Tip: set dry_run via DRY_RUN=on to NOT launch.
     const sum = `feed=${JSON.stringify(body?.feed)} kw="${body?.mainKeyword || ''}" lang="${body?.language || ''}" bid=${body?.bidStrategy} budget=${body?.dailyBudget} troas=${body?.targetRoas} opt=${body?.optimization} pixelId=${body?.pixelId} cat=${body?.specialCategory || 'none'} article=${body?.article?.mode} presetId=${body?.presetId || 'none'}`;
-    if (process.env.LOG_AI_PAYLOAD === 'off') console.log('[V1 ai-campaigns REQUEST] %s', sum);
-    else console.log('[V1 ai-campaigns REQUEST] %s\n  BODY: %s', sum, JSON.stringify(body));
+    if (process.env.LOG_VERBOSE === 'on') {
+      if (process.env.LOG_AI_PAYLOAD === 'off') console.log('[V1 ai-campaigns REQUEST] %s', sum);
+      else console.log('[V1 ai-campaigns REQUEST] %s\n  BODY: %s', sum, JSON.stringify(body));
+    }
     if (process.env.DRY_RUN === 'on') body = { ...body, dry_run: true };   // see Skalio's resolved payload, don't launch
     await acquireRate(this.publicToken, 'ai');
     for (let attempt = 0; ; attempt++) {
@@ -500,7 +505,7 @@ export class SkalioClient {
       }
       // DEBUG: log the FULL success response (processId/status, or the dry_run resolved_payload).
       const okJson = await res.json().catch(() => ({}));
-      console.log('[V1 ai-campaigns RESPONSE OK %s] %s\n  RESPONSE: %s', res.status, sum, JSON.stringify(okJson));
+      if (process.env.LOG_VERBOSE === 'on') console.log('[V1 ai-campaigns RESPONSE OK %s] %s\n  RESPONSE: %s', res.status, sum, JSON.stringify(okJson));
       return okJson;
     }
   }
@@ -611,7 +616,7 @@ export class SkalioClient {
       status, feed, offset: 0, limit, sort: '', language, requestedFromDashboard: 'all',
     });
     const json = await this.#req(`/api/rsoc/articles/getAll?${qs}`, { token });
-    if (process.env.LOG_ARTICLE_SEARCH !== 'off') {
+    if (process.env.LOG_VERBOSE === 'on') {
       const r0 = (json.data || [])[0];
       console.log('[article-api] getAll?%s -> %d rows', qs, (json.data || []).length);
       if (r0) console.log('[article-api] sample row keys=%j | AGRSAID=%j mainKeyword=%j headline=%j name=%j', Object.keys(r0), r0.AGRSAID, r0.mainKeyword, r0.headline, r0.name);
