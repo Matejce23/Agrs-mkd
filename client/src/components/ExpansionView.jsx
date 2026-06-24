@@ -40,7 +40,7 @@ export default function ExpansionView() {
   const td = { fontSize: 12.5, padding: '8px 10px', borderBottom: '1px solid var(--border)', verticalAlign: 'middle' };
 
   return (
-    <div>
+    <div className="main">
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
         <h1>AI Expansion</h1>
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>test — mat/tale only · running ≥ 2 days · overall ROI ≥ 20%</span>
@@ -58,12 +58,12 @@ export default function ExpansionView() {
             <tr>
               <th style={th}>Creative</th><th style={th}>Campaign</th><th style={th}>Feed</th>
               <th style={th}>Cost</th><th style={th}>Rev</th><th style={th}>Profit</th>
-              <th style={th}>ROI</th><th style={th}>TS RPC</th><th style={th}>CTR</th><th style={th}></th>
+              <th style={th}>ROI</th><th style={th}>TS RPC</th><th style={th}>CTR</th><th style={th}>Days</th><th style={th}></th>
             </tr>
           </thead>
           <tbody>
-            {rows == null && <tr><td style={td} colSpan={10}>Loading…</td></tr>}
-            {rows && rows.length === 0 && <tr><td style={td} colSpan={10}>No campaigns match (running ≥ 2 days & ROI ≥ 20%).</td></tr>}
+            {rows == null && <tr><td style={td} colSpan={11}>Loading…</td></tr>}
+            {rows && rows.length === 0 && <tr><td style={td} colSpan={11}>No campaigns match (running ≥ 2 days & ROI ≥ 20%).</td></tr>}
             {rows && rows.map((c) => {
               const img = firstImg(c.images);
               const bd = breakdown[c.fbId];
@@ -79,13 +79,14 @@ export default function ExpansionView() {
                     <td style={{ ...td, fontWeight: 700, color: c.roi >= 0 ? 'var(--success, #16a34a)' : 'var(--danger)' }}>{pct(c.roi)}</td>
                     <td style={td}>{(Number(c.tsRpc) || 0).toFixed(2)}</td>
                     <td style={td}>{pct(c.ctr)}</td>
+                    <td style={td}>{c.daysRunning}d</td>
                     <td style={{ ...td, whiteSpace: 'nowrap' }}>
                       <button className="btn" style={{ padding: '3px 9px', fontSize: 11.5 }} onClick={() => doBreakdown(c)} disabled={!!busy}>{busy === 'bd:' + c.fbId ? '…' : 'Breakdown'}</button>{' '}
                       <button className="btn" style={{ padding: '3px 9px', fontSize: 11.5 }} onClick={() => doProbe(c)} disabled={!!busy}>{busy === 'pr:' + c.fbId ? '…' : 'Probe'}</button>
                     </td>
                   </tr>
                   {bd && (
-                    <tr><td style={{ ...td, background: 'var(--surface-2)' }} colSpan={10}>
+                    <tr><td style={{ ...td, background: 'var(--surface-2)' }} colSpan={11}>
                       {bd.length === 0 ? <span style={{ color: 'var(--text-muted)' }}>No countries with ROI ≥ 1%.</span>
                         : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{bd.map((x) => (
                           <span key={x.country} style={{ fontSize: 12, padding: '3px 8px', borderRadius: 999, border: '1px solid var(--border)' }}>

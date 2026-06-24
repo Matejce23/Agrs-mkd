@@ -81,10 +81,18 @@ export async function getCountryBreakdown(client, { fbId, startDate, lookbackDay
   const endDate = ymd(new Date());
   const start = startDate || ymd(new Date(Date.now() - (Math.max(1, lookbackDays) - 1) * 86400000));
   EXP_LOG('getCountryBreakdown fbId=', fbId, 'window', start, '->', endDate);
-  let rows; try { rows = await client.getCampaignCountryPerf({ fbId, startDate: start, endDate }); }
-  catch (e) { EXP_LOG('breakdown (old API) FAILED:', e?.message || e); return []; }
-  EXP_LOG('breakdown rows=', rows.length);
-  if (rows.length) EXP_LOG('breakdown SAMPLE:', JSON.stringify(rows[0]));
+  // 'country' rolls multi-country campaigns into "MIX"; 'fb_countries' is the per-delivery-country split
+  // we want. Try fb_countries first; fall back to country. Log both so we can confirm the right one.
+  const realCountries = (rs) => rs.filter((r) => /^[A-Z]{2}$/.test(String(r.country || ''))).length;
+  let rows = [];
+  for (const groupField of ['fb_countries', 'country']) {
+    try {
+      const rs = await client.getCampaignCountryPerf({ fbId, startDate: start, endDate, groupField });
+      EXP_LOG(`breakdown groupBy=${groupField} rows=${rs.length} sample=`, JSON.stringify(rs.slice(0, 6)));
+      if (realCountries(rs) >= 1) { rows = rs; break; }   // got real 2-letter countries → use this dimension
+      if (!rows.length) rows = rs;                        // keep as fallback (e.g. MIX) if nothing better
+    } catch (e) { EXP_LOG(`breakdown groupBy=${groupField} FAILED:`, e?.message || e); }
+  }
   const out = rows.map((r) => { const cost = num(r.total_cost), profit = num(r.net_profit); return { country: r.country, cost, revenue: num(r.total_revenue), profit, roi: cost > 0 ? profit / cost : 0 }; })
     .filter((c) => c.country && c.roi >= minRoi)
     .sort((a, b) => b.roi - a.roi);
