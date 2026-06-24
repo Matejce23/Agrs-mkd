@@ -6,6 +6,8 @@ import { getExpansionCampaigns, expansionBreakdown, expansionRun, getActiveJob }
 const pct = (r) => `${(Number(r) * 100).toFixed(0)}%`;
 const money = (n) => `$${(Number(n) || 0).toFixed(2)}`;
 const SINGLE_SET = ['US', 'CA', 'AU', 'GB', 'NZ', 'IE'];   // countries that also get a one-per-country launch
+const flag = (cc) => { const s = String(cc || '').toUpperCase(); return /^[A-Z]{2}$/.test(s) ? s.replace(/./g, (ch) => String.fromCodePoint(127397 + ch.charCodeAt(0))) : '🌐'; };
+const roiBadge = (roi) => ({ display: 'inline-block', minWidth: 52, textAlign: 'center', padding: '2px 8px', borderRadius: 999, fontWeight: 700, fontSize: 11.5, color: roi >= 0 ? '#16a34a' : '#dc2626', background: roi >= 0 ? 'rgba(22,163,74,0.12)' : 'rgba(220,38,38,0.12)' });
 
 const blankExp = () => ({ open: false, duplicates: '', ddfb: false, ddig: false, multi: [], single: [] });
 const countExp = (e) => (Math.max(0, Number(e.duplicates) || 0)) + (e.ddfb ? 1 : 0) + (e.ddig ? 1 : 0) + (e.multi.length ? 1 : 0) + e.single.length;
@@ -144,23 +146,31 @@ export default function ExpansionView() {
                         </div>
 
                         {/* Country expansion */}
-                        <div style={{ flex: 1, minWidth: 360 }}>
-                          <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Country expansion <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>· ROI ≥ 1% · ✓ = one combined campaign · single = one campaign per country (US/CA/AU/GB/NZ/IE)</span></div>
+                        <div style={{ flex: 1, minWidth: 420 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 2 }}>🌍 Country expansion</div>
+                          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>ROI ≥ 1% · check a country to add it to one combined campaign · <b>Single</b> fires one campaign per country (US/CA/AU/GB/NZ/IE)</div>
                           {bd == null ? <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{busy === 'bd:' + c.fbId ? 'Loading breakdown…' : '—'}</span>
                             : bd.length === 0 ? <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No countries with ROI ≥ 1%.</span>
-                              : <table style={{ borderCollapse: 'collapse', fontSize: 12 }}>
-                                <thead><tr>{['', 'Country', 'Cost', 'Rev', 'Profit', 'ROI', 'Single'].map((h) => <th key={h} style={{ textAlign: 'left', padding: '2px 14px 4px 0', color: 'var(--text-muted)', fontWeight: 600 }}>{h}</th>)}</tr></thead>
-                                <tbody>{bd.map((x) => (
-                                  <tr key={x.country}>
-                                    <td style={{ padding: '2px 14px 2px 0' }}><input type="checkbox" checked={e.multi.includes(x.country)} onChange={() => setExpFor(c.fbId, { multi: toggle(e.multi, x.country) })} /></td>
-                                    <td style={{ padding: '2px 14px 2px 0', fontWeight: 600 }}>{x.country}</td>
-                                    <td style={{ padding: '2px 14px 2px 0' }}>{money(x.cost)}</td>
-                                    <td style={{ padding: '2px 14px 2px 0' }}>{money(x.revenue)}</td>
-                                    <td style={{ padding: '2px 14px 2px 0', color: x.profit >= 0 ? 'var(--success, #16a34a)' : 'var(--danger)' }}>{money(x.profit)}</td>
-                                    <td style={{ padding: '2px 14px 2px 0', fontWeight: 700, color: x.roi >= 0 ? 'var(--success, #16a34a)' : 'var(--danger)' }}>{pct(x.roi)}</td>
-                                    <td style={{ padding: '2px 14px 2px 0' }}>{SINGLE_SET.includes(x.country) ? <input type="checkbox" checked={e.single.includes(x.country)} onChange={() => setExpFor(c.fbId, { single: toggle(e.single, x.country) })} /> : <span style={{ color: 'var(--text-muted)' }}>—</span>}</td>
-                                  </tr>))}</tbody>
-                              </table>}
+                              : <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', background: 'var(--bg)' }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: '34px 1.4fr 1fr 1fr 1fr 72px 64px', gap: 0, fontSize: 10.5, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: 'var(--text-muted)', padding: '7px 10px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>
+                                  <span></span><span>Country</span><span style={{ textAlign: 'right' }}>Cost</span><span style={{ textAlign: 'right' }}>Rev</span><span style={{ textAlign: 'right' }}>Profit</span><span style={{ textAlign: 'right' }}>ROI</span><span style={{ textAlign: 'center' }}>Single</span>
+                                </div>
+                                {bd.map((x, i) => {
+                                  const sel = e.multi.includes(x.country);
+                                  return (
+                                    <div key={x.country} style={{ display: 'grid', gridTemplateColumns: '34px 1.4fr 1fr 1fr 1fr 72px 64px', alignItems: 'center', padding: '7px 10px', fontSize: 12.5, borderBottom: i < bd.length - 1 ? '1px solid var(--border)' : 'none', background: sel ? 'var(--surface-2)' : 'transparent', cursor: 'pointer' }}
+                                      onClick={() => setExpFor(c.fbId, { multi: toggle(e.multi, x.country) })}>
+                                      <input type="checkbox" checked={sel} readOnly style={{ pointerEvents: 'none' }} />
+                                      <span style={{ fontWeight: 600 }}><span style={{ marginRight: 6 }}>{flag(x.country)}</span>{x.country}</span>
+                                      <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{money(x.cost)}</span>
+                                      <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{money(x.revenue)}</span>
+                                      <span style={{ textAlign: 'right', fontWeight: 600, color: x.profit >= 0 ? '#16a34a' : '#dc2626' }}>{money(x.profit)}</span>
+                                      <span style={{ textAlign: 'right' }}><span style={roiBadge(x.roi)}>{pct(x.roi)}</span></span>
+                                      <span style={{ textAlign: 'center' }} onClick={(ev) => ev.stopPropagation()}>{SINGLE_SET.includes(x.country) ? <input type="checkbox" checked={e.single.includes(x.country)} onChange={() => setExpFor(c.fbId, { single: toggle(e.single, x.country) })} /> : <span style={{ color: 'var(--text-muted)' }}>—</span>}</span>
+                                    </div>
+                                  );
+                                })}
+                              </div>}
                         </div>
 
                         {/* Launch */}
