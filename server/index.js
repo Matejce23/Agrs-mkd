@@ -846,7 +846,19 @@ app.post('/api/expansion/run', requireAuth, expansionGate, async (req, res) => {
     let tpl;
     try { tpl = await client.getCloneTemplate(fbId); }
     catch (e) { EXP_LOG('clone-template FAILED:', e?.message); return res.status(502).json({ error: 'Could not load campaign template: ' + e.message }); }
-    const tasks = buildExpansionTasks({ ...tpl, fb_campaign_name: b.name || tpl.fb_campaign_name }, selections);
+    // AI-regeneration expansions (creative/article/language/keyword-ai/angle) use one of the buyer's own
+    // presets (so they inherit the correct budget/bid/pixel/placements). Match it by the campaign's feed +
+    // its special category (from the clone) + the chosen bid strategy (Troas100 / LC) — same as AI launch.
+    const sc = String(Array.isArray(tpl.specialCategory) ? tpl.specialCategory[0] : (tpl.specialCategory || '')).toUpperCase();
+    const aiCat = sc.includes('EMPLOY') ? 'employment' : sc.includes('HOUS') ? 'housing' : (sc.includes('CREDIT') || sc.includes('FINANC')) ? 'credit' : 'none';
+    const aiStrategy = (selections.bid?.strategy === 'target_roas') ? 'troas' : 'lc';
+    let aiPresetId = null;
+    try {
+      const presets = await client.listPresets(getUserByUsername(username)?.skalioUserId, 'ai');
+      aiPresetId = matchPreset(presets, tpl.feed, aiCat, aiStrategy)?.id || null;
+    } catch (e) { EXP_LOG('AI preset lookup failed:', e?.message); }
+    EXP_LOG(`AI preset: feed=${tpl.feed} cat=${aiCat} strat=${aiStrategy} → ${aiPresetId || 'NONE (falls back to manual config)'}`);
+    const tasks = buildExpansionTasks({ ...tpl, fb_campaign_name: b.name || tpl.fb_campaign_name }, selections, aiPresetId);
     EXP_LOG('built tasks=', tasks.length, 'kinds=', JSON.stringify(tasks.map((t) => t.kind)));
     if (!tasks.length) return res.status(400).json({ error: 'No expansions selected.' });
     const ctx = { opts: { buyer: getUserByUsername(username)?.buyerCode }, feeds: ['_'], languages: ['_'], language: '_' };

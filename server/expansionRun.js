@@ -83,26 +83,33 @@ const origImages = (tpl) => (Array.isArray(tpl.creatives) ? tpl.creatives.map((x
 // Build an ai-campaigns body (no-preset) from the clone-template's structural config + AI mode overrides.
 // The structural fields (account/budget/bid/placements/pixel/page/targeting) come straight from the clone;
 // the AI flow (article/keywords/texts/creative) is set per expansion type.
-const aiBody = (tpl, ai, suf) => ({
-  platform: 'Facebook', mediaBuyer: tpl.mediaBuyer, feed: tpl.feed, vertical: tpl.vertical,
-  language: ai.language || tpl.language,
-  mainKeyword: ai.mainKeyword !== undefined ? ai.mainKeyword : tpl.mainKeyword,
-  country: tpl.country, domain: cleanDomain(tpl.domain), notes: withSuffix(tpl.notes, suf), campaignsAmount: 1,
-  feedSetupConfig: feedSetupFor(tpl),   // per-feed domain + adsCategory + style (ai-campaigns requires this)
-  article: ai.article || { mode: 'ai' },
-  keywords: ai.keywords || { mode: 'ai', provider: 'openai' },
-  texts: ai.texts || { mode: 'ai', amount: 1, template: 'RSOC Template 5' },   // always RSOC Template 5 (not the default T1)
-  // Default = reuse the ORIGINAL image as-is (manual). Only Creative/Angle pass an AI creative.
-  creative: ai.creative !== undefined ? ai.creative : manualCreative(tpl),
-  // config (no preset) — all carried from the clone:
-  accountId: tpl.accountId, dailyBudget: tpl.dailyBudget, bidStrategy: tpl.bidStrategy,
-  targetRoas: tpl.targetRoas, bidAmount: tpl.bidAmount, optimization: tpl.optimization,
-  pixelId: tpl.pixelId, pixelEvent: tpl.pixelEvent, page: tpl.page, format: tpl.format,
-  placements: tpl.placements, platforms: tpl.platforms, device: tpl.device, os: tpl.os,
-  minAge: tpl.minAge, maxAge: tpl.maxAge, gender: tpl.gender,
-  adsCategory: tpl.adsCategory, articleStyle: tpl.articleStyle, specialCategory: tpl.specialCategory,
-  startTime: tpl.startTime || 'now',
-});
+const aiBody = (tpl, ai, suf, presetId) => {
+  const base = {
+    platform: 'Facebook', mediaBuyer: tpl.mediaBuyer, feed: tpl.feed, vertical: tpl.vertical,
+    language: ai.language || tpl.language,
+    mainKeyword: ai.mainKeyword !== undefined ? ai.mainKeyword : tpl.mainKeyword,
+    country: tpl.country, domain: cleanDomain(tpl.domain), notes: withSuffix(tpl.notes, suf), campaignsAmount: 1,
+    feedSetupConfig: feedSetupFor(tpl),   // per-feed domain + style
+    article: ai.article || { mode: 'ai' },
+    keywords: ai.keywords || { mode: 'ai', provider: 'openai' },
+    texts: ai.texts || { mode: 'ai', amount: 1, template: 'RSOC Template 5' },   // always RSOC Template 5
+    creative: ai.creative !== undefined ? ai.creative : manualCreative(tpl),
+  };
+  // WITH a matched preset (preferred): SHORT body — the preset supplies budget/bid/pixel/placements/
+  // specialCategory/schedule, so no stale-pixel or manual-budget issues.
+  if (presetId) return { ...base, presetId };
+  // No preset matched → fall back to the full manual config (pixel forced per feed in sanitizeClone).
+  return {
+    ...base,
+    accountId: tpl.accountId, dailyBudget: tpl.dailyBudget, bidStrategy: tpl.bidStrategy,
+    targetRoas: tpl.targetRoas, bidAmount: tpl.bidAmount, optimization: tpl.optimization,
+    pixelId: tpl.pixelId, pixelEvent: tpl.pixelEvent, page: tpl.page, format: tpl.format,
+    placements: tpl.placements, platforms: tpl.platforms, device: tpl.device, os: tpl.os,
+    minAge: tpl.minAge, maxAge: tpl.maxAge, gender: tpl.gender,
+    adsCategory: tpl.adsCategory, articleStyle: tpl.articleStyle, specialCategory: tpl.specialCategory,
+    startTime: tpl.startTime || 'now',
+  };
+};
 
 /**
  * Turn a source campaign's clone-template + the user's selections into a flat list of queue tasks.
@@ -112,7 +119,7 @@ const aiBody = (tpl, ai, suf) => ({
  *   country: { multi: ['US','CA'], single: ['US','GB'] },  // one campaign for multi[]; one each for single[]
  * }
  */
-export function buildExpansionTasks(tplRaw, selections = {}) {
+export function buildExpansionTasks(tplRaw, selections = {}, aiPresetId = null) {
   const tpl = applyBidBudget(sanitizeClone(tplRaw), selections);
   const tasks = [];
   const name = tpl?.fb_campaign_name || tpl?.notes || 'campaign';
@@ -143,7 +150,7 @@ export function buildExpansionTasks(tplRaw, selections = {}) {
     tasks.push(task('ai-campaigns', aiBody(tpl, {
       article: tpl.agrsaid ? { mode: 'manual', id: tpl.agrsaid } : { mode: 'ai' },
       keywords: { mode: 'ai', provider: prov },
-    }, `kwai-${p}`), 'keyword-ai', `${name} kwai-${p}`));
+    }, `kwai-${p}`, aiPresetId), 'keyword-ai', `${name} kwai-${p}`));
   }
 
   // Creative Expansion — ai-campaigns, regenerate creatives per banner text over the chosen reference images
@@ -155,13 +162,13 @@ export function buildExpansionTasks(tplRaw, selections = {}) {
       tasks.push(task('ai-campaigns', aiBody(tpl, {
         article: tpl.agrsaid ? { mode: 'manual', id: tpl.agrsaid } : { mode: 'ai' },   // KEEP the original article — only the creative changes
         creative: aiRefCreative(refs, banner, selections.introText),
-      }, 'cr-exp'), 'creative', `${name} cr-exp "${banner.slice(0, 24)}"`));
+      }, 'cr-exp', aiPresetId), 'creative', `${name} cr-exp "${banner.slice(0, 24)}"`));
     }
   }
 
   // Article Expansion — ai-campaigns, new MAIN keyword → new AI article; keep the creative.
   for (const kw of (Array.isArray(selections.articles) ? selections.articles : []).map((s) => String(s).trim()).filter(Boolean)) {
-    tasks.push(task('ai-campaigns', aiBody(tpl, { mainKeyword: kw, article: { mode: 'ai' } }, 'art-exp'), 'article', `${name} art-exp "${kw.slice(0, 24)}"`));
+    tasks.push(task('ai-campaigns', aiBody(tpl, { mainKeyword: kw, article: { mode: 'ai' } }, 'art-exp', aiPresetId), 'article', `${name} art-exp "${kw.slice(0, 24)}"`));
   }
 
   // Language Expansion — ai-campaigns, same keyword + reference images, full-AI in each selected language.
@@ -171,7 +178,7 @@ export function buildExpansionTasks(tplRaw, selections = {}) {
     const code = (label.includes(' - ') ? label.split(' - ')[1] : label).toUpperCase();
     tasks.push(task('ai-campaigns', aiBody(tpl, {
       language: label, article: { mode: 'ai' },   // creative defaults to manual = original image kept
-    }, 'lang-exp'), 'language', `${name} lang-exp [${code}]`));
+    }, 'lang-exp', aiPresetId), 'language', `${name} lang-exp [${code}]`));
   }
 
   // Article + Creative Angle — FULL AI launch per (keyword, banner) pair off the ORIGINAL reference image:
@@ -184,7 +191,7 @@ export function buildExpansionTasks(tplRaw, selections = {}) {
       article: { mode: 'ai' },
       keywords: { mode: 'ai', provider: 'openai' },
       creative: aiRefCreative(origImages(tpl), banner || kw, selections.introText),
-    }, 'angle-exp'), 'angle', `${name} angle "${kw.slice(0, 20)}"`));
+    }, 'angle-exp', aiPresetId), 'angle', `${name} angle "${kw.slice(0, 20)}"`));
   }
 
   return tasks;
@@ -208,6 +215,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function runExpansionTask(client, item) {
   try {
+    EXP_LOG(`SEND kind=${item.kind} endpoint=${item.endpoint} feed=${item.body?.feed} pixelId=${item.body?.pixelId}`);
     if (item.endpoint === 'ai-campaigns') EXP_LOG(`ai-campaigns body kind=${item.kind}: ${JSON.stringify(item.body).slice(0, 600)}`);
     const r = item.endpoint === 'ai-campaigns'
       ? await client.createPublicAICampaign(item.body)
