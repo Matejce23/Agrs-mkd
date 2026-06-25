@@ -10,7 +10,7 @@
 // runExpansionTask via the queue's runner.
 
 import { EXP_LOG } from './expansion.js';
-import { buildFeedSetup } from './launchConfig.js';
+import { buildFeedSetup, CUSTOM_PIXEL_BY_FEED } from './launchConfig.js';
 import { buildPublicCreative } from './aiLaunchV1.js';
 
 // clone-template returns the domain markdown-wrapped (e.g. "[www.x.com](https://www.x.com)"); ai-campaigns
@@ -35,6 +35,9 @@ const sanitizeClone = (tpl) => {
   if (t.feed === 'tarzo' && (!t.vertical || String(t.vertical).toLowerCase() === 'general')) {
     t.vertical = t.mainKeyword || (Array.isArray(t.keywords) ? t.keywords.find(Boolean) : '') || t.vertical;
   }
+  // clone-template sometimes returns a stale/UUID pixel (the old deprecated feed pixel), which FB rejects
+  // at ad-set creation. Force the current per-feed RSOC pixel (MM / PRD / Tarzo).
+  if (CUSTOM_PIXEL_BY_FEED[t.feed]) t.pixelId = CUSTOM_PIXEL_BY_FEED[t.feed];
   return t;
 };
 
