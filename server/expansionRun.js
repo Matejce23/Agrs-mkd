@@ -41,9 +41,9 @@ const sanitizeClone = (tpl) => {
 // Reuse the ORIGINAL image(s) verbatim on ai-campaigns (no AI regeneration): mode:manual + files[].
 const manualCreative = (tpl) => ({ mode: 'manual', files: origImages(tpl).map((u) => ({ URL: u })) });
 // Proper AI reference-creative (regenerate the image with this banner over the given reference images).
-const aiRefCreative = (images, banner) => buildPublicCreative(
+const aiRefCreative = (images, banner, introText) => buildPublicCreative(
   { images: (images || []).map((u) => ({ URL: u })), bannerHeadline: banner || '' },
-  { creativeMode: 'ai', creativePreset: 'general', textSource: 'keyword' },
+  { creativeMode: 'ai', creativePreset: 'general', textSource: 'keyword', introText: introText || '' },
 );
 
 // Apply the user-chosen daily budget + bid strategy to EVERY expansion campaign (so nothing inherits the
@@ -150,7 +150,8 @@ export function buildExpansionTasks(tplRaw, selections = {}) {
     const refs = (cr.source === 'reference' && Array.isArray(cr.refUrls) && cr.refUrls.length) ? cr.refUrls : origImages(tpl);
     for (const banner of cr.banners.map((s) => String(s).trim()).filter(Boolean)) {
       tasks.push(task('ai-campaigns', aiBody(tpl, {
-        creative: aiRefCreative(refs, banner),
+        article: tpl.agrsaid ? { mode: 'manual', id: tpl.agrsaid } : { mode: 'ai' },   // KEEP the original article — only the creative changes
+        creative: aiRefCreative(refs, banner, selections.introText),
       }, 'cr-exp'), 'creative', `${name} cr-exp "${banner.slice(0, 24)}"`));
     }
   }
@@ -179,7 +180,7 @@ export function buildExpansionTasks(tplRaw, selections = {}) {
       mainKeyword: kw,
       article: { mode: 'ai' },
       keywords: { mode: 'ai', provider: 'openai' },
-      creative: aiRefCreative(origImages(tpl), banner || kw),
+      creative: aiRefCreative(origImages(tpl), banner || kw, selections.introText),
     }, 'angle-exp'), 'angle', `${name} angle "${kw.slice(0, 20)}"`));
   }
 

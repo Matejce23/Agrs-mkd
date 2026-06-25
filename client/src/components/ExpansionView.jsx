@@ -10,7 +10,7 @@ const flag = (cc) => { const s = String(cc || '').toUpperCase(); return /^[A-Z]{
 const roiBadge = (roi) => ({ display: 'inline-block', minWidth: 52, textAlign: 'center', padding: '2px 8px', borderRadius: 999, fontWeight: 700, fontSize: 11.5, color: roi >= 0 ? '#16a34a' : '#dc2626', background: roi >= 0 ? 'rgba(22,163,74,0.12)' : 'rgba(220,38,38,0.12)' });
 
 const blankExp = () => ({ open: false, duplicates: '', ddfb: false, ddig: false, multi: [], single: [], bidStrategy: 'lowest', roas: '70', budget: '1',
-  keywordAi: [], keywordSets: [], kwDraft: '', articles: '', languages: [], creSource: 'original', creBanners: '', creRefs: '', angles: [] });
+  keywordAi: [], keywordSets: [], kwDraft: '', articles: '', languages: [], creSource: 'original', creBanners: '', creRefs: '', angles: [], introText: 'Guide To' });
 const lines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
 const countExp = (e) => (Math.max(0, Number(e.duplicates) || 0)) + (e.ddfb ? 1 : 0) + (e.ddig ? 1 : 0) + (e.multi.length ? 1 : 0) + e.single.length
   + e.keywordAi.length + e.keywordSets.length + lines(e.articles).length + e.languages.length + lines(e.creBanners).length
@@ -92,6 +92,7 @@ export default function ExpansionView() {
         languages: e.languages,
         creative: { source: e.creSource, banners: lines(e.creBanners), refUrls: lines(e.creRefs) },
         angles: (e.angles || []).filter((a) => String(a.keyword || '').trim()),
+        introText: (e.introText || '').trim(),
       } });
       setNote(`Queued ${r.total} expansion campaign(s) for "${c.name.slice(0, 40)}…" on the shared launch queue.`);
       setExpFor(c.fbId, blankExp());
@@ -301,13 +302,18 @@ export default function ExpansionView() {
                               </div>
                             </div>
                             <div style={{ minWidth: 250, flex: 1 }}>
-                              <div style={lbl2}>Creative — banner texts (1 per line)</div>
+                              <div style={lbl2}>Creative — banner texts <span style={{ fontWeight: 400 }}>(keeps the original article; only the creative changes)</span></div>
                               <div style={{ display: 'flex', gap: 12, marginBottom: 5, fontSize: 12 }}>
                                 <label style={{ cursor: 'pointer' }}><input type="radio" checked={e.creSource === 'original'} onChange={() => setExpFor(c.fbId, { creSource: 'original' })} /> Original images</label>
                                 <label style={{ cursor: 'pointer' }}><input type="radio" checked={e.creSource === 'reference'} onChange={() => setExpFor(c.fbId, { creSource: 'reference' })} /> Reference URLs</label>
                               </div>
                               <textarea value={e.creBanners} onChange={(ev) => setExpFor(c.fbId, { creBanners: ev.target.value })} rows={2} style={ta} placeholder={'Banner text one\nBanner text two'} />
                               {e.creSource === 'reference' && <textarea value={e.creRefs} onChange={(ev) => setExpFor(c.fbId, { creRefs: ev.target.value })} rows={2} style={{ ...ta, marginTop: 5 }} placeholder={'https://image1.jpg\nhttps://image2.jpg'} />}
+                            </div>
+                            <div style={{ minWidth: 150 }}>
+                              <div style={lbl2}>Intro text <span style={{ fontWeight: 400 }}>(creative + angle)</span></div>
+                              <input value={e.introText} onChange={(ev) => setExpFor(c.fbId, { introText: ev.target.value })} style={{ ...inp1, width: '100%', boxSizing: 'border-box' }} placeholder="Guide To" />
+                              <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 4 }}>Leave blank for no intro.</div>
                             </div>
                           </div>
 
