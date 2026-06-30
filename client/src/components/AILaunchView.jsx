@@ -105,7 +105,7 @@ const GROUP_BOX = { flex: '1 1 300px', minWidth: 0 };
 const CAT = { none: ['No special', 'var(--surface-2)', 'var(--text-muted)'], credit: ['Credit', 'var(--accent-soft)', 'var(--accent)'], employment: ['Employment', 'var(--warning-soft)', 'var(--warning)'], housing: ['Housing', 'var(--success-soft)', 'var(--success)'] };
 
 export default function AILaunchView({ user } = {}) {
-  // CSV "full" format (pills/lang/geo per row) is restricted to these power users.
+  // CSV extended formats (lang/geo and pills/lang/geo per row) are restricted to these power users.
   const canCsvFormat = ['mat', 'tale'].includes((user?.username || '').toLowerCase());
   const [opts, setOpts] = useState({ feedProviders: [], languages: [], feeds: [] });
   const [presets, setPresets] = useState([]);

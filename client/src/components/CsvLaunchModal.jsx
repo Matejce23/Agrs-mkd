@@ -11,18 +11,21 @@ const inp = { background: 'var(--bg)', border: '1px solid var(--border)', border
 export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', busy, canFormat = false, onClose, onLaunch }) {
   const [mode, setMode] = useState('fresh');           // fresh | existing
   const [feed, setFeed] = useState('mine');
-  const [format, setFormat] = useState('basic');       // basic = keyword;headline | full = +pills;lang;geo (mat/tale, fresh)
+  const [format, setFormat] = useState('basic');       // basic = keyword;headline | langgeo = +lang;geo | full = +pills;lang;geo
   const [fileName, setFileName] = useState('');
   const [rawText, setRawText] = useState('');          // raw file text — rows re-parse when the format toggles
   const [prep, setPrep] = useState(null);              // { items, total, loaded, notFound }
+  const [limit, setLimit] = useState('');              // optional "launch only first N" (blank = all)
   const [phase, setPhase] = useState('');              // '' | 'preparing'
   const [err, setErr] = useState('');
 
-  // "full" format is only available to mat/tale on fresh launches.
-  const fullFmt = canFormat && mode === 'fresh' && format === 'full';
+  // Extended formats apply on fresh launches only.
+  const fullFmt = canFormat && mode === 'fresh' && format === 'full';      // keyword;headline;pills;lang;geo
+  const geoFmt = canFormat && mode === 'fresh' && format === 'langgeo';    // keyword;headline;lang;geo
+  const perRowFmt = fullFmt || geoFmt;
 
   // Parse the raw file text into rows for the current format. basic = keyword;headline (headline may
-  // contain ';'). full = keyword;headline;pills;lang;geo (5 semicolon fields).
+  // contain ';'). langgeo = keyword;headline;lang;geo (4 fields). full = keyword;headline;pills;lang;geo (5 fields).
   const rows = useMemo(() => {
     if (!rawText) return null;
     const out = String(rawText).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
@@ -30,12 +33,16 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
         const [keyword = '', headline = '', pills = '', lang = '', geo = ''] = l.split(';').map((s) => s.trim());
         return keyword ? { keyword, headline, pills, lang, geo } : null;
       }
+      if (geoFmt) {
+        const [keyword = '', headline = '', lang = '', geo = ''] = l.split(';').map((s) => s.trim());
+        return keyword ? { keyword, headline, lang, geo } : null;
+      }
       const i = l.indexOf(';');
       if (i < 0) return null;
       return { keyword: l.slice(0, i).trim(), headline: l.slice(i + 1).trim() };
     }).filter((r) => r && r.keyword);
     return out.length ? out : null;
-  }, [rawText, fullFmt]);
+  }, [rawText, fullFmt, geoFmt]);
 
   function parseFile(file) {
     setErr(''); setPrep(null); setFileName(file?.name || '');
@@ -50,18 +57,22 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
     setPhase('preparing'); setErr('');
     try {
       const r = await csvPrepare({ mode, feed: mode === 'existing' ? feed : undefined, language, rows });
-      setPrep(r);
+      setPrep(r); setLimit('');
     } catch (e) { setErr(e.message); } finally { setPhase(''); }
   }
 
   const feedsCount = mode === 'existing' ? 1 : Math.max(1, feeds.length);
-  // Full format launches each row in its own single language, so no language multiplier there.
-  const langMult = fullFmt ? 1 : Math.max(1, langCount);
-  const campaigns = prep ? prep.loaded * feedsCount * langMult : 0;
-  const canLaunch = prep && prep.loaded > 0 && !busy && phase !== 'preparing';
+  // Per-row formats (full / langgeo) launch each row in its own single language, so no language multiplier.
+  const langMult = perRowFmt ? 1 : Math.max(1, langCount);
+  // Optional cap: launch only the first N prepared rows (blank/0 = all).
+  const cap = Math.max(0, Math.floor(Number(limit) || 0));
+  const effLoaded = prep ? (cap > 0 ? Math.min(cap, prep.loaded) : prep.loaded) : 0;
+  const launchItems = prep ? (cap > 0 ? (prep.items || []).slice(0, cap) : prep.items) : [];
+  const campaigns = effLoaded * feedsCount * langMult;
+  const canLaunch = prep && effLoaded > 0 && !busy && phase !== 'preparing';
 
   const formatHint = mode === 'fresh'
-    ? (fullFmt ? 'main-keyword;headline;pills;lang;geo' : 'main-keyword;headline')
+    ? (fullFmt ? 'main-keyword;headline;pills;lang;geo' : geoFmt ? 'main-keyword;headline;lang;geo' : 'main-keyword;headline')
     : 'article-keyword;headline';
 
   return (
@@ -83,6 +94,11 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
           <div style={{ marginTop: 3 }}>
             <b>Existing Articles</b> — <code>article-keyword;headline</code> where article-keyword is the exact, unique keyword of an article that already exists in the chosen feed. Launches in that feed only.
           </div>
+          {geoFmt && (
+            <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+              <b>Lang + Geo format</b> — <code>main-keyword;headline;lang;geo</code>. <code>lang</code> = that row's language (e.g. <code>EN</code>). <code>geo</code> = country codes for one campaign (e.g. <code>us,ca,au</code>). Blank field falls back to the launch screen.
+            </div>
+          )}
           {fullFmt && (
             <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
               <b>Full format</b> — <code>main-keyword;headline;pills;lang;geo</code>. Pills are pipe-separated (<code>Light|Cushioned|Wide</code>) and fill the chosen prompt. <code>lang</code> = that row's language (e.g. <code>EN</code>). <code>geo</code> = country codes for one campaign (e.g. <code>us,ca,au</code>). Blank field falls back to the launch screen.
@@ -102,6 +118,7 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-muted)' }}>Format
               <select style={inp} value={format} onChange={(e) => { setFormat(e.target.value); setPrep(null); }}>
                 <option value="basic">main keyword;headline</option>
+                <option value="langgeo">main keyword;headline;lang;geo</option>
                 <option value="full">main keyword;headline;pills;lang;geo</option>
               </select>
             </label>
@@ -127,7 +144,12 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
             {mode === 'existing'
               ? <div>Articles loaded: <b style={{ color: prep.loaded === prep.total ? 'var(--success, #16a34a)' : 'var(--text)' }}>{prep.loaded}/{prep.total}</b>{prep.notFound?.length ? <span style={{ color: 'var(--danger)' }}> · {prep.notFound.length} not found</span> : ' · all found ✓'}</div>
               : <div>{prep.total} keyword{prep.total === 1 ? '' : 's'} ready.</div>}
-            <div style={{ marginTop: 6, fontWeight: 600 }}>{campaigns} campaign{campaigns === 1 ? '' : 's'} will launch{feedsCount > 1 || langCount > 1 ? ` (${prep.loaded} × ${feedsCount} feed${feedsCount === 1 ? '' : 's'}${langCount > 1 ? ` × ${langCount} lang` : ''})` : ''}.</div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, fontSize: 12.5, color: 'var(--text-muted)' }}>
+              Launch only first
+              <input type="number" min="1" max={prep.loaded} value={limit} placeholder={`all ${prep.loaded}`} onChange={(e) => setLimit(e.target.value)} style={{ ...inp, width: 90, padding: '5px 8px' }} />
+              of {prep.loaded} {mode === 'existing' ? 'article' : 'keyword'}{prep.loaded === 1 ? '' : 's'} <span style={{ opacity: 0.7 }}>(blank = all)</span>
+            </label>
+            <div style={{ marginTop: 6, fontWeight: 600 }}>{campaigns} campaign{campaigns === 1 ? '' : 's'} will launch{feedsCount > 1 || langMult > 1 ? ` (${effLoaded} × ${feedsCount} feed${feedsCount === 1 ? '' : 's'}${langMult > 1 ? ` × ${langMult} lang` : ''})` : ''}.</div>
             {mode === 'existing' && prep.notFound?.length > 0 && (
               <details style={{ marginTop: 8 }}>
                 <summary style={{ cursor: 'pointer', color: 'var(--danger)', fontSize: 12 }}>{prep.notFound.length} not found (won't launch)</summary>
@@ -139,7 +161,7 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
           <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={!canLaunch} onClick={() => onLaunch(prep.items, { mode, feed })}>
+          <button className="btn primary" disabled={!canLaunch} onClick={() => onLaunch(launchItems, { mode, feed })}>
             {busy === 'launch' ? 'Starting…' : `Launch ${campaigns || ''}`.trim()}
           </button>
         </div>
