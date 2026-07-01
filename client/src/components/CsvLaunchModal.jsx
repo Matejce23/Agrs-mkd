@@ -15,7 +15,8 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
   const [fileName, setFileName] = useState('');
   const [rawText, setRawText] = useState('');          // raw file text — rows re-parse when the format toggles
   const [prep, setPrep] = useState(null);              // { items, total, loaded, notFound }
-  const [limit, setLimit] = useState('');              // optional "launch only first N" (blank = all)
+  const [skip, setSkip] = useState('');                // mat/tale: skip first N prepared rows (blank = 0)
+  const [take, setTake] = useState('');                // mat/tale: then launch M rows (blank = all remaining)
   const [phase, setPhase] = useState('');              // '' | 'preparing'
   const [err, setErr] = useState('');
 
@@ -57,17 +58,19 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
     setPhase('preparing'); setErr('');
     try {
       const r = await csvPrepare({ mode, feed: mode === 'existing' ? feed : undefined, language, rows });
-      setPrep(r); setLimit('');
+      setPrep(r); setSkip(''); setTake('');
     } catch (e) { setErr(e.message); } finally { setPhase(''); }
   }
 
   const feedsCount = mode === 'existing' ? 1 : Math.max(1, feeds.length);
   // Per-row formats (full / langgeo) launch each row in its own single language, so no language multiplier.
   const langMult = perRowFmt ? 1 : Math.max(1, langCount);
-  // Optional cap: launch only the first N prepared rows (blank/0 = all).
-  const cap = Math.max(0, Math.floor(Number(limit) || 0));
-  const effLoaded = prep ? (cap > 0 ? Math.min(cap, prep.loaded) : prep.loaded) : 0;
-  const launchItems = prep ? (cap > 0 ? (prep.items || []).slice(0, cap) : prep.items) : [];
+  // mat/tale only: skip the first N prepared rows, then launch M (blank M = all remaining). Lets you page
+  // through a big file across runs — e.g. 0/150, then 150/150, then 300/150. Others launch everything.
+  const skipN = canFormat ? Math.max(0, Math.floor(Number(skip) || 0)) : 0;
+  const takeN = canFormat ? Math.max(0, Math.floor(Number(take) || 0)) : 0;
+  const launchItems = prep ? (prep.items || []).slice(skipN, takeN > 0 ? skipN + takeN : undefined) : [];
+  const effLoaded = launchItems.length;
   const campaigns = effLoaded * feedsCount * langMult;
   const canLaunch = prep && effLoaded > 0 && !busy && phase !== 'preparing';
 
@@ -144,11 +147,20 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
             {mode === 'existing'
               ? <div>Articles loaded: <b style={{ color: prep.loaded === prep.total ? 'var(--success, #16a34a)' : 'var(--text)' }}>{prep.loaded}/{prep.total}</b>{prep.notFound?.length ? <span style={{ color: 'var(--danger)' }}> · {prep.notFound.length} not found</span> : ' · all found ✓'}</div>
               : <div>{prep.total} keyword{prep.total === 1 ? '' : 's'} ready.</div>}
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, fontSize: 12.5, color: 'var(--text-muted)' }}>
-              Launch only first
-              <input type="number" min="1" max={prep.loaded} value={limit} placeholder={`all ${prep.loaded}`} onChange={(e) => setLimit(e.target.value)} style={{ ...inp, width: 90, padding: '5px 8px' }} />
-              of {prep.loaded} {mode === 'existing' ? 'article' : 'keyword'}{prep.loaded === 1 ? '' : 's'} <span style={{ opacity: 0.7 }}>(blank = all)</span>
-            </label>
+            {canFormat && (
+              <div style={{ marginTop: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-muted)', flexWrap: 'wrap' }}>
+                  Skip first
+                  <input type="number" min="0" max={prep.loaded} value={skip} placeholder="0" onChange={(e) => setSkip(e.target.value)} style={{ ...inp, width: 80, padding: '5px 8px' }} />
+                  then launch
+                  <input type="number" min="1" max={prep.loaded} value={take} placeholder={`all ${Math.max(0, prep.loaded - skipN)}`} onChange={(e) => setTake(e.target.value)} style={{ ...inp, width: 90, padding: '5px 8px' }} />
+                  of {prep.loaded} {mode === 'existing' ? 'article' : 'keyword'}{prep.loaded === 1 ? '' : 's'}
+                </div>
+                <div style={{ fontSize: 11.5, opacity: 0.75, marginTop: 3 }}>
+                  Launching rows <b>{skipN + 1}</b>–<b>{skipN + effLoaded}</b>. Page through a big file: 0 / 150, then 150 / 150, then 300 / 150… (leave launch blank for all remaining).
+                </div>
+              </div>
+            )}
             <div style={{ marginTop: 6, fontWeight: 600 }}>{campaigns} campaign{campaigns === 1 ? '' : 's'} will launch{feedsCount > 1 || langMult > 1 ? ` (${effLoaded} × ${feedsCount} feed${feedsCount === 1 ? '' : 's'}${langMult > 1 ? ` × ${langMult} lang` : ''})` : ''}.</div>
             {mode === 'existing' && prep.notFound?.length > 0 && (
               <details style={{ marginTop: 8 }}>
