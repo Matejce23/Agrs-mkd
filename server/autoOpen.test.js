@@ -105,3 +105,43 @@ test('no completed campaigns = empty, no crash', async () => {
   assert.deepEqual(urls, []);
   assert.equal(counts.total, 0);
 });
+
+test('domain swap — a known feed domain is re-hosted onto a DIFFERENT domain in the same feed, path kept', async () => {
+  const { MINE_DOMAINS } = await import('./launchConfig.js');
+  const client = makeClient({
+    logs: [{ facebookCampaignId: '120111' }],
+    perfRows: [{ campaign_id: '120111', rsoc_link: 'https://www.owlsintel.com/some-article?x=1' }],
+  });
+  const { urls, counts } = await gatherWarmUrls(client, 'u_swap', RANGE);
+  assert.equal(urls.length, 1);
+  const swapped = urls[0];
+  assert.equal(counts.swapped, 1);
+  assert.match(swapped, /\/some-article\?x=1$/, 'article path + query preserved');
+  assert.ok(!swapped.startsWith('https://www.owlsintel.com/'), 'launched domain was replaced');
+  const host = swapped.replace(/^https?:\/\//, '').split('/')[0];
+  assert.ok(MINE_DOMAINS.includes(host) && host !== 'www.owlsintel.com', 'alternate is another mine domain');
+});
+
+test('domain swap — unrecognised domain is left unchanged', async () => {
+  const client = makeClient({
+    logs: [{ facebookCampaignId: '120111' }],
+    perfRows: [{ campaign_id: '120111', rsoc_link: 'https://x/dcg/1/a' }],
+  });
+  const { urls, counts } = await gatherWarmUrls(client, 'u_noswap', RANGE);
+  assert.deepEqual(urls, ['https://x/dcg/1/a']);
+  assert.equal(counts.swapped, 0);
+});
+
+test('domain swap — path-carrying tarzo domain (www.atv.com/dcg) matches before a bare host would', async () => {
+  const { TARZO_DOMAINS } = await import('./launchConfig.js');
+  const client = makeClient({
+    logs: [{ facebookCampaignId: '120111' }],
+    perfRows: [{ campaign_id: '120111', rsoc_link: 'https://www.atv.com/dcg/99/boots' }],
+  });
+  const { urls } = await gatherWarmUrls(client, 'u_tarzo', RANGE);
+  const swapped = urls[0];
+  assert.match(swapped, /\/99\/boots$/, 'article path preserved after the /dcg domain prefix');
+  const prefix = swapped.replace(/^https?:\/\//, '');
+  const alt = TARZO_DOMAINS.find((d) => prefix.startsWith(d + '/'));
+  assert.ok(alt && alt !== 'www.atv.com/dcg', 'alternate is a different tarzo /dcg domain');
+});

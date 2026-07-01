@@ -10,8 +10,47 @@
 //      agrsaid -> articleUrl via a date-ranged /articles map, with the manual store as a fallback.
 //
 // This never warms an article that isn't tied to a completed campaign.
+//
+// DOMAIN SWAP (always on): every resolved URL is re-hosted onto a DIFFERENT domain in the SAME feed
+// before it's opened. Re-opening the exact same article on another domain is the buyer's proven way to
+// force Google to generate RSOC monetization on a combo that came back empty — so we deliberately warm
+// the alternate combo, NOT the launched one.
 
 import { getWarmArticles } from './rulesStore.js';
+import { DOMAINS_BY_FEED } from './launchConfig.js';
+
+// Flatten the per-feed landing domains → [{ feed, domain }], LONGEST-first so path-carrying domains
+// (e.g. "www.atv.com/dcg") match before any bare-host domain would.
+const KNOWN_DOMAINS = Object.entries(DOMAINS_BY_FEED)
+  .flatMap(([feed, list]) => (list || []).map((domain) => ({ feed, domain })))
+  .sort((a, b) => b.domain.length - a.domain.length);
+
+const stripScheme = (u) => String(u || '').replace(/^https?:\/\//i, '');
+const schemeOf = (u) => (/^http:\/\//i.test(String(u || '')) ? 'http://' : 'https://');
+
+// Re-host a resolved landing URL onto a random DIFFERENT domain in the SAME feed. Identifies the feed by
+// matching the URL's host(+path prefix) against the known domain lists (so it handles path-based domains
+// and never guesses URL structure). Returns the URL unchanged if the domain isn't recognised or the feed
+// has no alternate. Cached per original URL so a shared article maps to one consistent alternate per run.
+function swapDomain(url, cache, log) {
+  if (cache.has(url)) return cache.get(url);
+  let out = url;
+  const bare = stripScheme(url);
+  const match = KNOWN_DOMAINS.find(({ domain }) => {
+    if (!bare.startsWith(domain)) return false;
+    const next = bare.charAt(domain.length);   // boundary: exact host, or a path/query/hash follows
+    return next === '' || next === '/' || next === '?' || next === '#';
+  });
+  if (match) {
+    const alts = (DOMAINS_BY_FEED[match.feed] || []).filter((d) => d !== match.domain);
+    if (alts.length) {
+      const alt = alts[Math.floor(Math.random() * alts.length)];
+      out = schemeOf(url) + alt + bare.slice(match.domain.length);
+    } else if (log) { log(`swap skip (no alternate in feed=${match.feed}) ${url}`); }
+  } else if (log) { log(`swap skip (unrecognised domain) ${url}`); }
+  cache.set(url, out);
+  return out;
+}
 
 const CLONE_POOL = Math.max(1, Number(process.env.AUTO_OPEN_CLONE_CONCURRENCY) || 2);   // low: clone-template 504s under contention
 const CLONE_TIMEOUT_MS = Number(process.env.AUTO_OPEN_CLONE_TIMEOUT_MS) || 120000;       // give the slow endpoint room to respond
@@ -123,7 +162,7 @@ async function buildArticleMap(client, { from, to }, log) {
 export async function gatherWarmUrls(client, username, { from, to } = {}) {
   const log = (...a) => { if (process.env.AUTO_OPEN_DEBUG !== 'off') console.log('[auto-open]', ...a); };
   const urls = new Set();
-  const counts = { completed: 0, perf: 0, template: 0, unresolved: 0, total: 0 };
+  const counts = { completed: 0, perf: 0, template: 0, unresolved: 0, swapped: 0, total: 0 };
   log(`gather user=${username} from=${from} to=${to}`);
 
   let completed = [];
@@ -165,7 +204,12 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
     });
   }
 
-  counts.total = urls.size;
+  // DOMAIN SWAP — re-host every resolved URL onto a different domain in its feed (warm the alternate combo).
+  const swapCache = new Map();
+  const swapped = new Set();
+  for (const u of urls) { const s = swapDomain(u, swapCache, log); if (s !== u) counts.swapped++; swapped.add(s); }
+
+  counts.total = swapped.size;
   log(`done: ${JSON.stringify(counts)}`);
-  return { urls: [...urls], counts };
+  return { urls: [...swapped], counts };
 }
