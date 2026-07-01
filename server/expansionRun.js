@@ -12,6 +12,7 @@
 import { EXP_LOG } from './expansion.js';
 import { buildFeedSetup, CUSTOM_PIXEL_BY_FEED } from './launchConfig.js';
 import { buildPublicCreative } from './aiLaunchV1.js';
+import { LANG_GEO } from './launchClassify.js';
 
 // clone-template returns the domain markdown-wrapped (e.g. "[www.x.com](https://www.x.com)"); ai-campaigns
 // validation wants the bare host. Extract the link text when present.
@@ -88,7 +89,8 @@ const aiBody = (tpl, ai, suf, presetId) => {
     platform: 'Facebook', mediaBuyer: tpl.mediaBuyer, feed: tpl.feed, vertical: tpl.vertical,
     language: ai.language || tpl.language,
     mainKeyword: ai.mainKeyword !== undefined ? ai.mainKeyword : tpl.mainKeyword,
-    country: tpl.country, domain: cleanDomain(tpl.domain), notes: withSuffix(tpl.notes, suf), campaignsAmount: 1,
+    country: (Array.isArray(ai.country) && ai.country.length) ? ai.country : tpl.country,
+    domain: cleanDomain(tpl.domain), notes: withSuffix(tpl.notes, suf), campaignsAmount: 1,
     feedSetupConfig: feedSetupFor(tpl),   // per-feed domain + style
     article: ai.article || { mode: 'ai' },
     keywords: ai.keywords || { mode: 'ai', provider: 'openai' },
@@ -175,9 +177,18 @@ export function buildExpansionTasks(tplRaw, selections = {}, aiPresetId = null) 
   // Languages arrive as full "Label - code" strings (same as AI launch "also launch in") — use as-is.
   for (const lang of (Array.isArray(selections.languages) ? selections.languages : [])) {
     const label = String(lang).trim(); if (!label) continue;
-    const code = (label.includes(' - ') ? label.split(' - ')[1] : label).toUpperCase();
+    const langCode = (label.includes(' - ') ? label.split(' - ')[1] : label).trim().toLowerCase();
+    const code = langCode.toUpperCase();
+    // Target the language's OWN markets (LANG_GEO), never the source campaign's geo — a Spanish campaign
+    // aimed at US traffic makes no sense. Unknown language → keep the source geo as a safe fallback.
+    const langGeo = LANG_GEO[langCode];
     tasks.push(task('ai-campaigns', aiBody(tpl, {
-      language: label, article: { mode: 'ai' },   // creative defaults to manual = original image kept
+      language: label, article: { mode: 'ai' },
+      ...(Array.isArray(langGeo) && langGeo.length ? { country: langGeo } : {}),
+      // AI-regenerate the creative so the on-image text is localized to the target language (Skalio
+      // localizes the headline from the body's `language` field). An English image on a Spanish
+      // campaign converts poorly, so we never keep the original English creative here.
+      creative: aiRefCreative(origImages(tpl), tpl.mainKeyword, selections.introText),
     }, 'lang-exp', aiPresetId), 'language', `${name} lang-exp [${code}]`));
   }
 
