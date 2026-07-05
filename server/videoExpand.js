@@ -1,0 +1,208 @@
+// Video Expansion render pipeline (v1 = Ken Burns). Shared backbone:
+//   script (Groq gpt-oss, JSON) → TTS voiceover → keyword-matched Pexels stock → Creatomate 9:16 render.
+// The rendered .mp4 is then hosted on Skalio's file-manager by the caller so a campaign creative can
+// reference it. Everything external is env-gated (videoConfig.js) and fails with a clear message.
+//
+// Cost is tiny: gpt-oss script (pennies), TTS (≈free), Pexels (free), Creatomate (pennies/render).
+
+import {
+  JSON2VIDEO_API_KEY, PEXELS_API_KEY,
+  SCRIPT_MODEL, SCRIPT_API_KEY, SCRIPT_URL,
+  TTS_PROVIDER, TTS_MODEL, TTS_VOICE, TTS_API_KEY, TTS_URL,
+  SCENES_PER_VIDEO, videoConfigured, missingVideoConfig,
+} from './videoConfig.js';
+
+const VLOG = (...a) => { if (process.env.VIDEO_DEBUG !== 'off') console.log('[video]', ...a); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Compliance guardrail baked into the SCRIPT prompt (cheaper than post-filtering): the RSOC banned-words
+// policy applies to spoken + on-screen text too. Kept short; the image pipeline has the full list.
+const SCRIPT_SYSTEM = `You write SHORT (~20-30 second, ~55-75 word) voiceover scripts for Facebook/Instagram 9:16 videos that drive RSOC search-arbitrage traffic to an informational article.
+
+STYLE: informational and curiosity-driven, never a hard sell. Hook in the first line, then 2-4 quick "what to know" beats, then a soft CTA to learn more. Sound like a helpful explainer, not an ad.
+
+HARD COMPLIANCE (Facebook + Google AFS): do NOT use or imply any of: free, cash, money, guaranteed, best, top, instant, now, today, near you, approved, funded, buy, sell, deals, cheap, claim, apply, sign up, debt, jobs/job, wages, prices, brand names (Amazon/Apple/Google/etc.), or medical/financial CLAIMS or promises. No urgency, no superlatives, no "you qualify". Keep it neutral and factual.
+
+LANGUAGE: write everything in the requested campaign language.
+
+OUTPUT: reply with ONLY a JSON object:
+{"voiceover":"the full narration as one paragraph","captions":["short on-screen caption 1","caption 2","caption 3","caption 4"],"sceneQueries":["stock footage search 1","search 2","search 3","search 4","search 5","search 6"]}
+- captions: 3-5 punchy lines that mirror the narration beats (each < 8 words).
+- sceneQueries: literal, SAFE, on-topic stock-photo search phrases in ENGLISH (Pexels searches best in English), one per scene, concrete nouns/scenes — no brands, no text-in-image.`;
+
+// 1) SCRIPT — gpt-oss on Groq, JSON mode. Returns { voiceover, captions[], sceneQueries[] }.
+export async function generateScript({ mainKeyword, prompt, language = 'English' } = {}) {
+  if (!SCRIPT_API_KEY) { const e = new Error('script model not configured (GROQ_API_KEY)'); e.status = 400; throw e; }
+  const user = [
+    `Campaign main keyword: ${mainKeyword}`,
+    `Campaign language: ${language}`,
+    prompt ? `Creator brief / angle: ${prompt}` : '',
+    '', 'Return the JSON object only.',
+  ].filter(Boolean).join('\n');
+  const reasoning = /gpt-oss|o1|o3|o4|deepseek-r/i.test(SCRIPT_MODEL);
+  const body = {
+    model: SCRIPT_MODEL, temperature: 0.7, max_tokens: reasoning ? 2048 : 700,
+    messages: [{ role: 'system', content: SCRIPT_SYSTEM }, { role: 'user', content: user }],
+    response_format: { type: 'json_object' },
+  };
+  if (reasoning) body.reasoning_effort = 'low';
+  for (let attempt = 0; attempt <= 2; attempt++) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 30000);
+    try {
+      const res = await fetch(SCRIPT_URL, {
+        method: 'POST', signal: ctrl.signal,
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${SCRIPT_API_KEY}` },
+        body: JSON.stringify(body),
+      });
+      clearTimeout(t);
+      if ((res.status === 429 || res.status >= 500) && attempt < 2) { await sleep(1500 * (attempt + 1)); continue; }
+      if (!res.ok) { const e = new Error(`script ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`); e.status = res.status; throw e; }
+      const data = await res.json();
+      const raw = data.choices?.[0]?.message?.content || '{}';
+      const parsed = JSON.parse(raw);
+      const script = {
+        voiceover: String(parsed.voiceover || '').trim(),
+        captions: (Array.isArray(parsed.captions) ? parsed.captions : []).map((s) => String(s).trim()).filter(Boolean).slice(0, 6),
+        sceneQueries: (Array.isArray(parsed.sceneQueries) ? parsed.sceneQueries : []).map((s) => String(s).trim()).filter(Boolean).slice(0, SCENES_PER_VIDEO),
+      };
+      if (!script.voiceover) { const e = new Error('script model returned no voiceover'); e.status = 502; throw e; }
+      if (!script.sceneQueries.length) script.sceneQueries = [String(mainKeyword || '').trim() || 'lifestyle'];
+      VLOG(`script ok: ${script.voiceover.length} chars, ${script.captions.length} captions, ${script.sceneQueries.length} scenes`);
+      return script;
+    } catch (e) { clearTimeout(t); if (attempt === 2) throw e; await sleep(1500 * (attempt + 1)); }
+  }
+  throw new Error('script unreachable');
+}
+
+// 2) TTS — OpenAI-compatible /audio/speech (works for both Groq playai-tts and OpenAI tts). Returns an mp3 Buffer.
+export async function synthesizeVoiceover(text, { voice } = {}) {
+  if (!TTS_API_KEY) { const e = new Error(`TTS not configured (${TTS_PROVIDER} key)`); e.status = 400; throw e; }
+  const body = { model: TTS_MODEL, voice: voice || TTS_VOICE, input: String(text || '').slice(0, 4000), response_format: 'mp3' };
+  for (let attempt = 0; attempt <= 2; attempt++) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 45000);
+    try {
+      const res = await fetch(TTS_URL, {
+        method: 'POST', signal: ctrl.signal,
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${TTS_API_KEY}` },
+        body: JSON.stringify(body),
+      });
+      clearTimeout(t);
+      if ((res.status === 429 || res.status >= 500) && attempt < 2) { await sleep(2000 * (attempt + 1)); continue; }
+      if (!res.ok) { const e = new Error(`tts ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`); e.status = res.status; throw e; }
+      const buf = Buffer.from(await res.arrayBuffer());
+      VLOG(`tts ok: ${buf.length} bytes (${TTS_PROVIDER}/${TTS_MODEL})`);
+      return buf;
+    } catch (e) { clearTimeout(t); if (attempt === 2) throw e; await sleep(2000 * (attempt + 1)); }
+  }
+  throw new Error('tts unreachable');
+}
+
+// 3) STOCK — Pexels portrait photos, one per scene query. Falls back to the main keyword. Returns image URLs.
+export async function fetchStock(queries, count = SCENES_PER_VIDEO) {
+  if (!PEXELS_API_KEY) { const e = new Error('Pexels not configured (PEXELS_API_KEY)'); e.status = 400; throw e; }
+  const qs = (Array.isArray(queries) && queries.length ? queries : ['lifestyle']).slice(0, count);
+  const urls = [];
+  const seen = new Set();
+  for (const q of qs) {
+    if (urls.length >= count) break;
+    try {
+      const u = `https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}&per_page=3&orientation=portrait`;
+      const res = await fetch(u, { headers: { authorization: PEXELS_API_KEY } });
+      if (!res.ok) { VLOG(`pexels ${res.status} for "${q}"`); continue; }
+      const data = await res.json();
+      for (const p of (data.photos || [])) {
+        const src = p?.src?.large2x || p?.src?.large || p?.src?.original;
+        if (src && !seen.has(src)) { seen.add(src); urls.push(src); break; }
+      }
+    } catch (e) { VLOG(`pexels fail "${q}": ${e.message}`); }
+  }
+  // Top up from the first query if some scenes came back empty, so the template always has enough images.
+  if (urls.length < count && qs[0]) {
+    try {
+      const res = await fetch(`https://api.pexels.com/v1/search?query=${encodeURIComponent(qs[0])}&per_page=${count}&orientation=portrait`, { headers: { authorization: PEXELS_API_KEY } });
+      if (res.ok) { const data = await res.json(); for (const p of (data.photos || [])) { const src = p?.src?.large2x || p?.src?.large; if (src && !seen.has(src)) { seen.add(src); urls.push(src); if (urls.length >= count) break; } } }
+    } catch { /* best effort */ }
+  }
+  VLOG(`stock ok: ${urls.length}/${count} images`);
+  if (!urls.length) { const e = new Error('no stock footage found'); e.status = 502; throw e; }
+  return urls;
+}
+
+// 4) RENDER — JSON2Video. We BUILD the 9:16 Ken Burns movie JSON in code (no dashboard template needed):
+// one scene per stock image with an alternating zoom-in/zoom-out pan, the voiceover as a movie-wide audio
+// track, and an auto-transcribed burned-in subtitles element (synced to the VO). Then poll until done.
+export async function renderJson2Video({ voiceoverUrl, images = [], language = 'English', estSeconds = 24 } = {}) {
+  if (!JSON2VIDEO_API_KEY) { const e = new Error('JSON2Video not configured (JSON2VIDEO_API_KEY)'); e.status = 400; throw e; }
+  if (!images.length) { const e = new Error('no images to render'); e.status = 400; throw e; }
+  const langCode = (String(language).includes(' - ') ? String(language).split(' - ')[1] : 'en').toLowerCase();
+  const perScene = Math.max(2.5, Math.min(6, Number(estSeconds) / images.length || 4));
+
+  const movie = {
+    resolution: 'custom', width: 1080, height: 1920, quality: 'high',
+    scenes: images.map((src, i) => ({
+      duration: perScene,
+      elements: [{ type: 'image', src, duration: perScene, zoom: i % 2 === 0 ? 3 : -3 }],
+    })),
+    elements: [
+      { type: 'audio', src: voiceoverUrl },
+      // Auto-transcribed captions from the voiceover, big and near the top (muted-feed thumb-stop).
+      { type: 'subtitles', language: langCode, settings: {
+        style: 'classic', position: 'top-center', 'font-family': 'Oswald', 'font-size': 64,
+        'word-color': '#FFDD00', 'line-color': '#FFFFFF', 'outline-color': '#000000', 'outline-width': 6,
+        'max-words-per-line': 4,
+      } },
+    ],
+  };
+
+  const start = await fetch('https://api.json2video.com/v2/movies', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': JSON2VIDEO_API_KEY },
+    body: JSON.stringify(movie),
+  });
+  if (!start.ok) { const e = new Error(`json2video start ${start.status}: ${(await start.text().catch(() => '')).slice(0, 200)}`); e.status = start.status; throw e; }
+  const started = await start.json();
+  const projectId = started.project || started.id || started?.movie?.project;
+  if (!projectId) { const e = new Error(`json2video returned no project id: ${JSON.stringify(started).slice(0, 200)}`); e.status = 502; throw e; }
+  VLOG(`json2video project ${projectId} queued`);
+
+  // Poll GET /v2/movies?project=<id> — Ken Burns renders are quick; cap at ~4 min.
+  for (let i = 0; i < 60; i++) {
+    await sleep(4000);
+    const res = await fetch(`https://api.json2video.com/v2/movies?project=${encodeURIComponent(projectId)}`, { headers: { 'x-api-key': JSON2VIDEO_API_KEY } });
+    if (!res.ok) { VLOG(`poll ${res.status} (${projectId})`); continue; }
+    const r = await res.json();
+    const m = r.movie || r;
+    if ((m.status === 'done' || m.status === 'ready') && m.url) { VLOG(`render ok ${projectId} after ~${(i + 1) * 4}s`); return m.url; }
+    if (m.status === 'error' || m.status === 'failed') { const e = new Error(`json2video render failed: ${m.message || m.error || 'unknown'}`); e.status = 502; throw e; }
+  }
+  const e = new Error('json2video render timed out'); e.status = 504; throw e;
+}
+
+/**
+ * Full pipeline for ONE video. Returns { fileUrl, script } where fileUrl is a Skalio file-manager URL
+ * ready to drop into a campaign creative. `client` must expose uploadFileFromBuffer + uploadFileFromUrl.
+ */
+export async function renderVideoForTask(client, { mainKeyword, prompt, language = 'English', templateKey = 'ken-burns', vertical = 'general' } = {}) {
+  if (!videoConfigured(templateKey)) { const e = new Error(`Video not configured — missing: ${missingVideoConfig(templateKey).join(', ')}`); e.status = 400; throw e; }
+  const langCode = (String(language).includes(' - ') ? String(language).split(' - ')[1] : 'en').toLowerCase();
+  const slug = String(mainKeyword || 'video').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+
+  const script = await generateScript({ mainKeyword, prompt, language });
+
+  // Voiceover → host it so the renderer can fetch it (audio elements need a URL).
+  const voBuf = await synthesizeVoiceover(script.voiceover, {});
+  const vo = await client.uploadFileFromBuffer({ buffer: voBuf, filename: `vo-${slug}-${Date.now()}.mp3`, contentType: 'audio/mpeg', vertical, language: langCode });
+  VLOG(`voiceover hosted: ${vo.URL}`);
+
+  const images = await fetchStock(script.sceneQueries, SCENES_PER_VIDEO);
+  // Estimate VO length (~150 wpm) so scene durations roughly span the voiceover.
+  const estSeconds = Math.max(12, Math.min(45, (String(script.voiceover).split(/\s+/).filter(Boolean).length / 150) * 60));
+  const renderUrl = await renderJson2Video({ voiceoverUrl: vo.URL, images, language, estSeconds });
+
+  // Final mp4 → host on Skalio's file-manager so Facebook can fetch it as the ad creative.
+  const file = await client.uploadFileFromUrl({ url: renderUrl, filename: `vid-${slug}-${Date.now()}.mp4`, contentType: 'video/mp4', vertical, language: langCode });
+  VLOG(`video hosted: ${file.URL}`);
+  return { fileUrl: file.URL, script };
+}

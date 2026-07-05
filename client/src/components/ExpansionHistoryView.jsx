@@ -55,6 +55,15 @@ const TYPES = [
     count: (s) => arr(s.angles).filter((a) => String(a?.keyword || '').trim()).length,
     full: (s) => arr(s.angles).filter((a) => String(a?.keyword || '').trim()).map((a, i) =>
       `Angle ${i + 1}: keyword "${String(a.keyword).trim()}"${String(a?.banner || '').trim() ? ` · banner "${String(a.banner).trim()}"` : ''}`) },
+  { key: 'video', label: 'Video Expansion',
+    count: (s) => arr(s.video?.templates).length,
+    full: (s) => {
+      const v = s.video || {};
+      return [
+        ...(v.prompt ? [`Brief: "${v.prompt}"`] : []),
+        ...arr(v.templates).map((t) => `Template: ${t}`),
+      ];
+    } },
 ];
 
 // Normalize an entry to runs[] (back-compat with old flat entries).

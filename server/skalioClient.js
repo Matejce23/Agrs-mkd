@@ -684,10 +684,21 @@ export class SkalioClient {
     const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
     const name = filename || (url.split('?')[0].split('/').pop() || 'reference.jpg');
 
-    // 2) upload to the file-manager (multipart). Pace against the PUBLIC token's write bucket.
+    return this.uploadFileFromBuffer({ buffer: buf, filename: name, contentType, vertical, language });
+  }
+
+  // Upload raw bytes to the file-manager (multipart). Works for any media type (image, audio, video) —
+  // used by Video Expansion to host the TTS voiceover mp3 and, via uploadFileFromUrl, the rendered mp4.
+  // Returns { id, URL, name, type, size }.
+  async uploadFileFromBuffer({ buffer, filename, contentType = 'application/octet-stream', vertical = 'general', language = 'en' } = {}) {
+    if (!this.publicToken || this.publicToken.startsWith('PASTE_')) {
+      const e = new Error('No Skalio public (skl_live_) token configured — needed to upload files.');
+      e.status = 400; throw e;
+    }
+    const name = filename || 'upload.bin';
     await acquireRate(this.publicToken, 'write');
     const form = new FormData();
-    form.append('file', new Blob([buf], { type: contentType }), name);
+    form.append('file', new Blob([buffer], { type: contentType }), name);
     form.append('vertical', vertical);
     form.append('language', language);
     for (let attempt = 0; ; attempt++) {
@@ -708,8 +719,18 @@ export class SkalioClient {
       }
       const json = await res.json();
       const f = json.file || json;
-      return { id: f.id, URL: f.URL, name: f.name || name, type: f.type || 'image', size: Number(f.Size) || null };
+      return { id: f.id, URL: f.URL, name: f.name || name, type: f.type || 'other', size: Number(f.Size) || null };
     }
+  }
+
+  // Download bytes from an external URL (e.g. a Creatomate render) and upload them to the file-manager.
+  async uploadFileFromUrl({ url, filename, contentType, vertical = 'general', language = 'en' } = {}) {
+    const res = await fetch(url);
+    if (!res.ok) { const e = new Error(`source fetch failed (${res.status}) for ${url}`); e.status = res.status; throw e; }
+    const buffer = Buffer.from(await res.arrayBuffer());
+    const ct = contentType || res.headers.get('content-type') || 'application/octet-stream';
+    const name = filename || (url.split('?')[0].split('/').pop() || 'file.bin');
+    return this.uploadFileFromBuffer({ buffer, filename: name, contentType: ct, vertical, language });
   }
 }
 

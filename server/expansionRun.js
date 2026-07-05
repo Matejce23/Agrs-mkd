@@ -13,6 +13,8 @@ import { EXP_LOG } from './expansion.js';
 import { buildFeedSetup, CUSTOM_PIXEL_BY_FEED } from './launchConfig.js';
 import { buildPublicCreative } from './aiLaunchV1.js';
 import { LANG_GEO } from './launchClassify.js';
+import { renderVideoForTask } from './videoExpand.js';
+import { LIVE_TEMPLATES, MAX_VIDEOS_PER_RUN } from './videoConfig.js';
 
 // clone-template returns the domain markdown-wrapped (e.g. "[www.x.com](https://www.x.com)"); ai-campaigns
 // validation wants the bare host. Extract the link text when present.
@@ -113,6 +115,19 @@ const aiBody = (tpl, ai, suf, presetId) => {
   };
 };
 
+// Video body: keep the ORIGINAL article, attach the hosted .mp4 as a manual creative (single-video ad).
+// Preset supplies budget/bid/pixel; format 'single' = one-video ad in Facebook terms.
+const aiVideoBody = (tpl, videoUrl, presetId) => ({
+  ...aiBody(tpl, {
+    article: tpl.agrsaid ? { mode: 'manual', id: tpl.agrsaid } : { mode: 'ai' },
+    creative: { mode: 'manual', files: [{ URL: videoUrl }] },
+  }, 'vid-kb', presetId),
+  format: 'single',
+});
+
+// A video queue item carries a RENDER SPEC (not a ready body) — the body is built after the mp4 renders.
+const videoTask = (tpl, render, presetId, label) => ({ __expand: true, endpoint: 'video', kind: 'video', label, launchFeeds: ['_'], tpl, presetId, render });
+
 /**
  * Turn a source campaign's clone-template + the user's selections into a flat list of queue tasks.
  * selections = {
@@ -205,6 +220,17 @@ export function buildExpansionTasks(tplRaw, selections = {}, aiPresetId = null) 
     }, 'angle-exp', aiPresetId), 'angle', `${name} angle "${kw.slice(0, 20)}"`));
   }
 
+  // Video Expansion (v1 = Ken Burns) — one rendered 9:16 video campaign per chosen LIVE template.
+  // Slow + paid, so hard-capped at MAX_VIDEOS_PER_RUN. Keeps the original article + targeting/preset.
+  const vid = selections.video || {};
+  const vTemplates = (Array.isArray(vid.templates) ? vid.templates : []).filter((k) => LIVE_TEMPLATES.includes(k)).slice(0, MAX_VIDEOS_PER_RUN);
+  for (const tk of vTemplates) {
+    tasks.push(videoTask(tpl, {
+      mainKeyword: tpl.mainKeyword, prompt: String(vid.prompt || '').trim(),
+      language: tpl.language, templateKey: tk, vertical: tpl.vertical || 'general',
+    }, aiPresetId, `${name} video [${tk}]`));
+  }
+
   return tasks;
 }
 
@@ -218,13 +244,15 @@ export function countExpansionTasks(selections = {}) {
     + (isoCodes(c.multi).length ? 1 : 0) + isoCodes(c.single).length
     + arrLen(selections.keywordSets) + arrLen(selections.keywordAi)
     + arrLen(cr.banners) + arrLen(selections.articles) + arrLen(selections.languages)
-    + (Array.isArray(selections.angles) ? selections.angles.filter((a) => String(a?.keyword || '').trim()).length : 0);
+    + (Array.isArray(selections.angles) ? selections.angles.filter((a) => String(a?.keyword || '').trim()).length : 0)
+    + Math.min(MAX_VIDEOS_PER_RUN, (Array.isArray(selections.video?.templates) ? selections.video.templates.filter((k) => LIVE_TEMPLATES.includes(k)).length : 0));
 }
 
 // Run ONE expansion task (called by the shared queue's dispatcher). Returns the same shape launchOne does.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function runExpansionTask(client, item) {
+  if (item.endpoint === 'video') return runVideoTask(client, item);
   try {
     EXP_LOG(`SEND kind=${item.kind} endpoint=${item.endpoint} feed=${item.body?.feed} pixelId=${item.body?.pixelId}`);
     if (item.endpoint === 'ai-campaigns') EXP_LOG(`ai-campaigns body kind=${item.kind}: ${JSON.stringify(item.body).slice(0, 600)}`);
@@ -246,5 +274,23 @@ export async function runExpansionTask(client, item) {
   } catch (e) {
     EXP_LOG(`task FAILED kind=${item.kind} status=${e?.status} msg=${e?.message}`);
     return { keyword: item.label, category: item.kind, ok: false, error: e?.message || 'failed', campaignsLaunched: 0, campaignsTotal: 1 };
+  }
+}
+
+// Video task: render the 9:16 video (script → TTS → stock → Creatomate → host mp4), then launch it as a
+// single-video ad. Slow (renders take up to a few minutes) but it runs on the shared queue like any item.
+async function runVideoTask(client, item) {
+  try {
+    EXP_LOG(`VIDEO render start template=${item.render?.templateKey} kw="${item.render?.mainKeyword}" lang="${item.render?.language}"`);
+    const { fileUrl, script } = await renderVideoForTask(client, item.render);
+    const body = aiVideoBody(item.tpl, fileUrl, item.presetId);
+    EXP_LOG(`VIDEO launch body: ${JSON.stringify(body).slice(0, 500)}`);
+    const r = await client.createPublicAICampaign(body);
+    const newId = r?.campaignId || r?.id || r?.data?.campaignId || r?.data?.id || r?.facebookCampaignId || null;
+    EXP_LOG(`VIDEO task OK newId=${newId} file=${fileUrl} scriptChars=${script?.voiceover?.length || 0}`);
+    return { keyword: item.label, category: 'video', ok: true, campaignsLaunched: 1, campaignsTotal: 1, processId: newId };
+  } catch (e) {
+    EXP_LOG(`VIDEO task FAILED status=${e?.status} msg=${e?.message}`);
+    return { keyword: item.label, category: 'video', ok: false, error: e?.message || 'failed', campaignsLaunched: 0, campaignsTotal: 1 };
   }
 }

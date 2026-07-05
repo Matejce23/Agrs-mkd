@@ -10,11 +10,14 @@ const flag = (cc) => { const s = String(cc || '').toUpperCase(); return /^[A-Z]{
 const roiBadge = (roi) => ({ display: 'inline-block', minWidth: 52, textAlign: 'center', padding: '2px 8px', borderRadius: 999, fontWeight: 700, fontSize: 11.5, color: roi >= 0 ? '#16a34a' : '#dc2626', background: roi >= 0 ? 'rgba(22,163,74,0.12)' : 'rgba(220,38,38,0.12)' });
 
 const blankExp = () => ({ open: false, duplicates: '', ddfb: false, ddig: false, multi: [], single: [], bidStrategy: 'lowest', roas: '70', budget: '1',
-  keywordAi: [], keywordSets: [], kwDraft: '', articles: '', languages: [], creSource: 'original', creBanners: '', creRefs: '', angles: [], introText: 'Guide To' });
+  keywordAi: [], keywordSets: [], kwDraft: '', articles: '', languages: [], creSource: 'original', creBanners: '', creRefs: '', angles: [], introText: 'Guide To',
+  videoTemplates: [], videoPrompt: '' });
 const lines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
+// Video templates live in v1 (Ken Burns only). Others are shown disabled as "coming soon".
+const VIDEO_TEMPLATES = [{ key: 'ken-burns', label: 'Ken Burns (stock slideshow)', live: true }, { key: 'kinetic-text', label: 'Kinetic text', live: false }, { key: 'search-demo', label: 'Search demo', live: false }];
 const countExp = (e) => (Math.max(0, Number(e.duplicates) || 0)) + (e.ddfb ? 1 : 0) + (e.ddig ? 1 : 0) + (e.multi.length ? 1 : 0) + e.single.length
   + e.keywordAi.length + e.keywordSets.length + lines(e.articles).length + e.languages.length + lines(e.creBanners).length
-  + (e.angles || []).filter((a) => String(a.keyword || '').trim()).length;
+  + (e.angles || []).filter((a) => String(a.keyword || '').trim()).length + (e.videoTemplates || []).length;
 const toggle = (arr, v) => arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
 const LAUNCH_LANGUAGES = ['English - en', 'Spanish - es', 'French - fr', 'German - de', 'Italian - it', 'Portuguese - pt', 'Dutch - nl', 'Japanese - ja', 'Korean - ko', 'Swedish - sv', 'Arabic - ar', 'Turkish - tr', 'Russian - ru', 'Hindi - hi', 'Norwegian - no', 'Danish - da', 'Finnish - fi', 'Hebrew - he', 'Greek - el', 'Romanian - ro', 'Polish - pl', 'Hungarian - hu', 'Bulgarian - bg', 'Czech - cs'];
 const KW_AI = [['gem', 'Gemini'], ['gpt', 'ChatGPT'], ['cld', 'Claude']];
@@ -93,6 +96,7 @@ export default function ExpansionView() {
         creative: { source: e.creSource, banners: lines(e.creBanners), refUrls: lines(e.creRefs) },
         angles: (e.angles || []).filter((a) => String(a.keyword || '').trim()),
         introText: (e.introText || '').trim(),
+        video: { templates: e.videoTemplates || [], prompt: (e.videoPrompt || '').trim() },
       } });
       setNote(`Queued ${r.total} expansion campaign(s) for "${c.name.slice(0, 40)}…" on the shared launch queue.`);
       setExpFor(c.fbId, blankExp());
@@ -330,6 +334,23 @@ export default function ExpansionView() {
                               ))}
                               <button className="btn" style={{ padding: '4px 12px', fontSize: 12, alignSelf: 'flex-start' }} onClick={() => setExpFor(c.fbId, { angles: [...(e.angles || []), { keyword: '', banner: '' }] })}>+ Add angle</button>
                             </div>
+                          </div>
+
+                          {/* Video Expansion (v1 = Ken Burns) — script → TTS → captions → 9:16 render, one campaign per chosen template */}
+                          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed var(--border)' }}>
+                            <div style={lbl2}>🎬 Video Expansion <span style={{ fontWeight: 400 }}>· AI script → voiceover → 9:16 video (keeps the original article; each template = 1 campaign)</span></div>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+                              {VIDEO_TEMPLATES.map((t) => {
+                                const on = (e.videoTemplates || []).includes(t.key);
+                                return (
+                                  <button key={t.key} disabled={!t.live} onClick={() => t.live && setExpFor(c.fbId, { videoTemplates: toggle(e.videoTemplates || [], t.key) })}
+                                    style={{ ...chip(on), opacity: t.live ? 1 : 0.4, cursor: t.live ? 'pointer' : 'not-allowed' }}
+                                    title={t.live ? '' : 'coming soon'}>{t.label}{t.live ? '' : ' (soon)'}</button>
+                                );
+                              })}
+                            </div>
+                            <textarea value={e.videoPrompt} onChange={(ev) => setExpFor(c.fbId, { videoPrompt: ev.target.value })} rows={2} style={{ ...ta, maxWidth: 760 }} placeholder="Optional angle/brief for the script (e.g. 'focus on comfort and mobility for seniors'). Leave blank to script from the keyword." />
+                            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 4 }}>Renders take a minute or two each (paid). Budget/bid/pixel come from the matched preset; geo + language match the source campaign.</div>
                           </div>
                         </div>
                       </div>
