@@ -48,8 +48,8 @@ function ListTab() {
   const [result, setResult] = useState(null);
   const [progress, setProgress] = useState(null);   // { done, total } while a relaunch job runs
   const [sort, setSort] = useState({ field: 'roi', dir: 'desc' });
-  const [lastDays, setLastDays] = useState(7);      // lookback window for the list
-  const [statusFilter, setStatusFilter] = useState('ACTIVE');
+  const [lastDays, setLastDays] = useState(30);     // lookback window for the list (wide, to catch off winners)
+  const [statusFilter, setStatusFilter] = useState('all');
   const [feedFilter, setFeedFilter] = useState('all');
   const [relaunchFilter, setRelaunchFilter] = useState('all');
   const [relaunchedIds, setRelaunchedIds] = useState(() => new Set());  // original IDs already relaunched (from history)
@@ -105,7 +105,7 @@ function ListTab() {
     else { setBusy(false); setProgress(null); setResult(job.results || []); setActions({}); load(); loadRelaunched(); }
   }
   async function init() {
-    await load();
+    // Do NOT auto-fetch campaigns — the list loads only when the user clicks "Fetch campaigns".
     loadRelaunched();
     try { const { job } = await getRelaunchStatus(); if (job) { if (job.status === 'running') setBusy(true); pollJob(); } } catch { /* */ }
   }
@@ -132,8 +132,8 @@ function ListTab() {
   }, [campaigns, sort]);
   const toggleSort = (field) => setSort((p) => (p.field === field ? { field, dir: p.dir === 'desc' ? 'asc' : 'desc' } : { field, dir: 'desc' }));
   const sortArrow = (field) => (sort.field === field ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : '');
-  const statusCounts = useMemo(() => { const m = {}; for (const c of (campaigns || [])) m[c.status] = (m[c.status] || 0) + 1; return m; }, [campaigns]);
-  const byStatus = useMemo(() => sorted.filter((c) => c.status === statusFilter), [sorted, statusFilter]);
+  const statusCounts = useMemo(() => { const m = { all: (campaigns || []).length }; for (const c of (campaigns || [])) m[c.status] = (m[c.status] || 0) + 1; return m; }, [campaigns]);
+  const byStatus = useMemo(() => sorted.filter((c) => statusFilter === 'all' || c.status === statusFilter), [sorted, statusFilter]);
   const feedCounts = useMemo(() => { const m = { all: byStatus.length }; for (const c of byStatus) { const f = feedOf(c.name); m[f] = (m[f] || 0) + 1; } return m; }, [byStatus]);
   const byFeed = useMemo(() => byStatus.filter((c) => feedFilter === 'all' || feedOf(c.name) === feedFilter), [byStatus, feedFilter]);
   const relaunchCounts = useMemo(() => { const yes = byFeed.filter((c) => relaunchedIds.has(c.campaignId)).length; return { all: byFeed.length, yes, no: byFeed.length - yes }; }, [byFeed, relaunchedIds]);
@@ -155,7 +155,7 @@ function ListTab() {
   return (
     <div className="main">
       <div className="page-head">
-        <div><h1>AI Relaunch</h1><p>Green Target-ROAS campaigns (2+ days). Relaunch a starved winner as a $1 lowest-cost + value-optimization duplicate so it actually spends.</p></div>
+        <div><h1>AI Relaunch</h1><p>Any campaign with ROI ≥ 2% (any bid strategy, any status — including permanently off). Relaunch a winner as a $1 lowest-cost + value-optimization duplicate so it actually spends.</p></div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           {campaigns && campaigns.length > 0 && <>
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Schedule:</span>
@@ -180,7 +180,7 @@ function ListTab() {
               {busy ? (progress ? `Relaunching ${progress.done}/${progress.total}…` : 'Relaunching…') : `Launch (${selected.length})`}
             </button>
           )}
-          <button className="btn" onClick={load} disabled={busy}>↻ Refresh</button>
+          <button className="btn" onClick={() => load(lastDays)} disabled={busy}>↻ Refresh</button>
         </div>
       </div>
 
@@ -197,8 +197,8 @@ function ListTab() {
         </div>
       )}
 
-      {campaigns === null && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Loading campaigns…</div>}
-      {campaigns && campaigns.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>No green Target-ROAS campaigns running 2+ days right now.</div>}
+      {campaigns === null && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Set the lookback window and click <b>Fetch campaigns</b> to load winners (ROI ≥ 2%).</div>}
+      {campaigns && campaigns.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>No campaigns with ROI ≥ 2% in the last {lastDays} days.</div>}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Last</span>
@@ -207,7 +207,7 @@ function ListTab() {
           onKeyDown={(e) => { if (e.key === 'Enter') load(lastDays); }}
           style={{ width: 60, padding: '5px 8px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', font: 'inherit', fontSize: 13 }} />
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>days</span>
-        <button className="btn" onClick={() => load(lastDays)} disabled={busy} style={{ padding: '5px 11px' }}>Apply</button>
+        <button className="btn primary" onClick={() => load(lastDays)} disabled={busy} style={{ padding: '5px 11px' }}>{campaigns === null ? 'Fetch campaigns' : '↻ Fetch'}</button>
 
         {campaigns && campaigns.length > 0 && <>
           <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 10 }}>Sort:</span>
@@ -215,7 +215,7 @@ function ListTab() {
             <Pill key={field} active={sort.field === field} onClick={() => toggleSort(field)}>{label}{sortArrow(field)}</Pill>
           ))}
           <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 10 }}>Status:</span>
-          {[['ACTIVE', 'Active'], ['PAUSED', 'Paused'], ['Permanently Off', 'Permanently Off']].map(([val, label]) => (
+          {[['all', 'All'], ['ACTIVE', 'Active'], ['PAUSED', 'Paused'], ['Permanently Off', 'Permanently Off']].map(([val, label]) => (
             <Pill key={val} active={statusFilter === val} onClick={() => setStatusFilter(val)}>{label} ({statusCounts[val] || 0})</Pill>
           ))}
           <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 10 }}>Feed:</span>

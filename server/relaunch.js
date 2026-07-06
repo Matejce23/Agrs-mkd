@@ -58,10 +58,11 @@ async function fetchAllRows(client, startDate, endDate) {
 }
 
 /**
- * Green (ROI>0), Target-ROAS, 2+ day campaigns over the last `lookbackDays`, ANY status (UI filters
- * by Active/Paused/Permanently Off). Aggregates per-day rows per campaign; keeps last 7 days of data.
+ * Campaigns with ROI >= 2% over the last `lookbackDays`, ANY bid strategy, ANY days-running, ANY status
+ * (so permanently-off winners still show up for relaunch). The 2% ROI floor is the ONLY filter.
+ * Aggregates per-day rows per campaign; keeps last 7 days of data for the mini chart.
  */
-export async function listGreenCampaigns(client, { lookbackDays = 7, now = Date.now() } = {}) {
+export async function listGreenCampaigns(client, { lookbackDays = 30, now = Date.now() } = {}) {
   const endDate = ymd(new Date(now));
   const startDate = ymd(new Date(now - (Math.max(1, lookbackDays) - 1) * DAY));
   const rows = await fetchAllRows(client, startDate, endDate);
@@ -73,10 +74,8 @@ export async function listGreenCampaigns(client, { lookbackDays = 7, now = Date.
   for (const [id, list] of byCamp) {
     const rs = list.slice().sort((a, b) => (a.date < b.date ? 1 : -1));   // newest first
     const latest = rs[0];
-    const bidStrategy = latest.bid_strategy?.[0]?.bidStrategy || '';
-    if (!isTroas(bidStrategy)) continue;                                  // Target-ROAS only
+    const bidStrategy = latest.bid_strategy?.[0]?.bidStrategy || '';   // kept for display; NOT filtered on
     const daysRunning = Math.max(0, ...rs.map((r) => num(r.days_running)));
-    if (daysRunning < 2) continue;                                       // 2+ days running
 
     let cost = 0, revenue = 0, profit = 0, clicks = 0, impressions = 0, tsRev = 0;
     for (const r of rs) {
@@ -84,9 +83,9 @@ export async function listGreenCampaigns(client, { lookbackDays = 7, now = Date.
       clicks += num(r.total_clicks); impressions += num(r.total_impressions);
       tsRev += num(r.ts_rpc) * num(r.total_clicks);
     }
-    if (cost <= 0) continue;
+    if (cost <= 0) continue;                                             // need spend to compute ROI
     const roi = (profit / cost) * 100;
-    if (roi <= 0) continue;                                              // green only
+    if (roi < 2) continue;                                              // ONLY filter: ROI >= 2%
 
     out.push({
       campaignId: id, name: latest.fb_campaign_name || '(unnamed)', status: latest.campaign_status || '',

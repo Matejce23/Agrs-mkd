@@ -625,7 +625,7 @@ const relaunchJobs = new Map();   // username -> { status, total, done, results,
 app.get('/api/relaunch/campaigns', requireAuth, async (req, res) => {
   try {
     const client = buildClient(req.user.sub);
-    const lookbackDays = Math.min(180, Math.max(1, Number(req.query.days) || 7));
+    const lookbackDays = Math.min(180, Math.max(1, Number(req.query.days) || 30));
     const campaigns = await listGreenCampaigns(client, { lookbackDays });
     res.json({ campaigns });
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
