@@ -112,7 +112,27 @@ export async function relaunchCampaign(client, action, opts = {}) {
 
   if (disable) await client.pausePublicCampaign(campaignId);
 
-  const tpl = await client.getCloneTemplate(campaignId);
+  // clone-template is the slow endpoint (frequent 45s timeouts) — retry it before giving up.
+  const tpl = await retry(() => client.getCloneTemplate(campaignId), [5000, 12000]);
+
+  // VIDEO campaigns: clone-template is shaped as a POST /campaigns body, whose creative is IMAGE-ONLY
+  // ({image,headline,primaryText}), so a video campaign comes back with an empty creative.image and
+  // POST /campaigns rejects it ("Missing required creative.image"). Relaunch these via /duplicate, which
+  // clones the REAL Meta ad (video included) — set $1 budget there. (Duplicate can't change bid strategy,
+  // so a video relaunch keeps the source campaign's own strategy.)
+  const hasImage = !!(tpl?.creative && String(tpl.creative.image || '').trim());
+  if (!hasImage) {
+    console.log(`[relaunch] campaign ${campaignId} has no creative.image → treating as VIDEO, relaunching via /duplicate`);
+    const dupBody = { campaignDailyBudget: 1 };
+    if (name) dupBody.name = name;
+    if (opts.startTime) dupBody.adset = { schedule: opts.startTime };
+    const dup = await client.duplicatePublicCampaign(campaignId, dupBody);
+    const newCampaignId = dup?.campaignId || dup?.id || dup?.data?.campaignId || dup?.newCampaignId || null;
+    if (activate && newCampaignId) await retry(() => client.activatePublicCampaign(newCampaignId));
+    else if (!newCampaignId) console.warn(`[relaunch] duplicate of ${campaignId} returned no new id: ${JSON.stringify(dup).slice(0, 200)}`);
+    return { newCampaignId, newCampaignName: name || tpl.campaignName || '', activated: activate && !!newCampaignId, via: 'duplicate-video' };
+  }
+
   // Flip ONLY bid strategy + budget; everything else (article/creative/geo/pixel/page/account)
   // carries over from the template. NOTE: keep targetRoas — some feeds (e.g. mine) require it
   // present even when bidStrategy is lowest_cost (it's just ignored by that strategy). And
