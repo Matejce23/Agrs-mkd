@@ -45,6 +45,7 @@ function ListTab() {
   const [open, setOpen] = useState({});                // campaignId -> expanded
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);   // fetching the campaign list (separate from relaunch busy)
   const [result, setResult] = useState(null);
   const [progress, setProgress] = useState(null);   // { done, total } while a relaunch job runs
   const [sort, setSort] = useState({ field: 'roi', dir: 'desc' });
@@ -79,13 +80,13 @@ function ListTab() {
 
   async function load(days) {
     const d = days ?? lastDays;
-    setCampaigns(null); setErr('');
+    setCampaigns(null); setErr(''); setLoading(true);
     try {
       const r = await getRelaunchCampaigns(d);
       const cs = r.campaigns || [];
       setCampaigns(cs);
       setNotes((prev) => { const n = { ...prev }; for (const c of cs) if (n[c.campaignId] === undefined) n[c.campaignId] = relaunchName(c.name); return n; });
-    } catch (e) { setErr(e.message); setCampaigns([]); }
+    } catch (e) { setErr(e.message); setCampaigns([]); } finally { setLoading(false); }
   }
   // Which campaigns have already been relaunched (matched by original campaignId from history).
   async function loadRelaunched() {
@@ -180,7 +181,7 @@ function ListTab() {
               {busy ? (progress ? `Relaunching ${progress.done}/${progress.total}…` : 'Relaunching…') : `Launch (${selected.length})`}
             </button>
           )}
-          <button className="btn" onClick={() => load(lastDays)} disabled={busy}>↻ Refresh</button>
+          <button className="btn" onClick={() => load(lastDays)} disabled={busy || loading}>↻ Refresh</button>
         </div>
       </div>
 
@@ -202,12 +203,12 @@ function ListTab() {
 
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Last</span>
-        <input type="number" min="1" max="180" value={lastDays}
-          onChange={(e) => setLastDays(Math.max(1, Math.min(180, Number(e.target.value) || 1)))}
+        <input type="number" min="1" max="365" value={lastDays}
+          onChange={(e) => setLastDays(Math.max(1, Math.min(365, Number(e.target.value) || 1)))}
           onKeyDown={(e) => { if (e.key === 'Enter') load(lastDays); }}
           style={{ width: 60, padding: '5px 8px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', font: 'inherit', fontSize: 13 }} />
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>days</span>
-        <button className="btn primary" onClick={() => load(lastDays)} disabled={busy} style={{ padding: '5px 11px' }}>{campaigns === null ? 'Fetch campaigns' : '↻ Fetch'}</button>
+        <button className="btn primary" onClick={() => load(lastDays)} disabled={loading} style={{ padding: '5px 11px' }}>{loading ? 'Fetching…' : (campaigns === null ? 'Fetch campaigns' : '↻ Fetch')}</button>
 
         {campaigns && campaigns.length > 0 && <>
           <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 10 }}>Sort:</span>

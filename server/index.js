@@ -625,10 +625,12 @@ const relaunchJobs = new Map();   // username -> { status, total, done, results,
 app.get('/api/relaunch/campaigns', requireAuth, async (req, res) => {
   try {
     const client = buildClient(req.user.sub);
-    const lookbackDays = Math.min(180, Math.max(1, Number(req.query.days) || 30));
+    const lookbackDays = Math.min(365, Math.max(1, Number(req.query.days) || 30));
+    console.log(`[relaunch] list request user=${req.user.sub} days=${lookbackDays}`);
     const campaigns = await listGreenCampaigns(client, { lookbackDays });
+    console.log(`[relaunch] list done user=${req.user.sub} days=${lookbackDays} → ${campaigns.length} campaigns (ROI>=2%)`);
     res.json({ campaigns });
-  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+  } catch (e) { console.error(`[relaunch] list FAILED user=${req.user.sub}: ${e?.message}`); res.status(e.status || 502).json({ error: e.message }); }
 });
 // Run the selected relaunch actions as a BACKGROUND job (each duplicate clones ad sets/ads on
 // Meta and can take a while — doing it inside the HTTP request hit the proxy timeout). Returns
