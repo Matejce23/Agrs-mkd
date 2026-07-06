@@ -103,7 +103,8 @@ function ListTab() {
     if (!job) { setBusy(false); setProgress(null); return; }
     setProgress({ done: job.done, total: job.total });
     if (job.status === 'running') { setBusy(true); setTimeout(pollJob, 3000); }
-    else { setBusy(false); setProgress(null); setResult(job.results || []); setActions({}); load(); loadRelaunched(); }
+    // Keep the already-fetched list in place (no re-fetch) — just refresh the "relaunched" badges.
+    else { setBusy(false); setProgress(null); setResult(job.results || []); setActions({}); loadRelaunched(); }
   }
   async function init() {
     // Do NOT auto-fetch campaigns — the list loads only when the user clicks "Fetch campaigns".
