@@ -32,8 +32,12 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // Admins who can see the live token-usage dashboard (mat by default). Comma-separated usernames.
 const ADMIN_USERS = (process.env.ADMIN_USERS || 'mat').split(',').map((s) => s.trim()).filter(Boolean);
 // AI Expansion is in test — restricted to these users until enabled for everyone.
-const EXPANSION_USERS = (process.env.EXPANSION_USERS || 'mat,tale').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-const canExpand = (sub) => EXPANSION_USERS.includes(String(sub || '').toLowerCase());
+// AI Expansion is open to everyone. Set EXPANSION_USERS in the env to restrict it to a list again.
+const EXPANSION_USERS = (process.env.EXPANSION_USERS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+const canExpand = (sub) => EXPANSION_USERS.length === 0 || EXPANSION_USERS.includes(String(sub || '').toLowerCase());
+// Video Expansion is the only sub-option still restricted (paid renders in test). Override via VIDEO_USERS.
+const VIDEO_USERS = (process.env.VIDEO_USERS || 'mat,tale').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+const canVideo = (sub) => VIDEO_USERS.includes(String(sub || '').toLowerCase());
 const app = express();
 app.use(express.json({ limit: '25mb' })); // large AI-launch batches (items + fix creatives)
 
@@ -838,11 +842,13 @@ app.post('/api/expansion/run', requireAuth, expansionGate, async (req, res) => {
   try {
     const b = req.body || {};
     const fbId = b.fbId;
+    const username = req.user.sub;
     const selections = b.selections || {};
+    // Video Expansion is gated: silently drop any video selection from a non-video user.
+    if (selections.video && !canVideo(username)) delete selections.video;
     if (!fbId) return res.status(400).json({ error: 'fbId required' });
     const count = countExpansionTasks(selections);
     if (!count) return res.status(400).json({ error: 'No expansions selected.' });
-    const username = req.user.sub;
     const client = buildClient(username);
     EXP_LOG('RUN fbId=', fbId, 'plannedCount=', count, 'selections=', JSON.stringify(selections));
     let tpl;

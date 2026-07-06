@@ -8,12 +8,10 @@ const NAV = [
   { id: 'bot-settings', label: 'Settings', ico: '⚙️' },
 ];
 
-const EXPANSION_USERS = ['mat', 'tale'];   // AI Expansion is in test — only these users see it.
-
 export default function Sidebar({ page, setPage, user, theme, toggleTheme, onLogout }) {
-  // AI Expansion (mat/tale, test) inserted after AI Relaunch; Token Monitor (mat admin) at the bottom.
+  // AI Expansion inserted after AI Relaunch; Token Monitor (admin) at the bottom.
   let nav = NAV;
-  if (EXPANSION_USERS.includes((user?.username || '').toLowerCase())) {
+  {
     const exp = { id: 'ai-expansion', label: 'AI Expansion', ico: '🧬', defaultChild: 'ai-expansion', children: [{ id: 'ai-expansion', label: 'Expand' }, { id: 'ai-expansion-history', label: 'History' }] };
     const i = nav.findIndex((n) => n.id === 'relaunch');
     nav = i >= 0 ? [...nav.slice(0, i + 1), exp, ...nav.slice(i + 1)] : [...nav, exp];

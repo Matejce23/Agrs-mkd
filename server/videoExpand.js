@@ -8,7 +8,7 @@
 import {
   JSON2VIDEO_API_KEY, PEXELS_API_KEY,
   SCRIPT_MODEL, SCRIPT_API_KEY, SCRIPT_URL,
-  TTS_PROVIDER, TTS_MODEL, TTS_VOICE, TTS_API_KEY, TTS_URL,
+  TTS_PROVIDER, TTS_MODEL, TTS_VOICE, TTS_API_KEY, TTS_URL, TTS_FORMAT, TTS_CONTENT_TYPE,
   SCENES_PER_VIDEO, videoConfigured, missingVideoConfig,
 } from './videoConfig.js';
 
@@ -80,7 +80,7 @@ export async function generateScript({ mainKeyword, prompt, language = 'English'
 // 2) TTS — OpenAI-compatible /audio/speech (works for both Groq playai-tts and OpenAI tts). Returns an mp3 Buffer.
 export async function synthesizeVoiceover(text, { voice } = {}) {
   if (!TTS_API_KEY) { const e = new Error(`TTS not configured (${TTS_PROVIDER} key)`); e.status = 400; throw e; }
-  const body = { model: TTS_MODEL, voice: voice || TTS_VOICE, input: String(text || '').slice(0, 4000), response_format: 'mp3' };
+  const body = { model: TTS_MODEL, voice: voice || TTS_VOICE, input: String(text || '').slice(0, 4000), response_format: TTS_FORMAT };
   for (let attempt = 0; attempt <= 2; attempt++) {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 45000);
@@ -94,7 +94,7 @@ export async function synthesizeVoiceover(text, { voice } = {}) {
       if ((res.status === 429 || res.status >= 500) && attempt < 2) { await sleep(2000 * (attempt + 1)); continue; }
       if (!res.ok) { const e = new Error(`tts ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`); e.status = res.status; throw e; }
       const buf = Buffer.from(await res.arrayBuffer());
-      VLOG(`tts ok: ${buf.length} bytes (${TTS_PROVIDER}/${TTS_MODEL})`);
+      VLOG(`tts ok: ${buf.length} bytes (${TTS_PROVIDER}/${TTS_MODEL}, ${TTS_FORMAT})`);
       return buf;
     } catch (e) { clearTimeout(t); if (attempt === 2) throw e; await sleep(2000 * (attempt + 1)); }
   }
@@ -195,7 +195,7 @@ export async function renderVideoForTask(client, { mainKeyword, prompt, language
 
   // Voiceover → host it so the renderer can fetch it (audio elements need a URL).
   const voBuf = await synthesizeVoiceover(script.voiceover, {});
-  const vo = await client.uploadFileFromBuffer({ buffer: voBuf, filename: `vo-${slug}-${Date.now()}.mp3`, contentType: 'audio/mpeg', vertical, language: langCode });
+  const vo = await client.uploadFileFromBuffer({ buffer: voBuf, filename: `vo-${slug}-${Date.now()}.${TTS_FORMAT}`, contentType: TTS_CONTENT_TYPE, vertical, language: langCode });
   VLOG(`voiceover hosted: ${vo.URL}`);
 
   const images = await fetchStock(script.sceneQueries, SCENES_PER_VIDEO);

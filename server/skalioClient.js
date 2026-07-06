@@ -5,6 +5,13 @@
 
 import { acquireRate, peekRate, note429 } from './rateLimiter.js';
 import { trackedFetch } from './httpClient.js';
+import { getTokenOwners } from './store.js';
+
+// Resolve an old-API JWT back to its buyer for clear "which token expired" logging.
+function ownerOfToken(token) {
+  try { const o = getTokenOwners().find((x) => x.token === token); return o ? (o.displayName || o.username || o.buyerCode || 'unknown') : 'unknown (not in config)'; }
+  catch { return 'unknown'; }
+}
 
 // Hard timeouts so no outbound socket can hang forever (hung sockets leak and exhaust the pool).
 const OLD_REQ_TIMEOUT_MS = Number(process.env.OLD_REQ_TIMEOUT_MS) || 60000;   // old API gets slow under multi-buyer load; 30s was aborting article searches
@@ -33,6 +40,14 @@ const _presetsCache = new Map();   // key -> { at, data }
 
 // Round-robin cursor for aggressive read-token sharing (module-global so every client instance shares it).
 let _rrCounter = 0;
+
+// Old-API JWTs that returned 403 "invalid or expired token" — quarantined (module-global) so the shared
+// ad-spy/article pool stops re-picking a dead token every request. TTL-bounded so a token that gets
+// refreshed in config is retried again after the window (no restart needed).
+const _badArticleTokens = new Map();   // token -> quarantinedUntil (ms epoch)
+const ARTICLE_TOKEN_QUARANTINE_MS = Number(process.env.ARTICLE_TOKEN_QUARANTINE_MS) || 15 * 60 * 1000;
+const isArticleTokenBad = (t) => { const u = _badArticleTokens.get(t); if (!u) return false; if (Date.now() >= u) { _badArticleTokens.delete(t); return false; } return true; };
+const quarantineArticleToken = (t) => { if (t) _badArticleTokens.set(t, Date.now() + ARTICLE_TOKEN_QUARANTINE_MS); };
 
 // Ads-spy cache. Ad-spy is shared, public, slowly-changing data, so we cache successful responses keyed
 // by their full query and serve repeats from memory — repeated/overlapping previews stop re-hitting
@@ -69,16 +84,40 @@ export class SkalioClient {
     this.articleTokenPool = Array.isArray(articleTokenPool) ? articleTokenPool : [];
   }
 
-  // Idlest OLD-API token for article search (least-loaded, like the read pool). ARTICLE_POOL=off disables.
+  // Idlest OLD-API token for article search (least-loaded, like the read pool), SKIPPING any token
+  // quarantined for being expired/invalid. ARTICLE_POOL=off disables pooling.
   #pickArticleToken() {
-    const pool = this.articleTokenPool;
-    if (process.env.ARTICLE_POOL === 'off' || !pool.length) return this.token || '';
+    const pool = (this.articleTokenPool || []).filter((t) => !isArticleTokenBad(t));
+    if (process.env.ARTICLE_POOL === 'off' || !pool.length) {
+      const own = this.token || '';
+      return isArticleTokenBad(own) ? '' : own;
+    }
     let best = pool[0], bestAvail = peekRate(pool[0], 'read');
     for (let i = 1; i < pool.length; i++) {
       const a = peekRate(pool[i], 'read');
       if (a > bestAvail) { bestAvail = a; best = pool[i]; }
     }
     return best;
+  }
+
+  // Old-API read that survives an expired JWT in the shared pool: on a 403 "invalid or expired token"
+  // it quarantines that token and retries with a different one, until the pool is exhausted.
+  async #articleReq(path) {
+    let lastErr;
+    for (let i = 0; i < 6; i++) {
+      const tok = this.#pickArticleToken();
+      if (!tok) break;
+      try { return await this.#req(path, { token: tok }); }
+      catch (e) {
+        const expired = e?.status === 403 && /invalid or expired token/i.test(e?.message || '');
+        if (!expired) throw e;
+        quarantineArticleToken(tok);
+        const left = (this.articleTokenPool || []).filter((t) => !isArticleTokenBad(t)).length;
+        console.warn(`[adspy] EXPIRED old-API token belongs to buyer "${ownerOfToken(tok)}" — quarantined …${String(tok).slice(-6)} (${left} usable tokens left). Refresh this buyer's skalioToken in config.`);
+        lastErr = e;
+      }
+    }
+    const err = lastErr || new Error('no usable old-API token for ads-spy'); err.status = err.status || 403; err.tokensExhausted = true; throw err;
   }
 
   // Pick a token for a SHARED public read. AGGRESSIVE sharing: round-robin across own + pool tokens so
@@ -338,10 +377,10 @@ export class SkalioClient {
   async adSpyFacets({ date, urlCategoryIds = 1 }) {
     // PREVIEW facets run on the OLD API (fast static-facets-prefetch), via the shared pool of all buyers'
     // JWTs. Public grouped facets are only a last resort if no old-api token exists anywhere.
-    const tok = this.#pickArticleToken();
-    if (tok) {
+    if (this.#pickArticleToken()) {
       const qs = buildQuery({ date, urlCategoryIds, paginated: 1, limit: 50, offset: 0 });
-      return this.#req(`/api/ads-spy/static-facets-prefetch?${qs}`, { token: tok });
+      try { return await this.#articleReq(`/api/ads-spy/static-facets-prefetch?${qs}`); }
+      catch (e) { if (!e.tokensExhausted || !this.#hasPublic()) throw e; /* else fall through to public */ }
     }
     const safe = async (params) => {
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -367,21 +406,22 @@ export class SkalioClient {
     // PREVIEW runs on the OLD API, spread across the shared pool of ALL buyers' JWTs (fast + reliable).
     // skl_live is launch-only. Public path is a last resort only if no old-api token exists anywhere.
     let data;
-    const tok = this.#pickArticleToken();
-    if (tok) {
-      const qs = buildQuery({
-        page, limit, sortBy: 'date', sortDir: 'desc', groupBy: 'main_keyword', urlCategoryIds,
-        date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
-      });
-      const json = await this.#req(`/api/ads-spy/adheart-teasers?${qs}`, { token: tok });
-      data = json.data || [];
-    } else if (this.#hasPublic()) {
+    const usePublic = async () => {
       const json = await this.#publicAdsSpy({
         groupBy: 'main_keyword', sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
         date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
       });
-      data = json.data || [];
-    } else { data = []; }
+      return json.data || [];
+    };
+    if (this.#pickArticleToken()) {
+      const qs = buildQuery({
+        page, limit, sortBy: 'date', sortDir: 'desc', groupBy: 'main_keyword', urlCategoryIds,
+        date, language, feedProvider, mediaType, mainKeywordContains, days_running: daysRunningParam(daysRunning),
+      });
+      try { const json = await this.#articleReq(`/api/ads-spy/adheart-teasers?${qs}`); data = json.data || []; }
+      catch (e) { if (e.tokensExhausted && this.#hasPublic()) data = await usePublic(); else throw e; }
+    } else if (this.#hasPublic()) { data = await usePublic(); }
+    else { data = []; }
     adspyCacheSet(ck, data);
     return data;
   }
@@ -394,22 +434,23 @@ export class SkalioClient {
     if (hit) return hit;
     // PREVIEW on the OLD API via the shared JWT pool; public only as a last resort.
     let data;
-    const tok = this.#pickArticleToken();
-    if (tok) {
-      const qs = buildQuery({
-        page, limit, sortBy: 'date', sortDir: 'desc', folderMainKeyword: keyword, skipTotal: 1, urlCategoryIds,
-        date, language, feedProvider, mediaType, days_running: daysRunningParam(daysRunning),
-      });
-      const json = await this.#req(`/api/ads-spy/adheart-teasers?${qs}`, { token: tok });
-      data = json.data || [];
-    } else if (this.#hasPublic()) {
-      // Public has no folder cursor — filter by exact mainKeyword instead (same teaser rows).
+    // Public has no folder cursor — filter by exact mainKeyword instead (same teaser rows).
+    const usePublic = async () => {
       const json = await this.#publicAdsSpy({
         mainKeyword: keyword, sortDir: 'desc', urlCategoryIds, page, limit: Math.min(50, limit),
         date, language, feedProvider, mediaType, days_running: daysRunningParam(daysRunning),
       });
-      data = json.data || [];
-    } else { data = []; }
+      return json.data || [];
+    };
+    if (this.#pickArticleToken()) {
+      const qs = buildQuery({
+        page, limit, sortBy: 'date', sortDir: 'desc', folderMainKeyword: keyword, skipTotal: 1, urlCategoryIds,
+        date, language, feedProvider, mediaType, days_running: daysRunningParam(daysRunning),
+      });
+      try { const json = await this.#articleReq(`/api/ads-spy/adheart-teasers?${qs}`); data = json.data || []; }
+      catch (e) { if (e.tokensExhausted && this.#hasPublic()) data = await usePublic(); else throw e; }
+    } else if (this.#hasPublic()) { data = await usePublic(); }
+    else { data = []; }
     adspyCacheSet(ck, data);
     return data;
   }

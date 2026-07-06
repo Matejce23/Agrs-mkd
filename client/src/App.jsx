@@ -43,7 +43,7 @@ export default function App() {
       {page === 'launch' && <AILaunchView user={user} />}
       {page === 'launch-history' && <AILaunchHistoryView />}
       {(page === 'relaunch' || page === 'relaunch-history') && <RelaunchView tab={page === 'relaunch-history' ? 'history' : 'list'} />}
-      {page === 'ai-expansion' && <ExpansionView />}
+      {page === 'ai-expansion' && <ExpansionView user={user} />}
       {page === 'ai-expansion-history' && <ExpansionHistoryView />}
       {page === 'auto-open' && <AutoOpenView />}
       {page === 'prompts' && <PromptLibraryView />}

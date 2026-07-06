@@ -22,7 +22,8 @@ const toggle = (arr, v) => arr.includes(v) ? arr.filter((x) => x !== v) : [...ar
 const LAUNCH_LANGUAGES = ['English - en', 'Spanish - es', 'French - fr', 'German - de', 'Italian - it', 'Portuguese - pt', 'Dutch - nl', 'Japanese - ja', 'Korean - ko', 'Swedish - sv', 'Arabic - ar', 'Turkish - tr', 'Russian - ru', 'Hindi - hi', 'Norwegian - no', 'Danish - da', 'Finnish - fi', 'Hebrew - he', 'Greek - el', 'Romanian - ro', 'Polish - pl', 'Hungarian - hu', 'Bulgarian - bg', 'Czech - cs'];
 const KW_AI = [['gem', 'Gemini'], ['gpt', 'ChatGPT'], ['cld', 'Claude']];
 
-export default function ExpansionView() {
+export default function ExpansionView({ user } = {}) {
+  const canVideo = ['mat', 'tale'].includes((user?.username || '').toLowerCase());
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
@@ -116,7 +117,7 @@ export default function ExpansionView() {
     <div className="main">
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
         <h1>AI Expansion</h1>
-        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>test — mat/tale only · running ≥ 2 days · ROI ≥ 20% · scheduled for tomorrow</span>
+        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>running ≥ 2 days · ROI ≥ 20% · scheduled for tomorrow</span>
       </div>
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 14, flexWrap: 'wrap', margin: '12px 0' }}>
         <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4 }}>Min cost ($)
@@ -337,7 +338,7 @@ export default function ExpansionView() {
                           </div>
 
                           {/* Video Expansion (v1 = Ken Burns) — script → TTS → captions → 9:16 render, one campaign per chosen template */}
-                          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed var(--border)' }}>
+                          {canVideo && <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed var(--border)' }}>
                             <div style={lbl2}>🎬 Video Expansion <span style={{ fontWeight: 400 }}>· AI script → voiceover → 9:16 video (keeps the original article; each template = 1 campaign)</span></div>
                             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
                               {VIDEO_TEMPLATES.map((t) => {
@@ -351,7 +352,7 @@ export default function ExpansionView() {
                             </div>
                             <textarea value={e.videoPrompt} onChange={(ev) => setExpFor(c.fbId, { videoPrompt: ev.target.value })} rows={2} style={{ ...ta, maxWidth: 760 }} placeholder="Optional angle/brief for the script (e.g. 'focus on comfort and mobility for seniors'). Leave blank to script from the keyword." />
                             <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 4 }}>Renders take a minute or two each (paid). Budget/bid/pixel come from the matched preset; geo + language match the source campaign.</div>
-                          </div>
+                          </div>}
                         </div>
                       </div>
                     </td></tr>

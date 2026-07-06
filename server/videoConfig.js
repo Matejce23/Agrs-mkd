@@ -24,8 +24,12 @@ export const SCRIPT_API_KEY = process.env.VISION_API_KEY || process.env.GROQ_API
 export const SCRIPT_URL = process.env.VISION_BASE_URL || 'https://api.groq.com/openai/v1/chat/completions';
 
 export const TTS_PROVIDER = (process.env.VIDEO_TTS_PROVIDER || 'groq').toLowerCase();
-export const TTS_MODEL = process.env.VIDEO_TTS_MODEL || (TTS_PROVIDER === 'openai' ? 'gpt-4o-mini-tts' : 'playai-tts');
-export const TTS_VOICE = process.env.VIDEO_TTS_VOICE || (TTS_PROVIDER === 'openai' ? 'alloy' : 'Fritz-PlayAI');
+// Groq retired playai-tts (Dec 2025) → Orpheus (canopylabs/orpheus-v1-english), voices: troy/hannah/austin/…
+export const TTS_MODEL = process.env.VIDEO_TTS_MODEL || (TTS_PROVIDER === 'openai' ? 'gpt-4o-mini-tts' : 'canopylabs/orpheus-v1-english');
+export const TTS_VOICE = process.env.VIDEO_TTS_VOICE || (TTS_PROVIDER === 'openai' ? 'alloy' : 'troy');
+// Orpheus defaults to wav; OpenAI TTS does mp3. Output format + matching content type flow to the uploader.
+export const TTS_FORMAT = (process.env.VIDEO_TTS_FORMAT || (TTS_PROVIDER === 'openai' ? 'mp3' : 'wav')).toLowerCase();
+export const TTS_CONTENT_TYPE = TTS_FORMAT === 'wav' ? 'audio/wav' : (TTS_FORMAT === 'ogg' ? 'audio/ogg' : 'audio/mpeg');
 export const TTS_API_KEY = process.env.VIDEO_TTS_API_KEY
   || (TTS_PROVIDER === 'openai' ? (process.env.OPENAI_API_KEY || '') : (process.env.GROQ_API_KEY || ''));
 export const TTS_URL = TTS_PROVIDER === 'openai'
