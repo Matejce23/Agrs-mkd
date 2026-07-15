@@ -45,12 +45,25 @@ const sanitizeClone = (tpl) => {
 };
 
 // Reuse the ORIGINAL image(s) verbatim on ai-campaigns (no AI regeneration): mode:manual + files[].
-const manualCreative = (tpl) => ({ mode: 'manual', files: origImages(tpl).map((u) => ({ URL: u })) });
-// Proper AI reference-creative (regenerate the image with this banner over the given reference images).
-const aiRefCreative = (images, banner, introText) => buildPublicCreative(
-  { images: (images || []).map((u) => ({ URL: u })), bannerHeadline: banner || '' },
-  { creativeMode: 'ai', creativePreset: 'general', textSource: 'keyword', introText: introText || '' },
-);
+// Tarzo campaigns carry NO reusable image in clone-template (their creatives are Tarzo refs, not Skalio
+// files), so origImages is empty → fall back to a pure AI creative (Skalio generates it from scratch,
+// like a Tarzo AI launch). An empty manual creative is what caused "Tarzo upload: no creatives".
+const manualCreative = (tpl) => {
+  const imgs = origImages(tpl);
+  return imgs.length ? { mode: 'manual', files: imgs.map((u) => ({ URL: u })) } : { mode: 'ai' };
+};
+// AI reference-creative (regenerate the image with this banner over the reference images). With NO
+// reference image (e.g. Tarzo), generate a fresh AI creative carrying the banner headline instead.
+const aiRefCreative = (images, banner, introText) => {
+  const imgs = (images || []).filter(Boolean);
+  const intro = introText || '';
+  const introFields = intro ? { textStyle: 'intro', introText: intro } : { textStyle: 'no_intro' };
+  if (!imgs.length) return { mode: 'ai', headline: banner || '', ...introFields };
+  return buildPublicCreative(
+    { images: imgs.map((u) => ({ URL: u })), bannerHeadline: banner || '' },
+    { creativeMode: 'ai', creativePreset: 'general', textSource: 'keyword', introText: intro },
+  );
+};
 
 // Apply the user-chosen daily budget + bid strategy to EVERY expansion campaign (so nothing inherits the
 // source's budget by surprise). strategy: 'target_roas' (min_roas + roas%) or 'lowest_cost'.

@@ -9,6 +9,8 @@
 // bid to lowest_cost + value + $1, then POST /campaigns so the bid is set AT creation. (/duplicate
 // can't change bid strategy, forcing a PATCH on an ad set Facebook hasn't finished creating yet.)
 
+import { filterOwnCampaigns } from './buyerFilter.js';
+
 const DAY = 86400000;
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -97,7 +99,7 @@ export async function listGreenCampaigns(client, { lookbackDays = 30, now = Date
     });
   }
   out.sort((a, b) => b.profit - a.profit);
-  return out;
+  return filterOwnCampaigns(out, client.buyerCode);   // all-access tokens see every buyer → keep only own
 }
 
 /**

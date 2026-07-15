@@ -230,11 +230,9 @@ export default function ExpansionView({ user } = {}) {
                                       <div style={{ fontSize: 10.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
                                         Cost {money(x.cost)}<br />Profit <b style={{ color: x.profit >= 0 ? '#16a34a' : '#dc2626' }}>{money(x.profit)}</b>
                                       </div>
-                                      {SINGLE_SET.includes(x.country) && (
-                                        <label onClick={(ev) => ev.stopPropagation()} style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 6, fontSize: 11, cursor: 'pointer' }}>
-                                          <input type="checkbox" checked={e.single.includes(x.country)} onChange={() => setExpFor(c.fbId, { single: toggle(e.single, x.country) })} /> Single
-                                        </label>
-                                      )}
+                                      <label onClick={(ev) => ev.stopPropagation()} style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 6, fontSize: 11, cursor: 'pointer' }}>
+                                        <input type="checkbox" checked={e.single.includes(x.country)} onChange={() => setExpFor(c.fbId, { single: toggle(e.single, x.country) })} /> Single
+                                      </label>
                                     </div>
                                   );
                                 })}

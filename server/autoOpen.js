@@ -18,6 +18,7 @@
 
 import { getWarmArticles } from './rulesStore.js';
 import { DOMAINS_BY_FEED } from './launchConfig.js';
+import { filterOwnCampaigns } from './buyerFilter.js';
 
 // Flatten the per-feed landing domains → [{ feed, domain }], LONGEST-first so path-carrying domains
 // (e.g. "www.atv.com/dcg") match before any bare-host domain would.
@@ -168,6 +169,10 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
   let completed = [];
   try { completed = await fetchCompletedCampaigns(client, { from, to }, log); }
   catch (e) { const err = new Error(`campaign-logs failed: ${e.message}`); err.status = e.status || 502; throw err; }
+  // All-access tokens return every buyer's logs → keep only this buyer's own (by the fb-<code> name tag).
+  const beforeOwn = completed.length;
+  completed = filterOwnCampaigns(completed, client.buyerCode, (r) => r.campaignName);
+  if (completed.length !== beforeOwn) log(`buyer filter (${client.buyerCode}): ${completed.length}/${beforeOwn} own`);
   counts.completed = completed.length;
   log(`completed campaigns = ${completed.length}`);
   if (!completed.length) { counts.total = 0; log(`done: ${JSON.stringify(counts)}`); return { urls: [], counts }; }

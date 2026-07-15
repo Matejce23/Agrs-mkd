@@ -6,6 +6,8 @@
 // fires when they use the Expansion screen, so it can't spam normal traffic. Set EXPANSION_DEBUG=off to
 // silence if ever needed.
 
+import { filterOwnCampaigns } from './buyerFilter.js';
+
 const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 const keysOf = (o) => (o && typeof o === 'object') ? Object.keys(o) : [];
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -71,8 +73,10 @@ export async function listExpandableCampaigns(client, { minDays = 2, minRoi = 0.
   }
   const kept = out.filter((c) => c.daysRunning >= minDays && c.roi >= minRoi && c.cost >= minCost).sort((a, b) => b.profit - a.profit);
   EXP_LOG(`kept ${kept.length}/${out.length} (running>=${minDays}d & roi>=${minRoi} & cost>=${minCost})`);
-  if (kept.length) EXP_LOG('kept sample:', JSON.stringify(kept.slice(0, 4)));
-  return kept;
+  const own = filterOwnCampaigns(kept, client.buyerCode);   // all-access tokens see every buyer → keep only own
+  if (own.length !== kept.length) EXP_LOG(`buyer filter (${client.buyerCode}): ${own.length}/${kept.length} own`);
+  if (own.length) EXP_LOG('kept sample:', JSON.stringify(own.slice(0, 4)));
+  return own;
 }
 
 // 2) Country breakdown for ONE campaign via the OLD API (each user's own token — fast, and it can filter
