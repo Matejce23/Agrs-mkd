@@ -52,6 +52,15 @@ const manualCreative = (tpl) => {
   const imgs = origImages(tpl);
   return imgs.length ? { mode: 'manual', files: imgs.map((u) => ({ URL: u })) } : { mode: 'ai' };
 };
+// Reuse the ORIGINAL campaign's keywords + ad copy (from clone-template) so an expansion only changes the
+// dimension being expanded (e.g. creative expansion keeps the original keywords/texts). Falls back to AI
+// only if the clone-template didn't carry them.
+const reuseKeywords = (tpl) => (Array.isArray(tpl.keywords) && tpl.keywords.length) ? { mode: 'manual', values: tpl.keywords } : { mode: 'ai', provider: 'openai' };
+const reuseTexts = (tpl) => {
+  const h = String(tpl.creative?.headline || '').trim();
+  const p = String(tpl.creative?.primaryText || '').trim();
+  return (h || p) ? { mode: 'manual', headlines: h ? [h] : [], primaryTexts: p ? [p] : [] } : { mode: 'ai', amount: 1, template: 'RSOC Template 5' };
+};
 // AI reference-creative (regenerate the image with this banner over the reference images). With NO
 // reference image (e.g. Tarzo), generate a fresh AI creative carrying the banner headline instead.
 const aiRefCreative = (images, banner, introText) => {
@@ -108,8 +117,10 @@ const aiBody = (tpl, ai, suf, presetId) => {
     domain: cleanDomain(tpl.domain), notes: withSuffix(tpl.notes, suf), campaignsAmount: 1,
     feedSetupConfig: feedSetupFor(tpl),   // per-feed domain + style
     article: ai.article || { mode: 'ai' },
-    keywords: ai.keywords || { mode: 'ai', provider: 'openai' },
-    texts: ai.texts || { mode: 'ai', amount: 1, template: 'RSOC Template 5' },   // always RSOC Template 5
+    // DEFAULT = reuse the original campaign's keywords + ad copy (an expansion changes only its own
+    // dimension). Expansions that intentionally rebuild these (language / angle) pass AI explicitly.
+    keywords: ai.keywords || reuseKeywords(tpl),
+    texts: ai.texts || reuseTexts(tpl),
     creative: ai.creative !== undefined ? ai.creative : manualCreative(tpl),
   };
   // WITH a matched preset (preferred): SHORT body — the preset supplies budget/bid/pixel/placements/
@@ -220,6 +231,8 @@ export function buildExpansionTasks(tplRaw, selections = {}, aiPresetId = null) 
     const langGeo = LANG_GEO[langCode];
     tasks.push(task('ai-campaigns', aiBody(tpl, {
       language: label, article: { mode: 'ai' },
+      // New language → regenerate keywords + copy in that language (reusing the English originals is wrong).
+      keywords: { mode: 'ai', provider: 'openai' }, texts: { mode: 'ai', amount: 1, template: 'RSOC Template 5' },
       ...(Array.isArray(langGeo) && langGeo.length ? { country: langGeo } : {}),
       // AI-regenerate the creative so the on-image text is localized to the target language (Skalio
       // localizes the headline from the body's `language` field). An English image on a Spanish
@@ -237,6 +250,7 @@ export function buildExpansionTasks(tplRaw, selections = {}, aiPresetId = null) 
       mainKeyword: kw,
       article: { mode: 'ai' },
       keywords: { mode: 'ai', provider: 'openai' },
+      texts: { mode: 'ai', amount: 1, template: 'RSOC Template 5' },   // full new angle → new copy too
       creative: aiRefCreative(origImages(tpl), banner || kw, selections.introText),
     }, 'angle-exp', aiPresetId), 'angle', `${name} angle "${kw.slice(0, 20)}"`));
   }
