@@ -37,22 +37,32 @@ OUTPUT: reply with ONLY a JSON object:
 - captions: 3-5 punchy lines that mirror the narration beats (each < 8 words).
 - sceneQueries: literal, SAFE, on-topic stock-photo search phrases in ENGLISH (Pexels searches best in English), one per scene, concrete nouns/scenes — no brands, no text-in-image.`;
 
-// 1) SCRIPT — gpt-oss on Groq, JSON mode. Returns { voiceover, captions[], sceneQueries[] }.
-export async function generateScript({ mainKeyword, articleTitle, prompt, language = 'English' } = {}) {
-  if (!SCRIPT_API_KEY) { const e = new Error('script model not configured (GROQ_API_KEY)'); e.status = 400; throw e; }
-  VLOG(`script gen: article="${articleTitle || ''}" kw="${mainKeyword || ''}" lang="${language}" brief="${prompt || ''}"`);
-  const user = [
-    // The ARTICLE TITLE is the campaign's exact angle — anchor the whole script to it.
-    articleTitle ? `Campaign article headline (THIS is the exact angle — the video must sell this specific angle): "${articleTitle}"` : '',
-    `Campaign main keyword / topic: ${mainKeyword}`,
-    `Campaign language: ${language}`,
-    prompt ? `Extra creator brief: ${prompt}` : '',
-    '', 'Return the JSON object only.',
-  ].filter(Boolean).join('\n');
+// Compliance blocklist — these words/phrases must NOT appear in the voiceover, captions OR scene queries
+// (Facebook + Google AFS policy). Strict, whole-word. Brand names here also keep off-topic brand images
+// (e.g. a Google search screenshot) out of the stock results.
+const BANNED_PHRASES = [
+  'fully funded', 'funded', 'funding', 'instant', 'pricing', 'approved', 'right now', 'now', 'government', 'covered',
+  'buy now', 'buy', 'sell', 'shop', 'deals', 'deal', 'cash', 'money', 'free', 'paid', 'budget', 'cheap', 'today',
+  'near you', 'near your area', 'near your', 'near me', 'in your city', 'in your area', 'in your place', 'bad credit',
+  'low credit', 'guaranteed', 'guarantee', 'immediately', 'action now', 'action', 'future', 'best', 'most', 'top',
+  'greatest', 'perfect', 'amazing', 'claim now', 'claim it', 'only today', 'close', 'near', 'no deposit',
+  'no down payment', 'limited offers', 'limited', 'get yours', 'get now', 'register inside', "don't miss", 'dont miss',
+  'start training', 'apply', 'sign up', 'debt', 'jobs', 'job', 'wages', 'wage', 'hours', 'openings', 'for sale',
+  'quick', 'fast', 'only', 'enhanced', 'tomorrow', 'clearance', 'clearence', 'price', 'cost', 'amazon', 'apple',
+  'google', 'microsoft', "macy's", 'gucci', 'rolex', 'low rent',
+  'discount', 'discounts', 'sale', 'sales', 'bargain', 'promo',   // extra sales-pitch words
+];
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const BANNED_RE = new RegExp('\\b(' + [...BANNED_PHRASES].sort((a, b) => b.length - a.length).map(reEsc).join('|') + ')\\b', 'gi');
+const findBanned = (text) => { const s = new Set(); for (const m of String(text || '').matchAll(BANNED_RE)) s.add(m[0].toLowerCase()); return [...s]; };
+const scrubBanned = (text) => String(text || '').replace(BANNED_RE, '').replace(/\s{2,}/g, ' ').replace(/\s+([.,!?;:])/g, '$1').replace(/^[\s,;.-]+/, '').trim();
+
+// One model call → parsed { voiceover, captions[], sceneQueries[] }.
+async function callScriptModel(userContent, mainKeyword) {
   const reasoning = /gpt-oss|o1|o3|o4|deepseek-r/i.test(SCRIPT_MODEL);
   const body = {
     model: SCRIPT_MODEL, temperature: 0.7, max_tokens: reasoning ? 2048 : 700,
-    messages: [{ role: 'system', content: SCRIPT_SYSTEM }, { role: 'user', content: user }],
+    messages: [{ role: 'system', content: SCRIPT_SYSTEM }, { role: 'user', content: userContent }],
     response_format: { type: 'json_object' },
   };
   if (reasoning) body.reasoning_effort = 'low';
@@ -60,17 +70,12 @@ export async function generateScript({ mainKeyword, articleTitle, prompt, langua
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 30000);
     try {
-      const res = await fetch(SCRIPT_URL, {
-        method: 'POST', signal: ctrl.signal,
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${SCRIPT_API_KEY}` },
-        body: JSON.stringify(body),
-      });
+      const res = await fetch(SCRIPT_URL, { method: 'POST', signal: ctrl.signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${SCRIPT_API_KEY}` }, body: JSON.stringify(body) });
       clearTimeout(t);
       if ((res.status === 429 || res.status >= 500) && attempt < 2) { await sleep(1500 * (attempt + 1)); continue; }
       if (!res.ok) { const e = new Error(`script ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`); e.status = res.status; throw e; }
       const data = await res.json();
-      const raw = data.choices?.[0]?.message?.content || '{}';
-      const parsed = JSON.parse(raw);
+      const parsed = JSON.parse(data.choices?.[0]?.message?.content || '{}');
       const script = {
         voiceover: String(parsed.voiceover || '').trim(),
         captions: (Array.isArray(parsed.captions) ? parsed.captions : []).map((s) => String(s).trim()).filter(Boolean).slice(0, 6),
@@ -78,11 +83,40 @@ export async function generateScript({ mainKeyword, articleTitle, prompt, langua
       };
       if (!script.voiceover) { const e = new Error('script model returned no voiceover'); e.status = 502; throw e; }
       if (!script.sceneQueries.length) script.sceneQueries = [String(mainKeyword || '').trim() || 'lifestyle'];
-      VLOG(`script ok: ${script.voiceover.length} chars, ${script.captions.length} captions, ${script.sceneQueries.length} scenes`);
       return script;
     } catch (e) { clearTimeout(t); if (attempt === 2) throw e; await sleep(1500 * (attempt + 1)); }
   }
   throw new Error('script unreachable');
+}
+
+// 1) SCRIPT — regenerates up to 3× if any banned word slips through, then scrubs as a last resort.
+export async function generateScript({ mainKeyword, articleTitle, prompt, language = 'English' } = {}) {
+  if (!SCRIPT_API_KEY) { const e = new Error('script model not configured (GROQ_API_KEY)'); e.status = 400; throw e; }
+  VLOG(`script gen: article="${articleTitle || ''}" kw="${mainKeyword || ''}" lang="${language}" brief="${prompt || ''}"`);
+  const baseUser = [
+    articleTitle ? `Campaign article headline (THIS is the exact angle — the video must sell this specific angle): "${articleTitle}"` : '',
+    `Campaign main keyword / topic: ${mainKeyword}`,
+    `Campaign language: ${language}`,
+    prompt ? `Extra creator brief: ${prompt}` : '',
+    '', 'Return the JSON object only.',
+  ].filter(Boolean).join('\n');
+
+  let last = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const feedback = last ? `\n\nYour previous version used these PROHIBITED words: ${last.bad.join(', ')}. Rewrite the ENTIRE script (voiceover, captions AND sceneQueries) so NONE of those appear — keep the same angle and energy, just choose compliant wording.` : '';
+    const script = await callScriptModel(baseUser + feedback, mainKeyword);
+    const bad = findBanned([script.voiceover, ...script.captions, ...script.sceneQueries].join('  \n  '));
+    if (!bad.length) { VLOG(`script clean (attempt ${attempt + 1}): ${script.voiceover.length} chars, ${script.captions.length} captions, ${script.sceneQueries.length} scenes`); return script; }
+    VLOG(`script attempt ${attempt + 1} banned=[${bad.join(', ')}] — regenerating`);
+    last = { script, bad };
+  }
+  // Still not clean → scrub the offending words out (voiceover reads slightly terse but is compliant).
+  VLOG(`script still had banned words after 3 tries [${last.bad.join(', ')}] — scrubbing`);
+  return {
+    voiceover: scrubBanned(last.script.voiceover),
+    captions: last.script.captions.map(scrubBanned).filter(Boolean),
+    sceneQueries: last.script.sceneQueries.map(scrubBanned).filter(Boolean).length ? last.script.sceneQueries.map(scrubBanned).filter(Boolean) : [String(mainKeyword || '').trim() || 'lifestyle'],
+  };
 }
 
 // 2) TTS — OpenAI-compatible /audio/speech (works for both Groq playai-tts and OpenAI tts). Returns an mp3 Buffer.
