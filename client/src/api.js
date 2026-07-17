@@ -83,6 +83,10 @@ export function expansionProbe({ fbId, uuid, name }) { return req('/api/expansio
 export function expansionDetails({ fbId }) { return req('/api/expansion/details', { method: 'POST', body: JSON.stringify({ fbId }) }); }
 export function expansionRun({ fbId, name, feed, selections }) { return req('/api/expansion/run', { method: 'POST', body: JSON.stringify({ fbId, name, feed, selections }) }); }
 export function getExpansionHistory() { return req('/api/expansion/history'); }
+// Video Expansion preview flow: start a render, poll for the URL, then launch the approved video.
+export function videoPreviewStart({ fbId, prompt, templateKey }) { return req('/api/expansion/video-preview', { method: 'POST', body: JSON.stringify({ fbId, prompt, templateKey }) }); }
+export function videoPreviewStatus(id) { return req(`/api/expansion/video-preview?id=${encodeURIComponent(id)}`); }
+export function videoLaunch({ fbId, name, feed, videoUrl, templateKey, prompt, bid, budget }) { return req('/api/expansion/video-launch', { method: 'POST', body: JSON.stringify({ fbId, name, feed, videoUrl, templateKey, prompt, bid, budget }) }); }
 
 export function getAiInstructions() { return req('/api/launch/ai-instructions'); }
 export function saveAiInstructions(instructions) { return req('/api/launch/ai-instructions', { method: 'PUT', body: JSON.stringify({ instructions }) }); }

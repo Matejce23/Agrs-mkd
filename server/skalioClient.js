@@ -760,7 +760,11 @@ export class SkalioClient {
       }
       const json = await res.json();
       const f = json.file || json;
-      return { id: f.id, URL: f.URL, name: f.name || name, type: f.type || 'other', size: Number(f.Size) || null };
+      // Skalio returns the AUTHENTICATED console URL (storage.cloud.google.com), which external services
+      // (JSON2Video, Facebook) can't download — rewrite to the PUBLIC form (storage.googleapis.com), which
+      // is what Skalio's own docs use for creative URLs.
+      const publicUrl = String(f.URL || '').replace('https://storage.cloud.google.com/', 'https://storage.googleapis.com/');
+      return { id: f.id, URL: publicUrl, name: f.name || name, type: f.type || 'other', size: Number(f.Size) || null };
     }
   }
 

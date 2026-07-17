@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getExpansionCampaigns, expansionBreakdown, expansionRun, getActiveJob, getExpansionHistory, expansionDetails } from '../api.js';
+import { getExpansionCampaigns, expansionBreakdown, expansionRun, getActiveJob, getExpansionHistory, expansionDetails, videoPreviewStart, videoPreviewStatus, videoLaunch } from '../api.js';
 
 // AI Expansion (mat/tale, test). Lists the buyer's own campaigns (running ≥ 2 days, overall ROI ≥ 20%)
 // and fires structural expansions (Duplicate N / DD-FB / DD-IG / Country) onto the SHARED launch queue.
@@ -17,7 +17,7 @@ const lines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boo
 const VIDEO_TEMPLATES = [{ key: 'ken-burns', label: 'Ken Burns (stock slideshow)', live: true }, { key: 'kinetic-text', label: 'Kinetic text', live: false }, { key: 'search-demo', label: 'Search demo', live: false }];
 const countExp = (e) => (Math.max(0, Number(e.duplicates) || 0)) + (e.ddfb ? 1 : 0) + (e.ddig ? 1 : 0) + (e.multi.length ? 1 : 0) + e.single.length
   + e.keywordAi.length + e.keywordSets.length + lines(e.articles).length + e.languages.length + lines(e.creBanners).length
-  + (e.angles || []).filter((a) => String(a.keyword || '').trim()).length + (e.videoTemplates || []).length;
+  + (e.angles || []).filter((a) => String(a.keyword || '').trim()).length;   // video has its own preview→launch flow
 const toggle = (arr, v) => arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
 const LAUNCH_LANGUAGES = ['English - en', 'Spanish - es', 'French - fr', 'German - de', 'Italian - it', 'Portuguese - pt', 'Dutch - nl', 'Japanese - ja', 'Korean - ko', 'Swedish - sv', 'Arabic - ar', 'Turkish - tr', 'Russian - ru', 'Hindi - hi', 'Norwegian - no', 'Danish - da', 'Finnish - fi', 'Hebrew - he', 'Greek - el', 'Romanian - ro', 'Polish - pl', 'Hungarian - hu', 'Bulgarian - bg', 'Czech - cs'];
 const KW_AI = [['gem', 'Gemini'], ['gpt', 'ChatGPT'], ['cld', 'Claude']];
@@ -37,6 +37,45 @@ export default function ExpansionView({ user } = {}) {
   const [expanded, setExpanded] = useState({});      // sourceFbId -> times expanded (from history)
   const [filter, setFilter] = useState('all');       // all | expanded | not
   const [details, setDetails] = useState({});        // fbId -> { mainKeyword, keywords, language }
+  const [vprev, setVprev] = useState({});            // fbId -> { status:'rendering'|'done'|'error', url, error }
+
+  const setVprevFor = (id, patch) => setVprev((m) => ({ ...m, [id]: { ...(m[id] || {}), ...patch } }));
+
+  // Start a video render, then poll until the URL is ready (or it errors).
+  async function genVideoPreview(c) {
+    const e = getExp(c.fbId);
+    const templateKey = (e.videoTemplates || [])[0] || 'ken-burns';
+    setVprevFor(c.fbId, { status: 'rendering', url: null, error: null }); setNote('');
+    try {
+      const { previewId } = await videoPreviewStart({ fbId: c.fbId, prompt: (e.videoPrompt || '').trim(), templateKey });
+      const poll = async () => {
+        try {
+          const s = await videoPreviewStatus(previewId);
+          if (s.status === 'done') setVprevFor(c.fbId, { status: 'done', url: s.videoUrl });
+          else if (s.status === 'error') setVprevFor(c.fbId, { status: 'error', error: s.error || 'render failed' });
+          else setTimeout(poll, 4000);
+        } catch (e2) { setVprevFor(c.fbId, { status: 'error', error: e2.message }); }
+      };
+      setTimeout(poll, 4000);
+    } catch (e2) { setVprevFor(c.fbId, { status: 'error', error: e2.message }); }
+  }
+
+  // Launch the approved preview video (no re-render).
+  async function launchVideo(c) {
+    const e = getExp(c.fbId); const pv = vprev[c.fbId];
+    if (!pv?.url) return;
+    setBusy('vid:' + c.fbId); setNote('');
+    try {
+      await videoLaunch({
+        fbId: c.fbId, name: c.name, feed: c.feed, videoUrl: pv.url,
+        templateKey: (e.videoTemplates || [])[0] || 'ken-burns', prompt: (e.videoPrompt || '').trim(),
+        bid: { strategy: e.bidStrategy === 'troas' ? 'target_roas' : 'lowest_cost', roas: Number(e.roas) || 70 }, budget: Number(e.budget) || 1,
+      });
+      setNote(`Video campaign queued for "${c.name.slice(0, 40)}…".`);
+      setVprevFor(c.fbId, { status: null, url: null });   // clear preview after launch
+      loadHistory();
+    } catch (e2) { setErr(e2.message); } finally { setBusy(''); }
+  }
 
   const getExp = (id) => exp[id] || blankExp();
   const setExpFor = (id, patch) => setExp((m) => ({ ...m, [id]: { ...getExp(id), ...patch } }));
@@ -97,7 +136,6 @@ export default function ExpansionView({ user } = {}) {
         creative: { source: e.creSource, banners: lines(e.creBanners), refUrls: lines(e.creRefs) },
         angles: (e.angles || []).filter((a) => String(a.keyword || '').trim()),
         introText: (e.introText || '').trim(),
-        video: { templates: e.videoTemplates || [], prompt: (e.videoPrompt || '').trim() },
       } });
       setNote(`Queued ${r.total} expansion campaign(s) for "${c.name.slice(0, 40)}…" on the shared launch queue.`);
       setExpFor(c.fbId, blankExp());
@@ -349,7 +387,33 @@ export default function ExpansionView({ user } = {}) {
                               })}
                             </div>
                             <textarea value={e.videoPrompt} onChange={(ev) => setExpFor(c.fbId, { videoPrompt: ev.target.value })} rows={2} style={{ ...ta, maxWidth: 760 }} placeholder="Optional angle/brief for the script (e.g. 'focus on comfort and mobility for seniors'). Leave blank to script from the keyword." />
-                            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 4 }}>Renders take a minute or two each (paid). Budget/bid/pixel come from the matched preset; geo + language match the source campaign.</div>
+                            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 4 }}>Renders take a minute or two each (paid). Preview first, then Launch or Regenerate. Budget/bid/pixel come from the matched preset; geo + language match the source campaign.</div>
+                            {(() => {
+                              const pv = vprev[c.fbId] || {};
+                              const rendering = pv.status === 'rendering';
+                              return (
+                                <div style={{ marginTop: 8 }}>
+                                  {pv.status !== 'done' && (
+                                    <button className="btn primary" style={{ padding: '5px 14px', fontSize: 12 }} disabled={rendering || !(e.videoTemplates || []).length}
+                                      onClick={() => genVideoPreview(c)}>{rendering ? 'Rendering… (~1–2 min)' : '🎬 Generate preview'}</button>
+                                  )}
+                                  {pv.status === 'error' && <div style={{ color: 'var(--danger)', fontSize: 12, marginTop: 6 }}>Render failed: {pv.error} <button className="btn" style={{ padding: '2px 8px', fontSize: 11, marginLeft: 6 }} onClick={() => genVideoPreview(c)}>Try again</button></div>}
+                                  {pv.status === 'done' && pv.url && (
+                                    <div style={{ marginTop: 8, display: 'flex', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                                      <video src={pv.url} controls playsInline style={{ width: 220, borderRadius: 10, border: '1px solid var(--border)', background: '#000' }} />
+                                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                        <a href={pv.url} target="_blank" rel="noreferrer" style={{ fontSize: 11.5, color: 'var(--primary,#6366f1)' }}>Open video in new tab ↗</a>
+                                        <div style={{ display: 'flex', gap: 8 }}>
+                                          <button className="btn primary" style={{ padding: '6px 16px', fontSize: 12.5 }} disabled={busy === 'vid:' + c.fbId} onClick={() => launchVideo(c)}>{busy === 'vid:' + c.fbId ? 'Launching…' : '🚀 Launch this video'}</button>
+                                          <button className="btn" style={{ padding: '6px 12px', fontSize: 12.5 }} disabled={busy === 'vid:' + c.fbId} onClick={() => genVideoPreview(c)}>↻ Regenerate</button>
+                                        </div>
+                                        <div style={{ fontSize: 10.5, color: 'var(--text-muted)', maxWidth: 240 }}>Regenerate makes a fresh script + video. Launch schedules it for tomorrow with the matched preset.</div>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>}
                         </div>
                       </div>

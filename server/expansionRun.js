@@ -141,6 +141,14 @@ const aiVideoBody = (tpl, videoUrl, presetId) => ({
 // A video queue item carries a RENDER SPEC (not a ready body) — the body is built after the mp4 renders.
 const videoTask = (tpl, render, presetId, label) => ({ __expand: true, endpoint: 'video', kind: 'video', label, launchFeeds: ['_'], tpl, presetId, render });
 
+// Preview flow: build a READY ai-campaigns task from an ALREADY-rendered video URL (no re-render), so the
+// launch after the user approves the preview just POSTs the campaign.
+export function buildVideoLaunchTask(tplRaw, videoUrl, selections = {}, aiPresetId = null) {
+  const tpl = applyBidBudget(sanitizeClone(tplRaw), selections);
+  const name = tpl?.fb_campaign_name || tpl?.notes || 'campaign';
+  return task('ai-campaigns', aiVideoBody(tpl, videoUrl, aiPresetId), 'video', `${name} video [preview-approved]`);
+}
+
 /**
  * Turn a source campaign's clone-template + the user's selections into a flat list of queue tasks.
  * selections = {

@@ -14,7 +14,8 @@ import { gatherWarmUrls } from './autoOpen.js';
 import { getPromptStore, savePromptStore } from './promptStore.js';
 import { listGreenCampaigns, relaunchCampaign } from './relaunch.js';
 import { listExpandableCampaigns, getCountryBreakdown, probeCampaign, EXP_LOG } from './expansion.js';
-import { buildExpansionTasks, countExpansionTasks } from './expansionRun.js';
+import { buildExpansionTasks, countExpansionTasks, buildVideoLaunchTask } from './expansionRun.js';
+import { renderVideoForTask } from './videoExpand.js';
 import { botConfigured, deepLink, sendTelegram, findChat } from './telegram.js';
 import { computeSuggestions, buildClient, TIMEZONE } from './optimizer.js';
 import { runForUser, startScheduler } from './botRunner.js';
@@ -883,6 +884,87 @@ app.post('/api/expansion/run', requireAuth, expansionGate, async (req, res) => {
 
 app.get('/api/expansion/history', requireAuth, expansionGate, (req, res) => {
   res.json({ history: getExpansionHistory(req.user.sub) });
+});
+
+// ---- VIDEO EXPANSION PREVIEW (mat/tale) ----
+// Two-step: render a preview video (async, no launch) → user approves → launch the already-rendered mp4.
+// In-memory preview store: previewId -> { status:'rendering'|'done'|'error', videoUrl, error, at }.
+const videoPreviews = new Map();
+setInterval(() => { const cut = Date.now() - 30 * 60 * 1000; for (const [k, v] of videoPreviews) if (v.at < cut) videoPreviews.delete(k); }, 5 * 60 * 1000).unref?.();
+
+// Resolve the AI preset id for a clone-template + bid strategy (shared by /run and video launch).
+async function resolveAiPreset(client, username, tpl, bidStrategy) {
+  const sc = String(Array.isArray(tpl.specialCategory) ? tpl.specialCategory[0] : (tpl.specialCategory || '')).toUpperCase();
+  const cat = sc.includes('EMPLOY') ? 'employment' : sc.includes('HOUS') ? 'housing' : (sc.includes('CREDIT') || sc.includes('FINANC')) ? 'credit' : 'none';
+  const strat = bidStrategy === 'target_roas' ? 'troas' : 'lc';
+  try {
+    const presets = await client.listPresets(getUserByUsername(username)?.skalioUserId, 'ai');
+    return matchPreset(presets, tpl.feed, cat, strat)?.id || null;
+  } catch (e) { EXP_LOG('AI preset lookup failed:', e?.message); return null; }
+}
+
+// Start rendering a preview. Returns a previewId immediately; the frontend polls GET for the URL.
+app.post('/api/expansion/video-preview', requireAuth, expansionGate, async (req, res) => {
+  try {
+    if (!canVideo(req.user.sub)) return res.status(403).json({ error: 'forbidden' });
+    const b = req.body || {};
+    if (!b.fbId) return res.status(400).json({ error: 'fbId required' });
+    const username = req.user.sub;
+    const client = buildClient(username);
+    let tpl;
+    try { tpl = await client.getCloneTemplate(b.fbId); }
+    catch (e) { return res.status(502).json({ error: 'Could not load campaign template: ' + e.message }); }
+    const previewId = `${username}:${b.fbId}:${Date.now()}`;
+    videoPreviews.set(previewId, { status: 'rendering', at: Date.now() });
+    // Fire-and-forget render; result lands in the map.
+    (async () => {
+      try {
+        const { fileUrl } = await renderVideoForTask(client, {
+          mainKeyword: tpl.mainKeyword, prompt: String(b.prompt || '').trim(),
+          language: tpl.language, templateKey: b.templateKey || 'ken-burns', vertical: tpl.vertical || 'general',
+        });
+        videoPreviews.set(previewId, { status: 'done', videoUrl: fileUrl, at: Date.now() });
+        EXP_LOG(`video preview done ${previewId} → ${fileUrl}`);
+      } catch (e) {
+        videoPreviews.set(previewId, { status: 'error', error: e?.message || 'render failed', at: Date.now() });
+        EXP_LOG(`video preview FAILED ${previewId}: ${e?.message}`);
+      }
+    })();
+    res.json({ previewId });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+app.get('/api/expansion/video-preview', requireAuth, expansionGate, (req, res) => {
+  const p = videoPreviews.get(String(req.query.id || ''));
+  if (!p) return res.status(404).json({ error: 'preview not found' });
+  res.json({ status: p.status, videoUrl: p.videoUrl || null, error: p.error || null });
+});
+
+// Launch an already-rendered preview video as a campaign (no re-render).
+app.post('/api/expansion/video-launch', requireAuth, expansionGate, async (req, res) => {
+  try {
+    if (!canVideo(req.user.sub)) return res.status(403).json({ error: 'forbidden' });
+    const b = req.body || {};
+    if (!b.fbId || !b.videoUrl) return res.status(400).json({ error: 'fbId and videoUrl required' });
+    const username = req.user.sub;
+    const client = buildClient(username);
+    let tpl;
+    try { tpl = await client.getCloneTemplate(b.fbId); }
+    catch (e) { return res.status(502).json({ error: 'Could not load campaign template: ' + e.message }); }
+    const sel = { bid: b.bid || { strategy: 'lowest_cost' }, budget: Number(b.budget) || 1 };
+    const aiPresetId = await resolveAiPreset(client, username, tpl, sel.bid?.strategy);
+    EXP_LOG(`video-launch fbId=${b.fbId} preset=${aiPresetId || 'none'} url=${b.videoUrl}`);
+    const task = buildVideoLaunchTask({ ...tpl, fb_campaign_name: b.name || tpl.fb_campaign_name }, b.videoUrl, sel, aiPresetId);
+    const ctx = { opts: { buyer: getUserByUsername(username)?.buyerCode }, feeds: ['_'], languages: ['_'], language: '_' };
+    enqueueLaunch(username, client, [task], ctx, {});
+    try {
+      appendExpansionHistory(username, {
+        sourceFbId: String(b.fbId), sourceName: b.name || tpl.fb_campaign_name || '', feed: b.feed || tpl.feed || '',
+        selections: { video: { templates: [b.templateKey || 'ken-burns'], prompt: String(b.prompt || '').trim() } }, total: 1,
+      });
+    } catch (e) { EXP_LOG('expansion history FAILED:', e?.message); }
+    res.json({ started: true, total: 1, job: getActiveJob(username) });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
 });
 
 // Manual article search for the per-feed card fields. Full results (no tight limit)
