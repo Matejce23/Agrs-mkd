@@ -19,6 +19,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // policy applies to spoken + on-screen text too. Kept short; the image pipeline has the full list.
 const SCRIPT_SYSTEM = `You write SHORT (~20-30 second, ~55-75 word) voiceover scripts for Facebook/Instagram 9:16 videos that drive RSOC search-arbitrage traffic to an informational article.
 
+ON-TOPIC (critical): the ENTIRE script — voiceover, captions AND scene queries — must be specifically about the campaign's MAIN KEYWORD topic (the product/service/subject). Never drift into generic "searching online", "browsing the web", "you're already searching for", laptops, or Google — those are off-topic and wrong. If the keyword is "jacuzzi hot tub clearance", the video is about hot tubs (backyard spas, relaxing in a hot tub, tubs being installed) — nothing else.
+
 STYLE: informational and curiosity-driven, never a hard sell. Hook in the first line, then 2-4 quick "what to know" beats, then a soft CTA to learn more. Sound like a helpful explainer, not an ad.
 
 HARD COMPLIANCE — the following words/phrases are STRICTLY PROHIBITED in the voiceover, captions AND scene queries, no matter the context, in no shape or form, no exceptions:
@@ -145,13 +147,14 @@ export async function renderJson2Video({ voiceoverUrl, images = [], language = '
     resolution: 'custom', width: 1080, height: 1920, quality: 'high',
     scenes: images.map((src, i) => ({
       duration: perScene,
-      elements: [{ type: 'image', src, duration: perScene, zoom: i % 2 === 0 ? 3 : -3 }],
+      // resize:cover fills the whole 9:16 canvas (no letterbox bars); zoom = Ken Burns pan.
+      elements: [{ type: 'image', src, duration: perScene, resize: 'cover', zoom: i % 2 === 0 ? 3 : -3 }],
     })),
     elements: [
       { type: 'audio', src: voiceoverUrl },
-      // Auto-transcribed captions from the voiceover, big and near the top (muted-feed thumb-stop).
+      // Auto-transcribed captions from the voiceover: BIG, ALL-CAPS, lower-third (muted-feed thumb-stop).
       { type: 'subtitles', language: langCode, settings: {
-        style: 'classic', position: 'top-center', 'font-family': 'Oswald', 'font-size': 64,
+        style: 'classic', position: 'bottom-center', 'all-caps': true, 'font-family': 'Oswald', 'font-size': 64,
         'word-color': '#FFDD00', 'line-color': '#FFFFFF', 'outline-color': '#000000', 'outline-width': 6,
         'max-words-per-line': 4,
       } },
