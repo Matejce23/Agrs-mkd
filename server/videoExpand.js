@@ -227,18 +227,20 @@ export async function renderJson2Video({ voiceoverUrl, images = [], language = '
   const e = new Error('json2video render timed out'); e.status = 504; throw e;
 }
 
-// Host the throwaway voiceover on a TEMPORARY public host (tmpfiles.org) — it only needs to live for the
-// ~1-minute render, then auto-expires, so it never clutters Skalio's file-manager. Returns a direct URL.
+// Host the throwaway voiceover on a TEMPORARY public host (litterbox / catbox) — it returns a TRUE
+// direct-file URL (e.g. https://litter.catbox.moe/xxxx.wav) that JSON2Video can download and analyze,
+// and it auto-expires in 1h, so it never clutters Skalio's file-manager. (tmpfiles.org's /dl links did
+// not serve a clean raw file to JSON2Video, causing "Error analyzing file after download".)
 async function hostTempAudio(buffer, filename, contentType) {
   const form = new FormData();
-  form.append('file', new Blob([buffer], { type: contentType }), filename);
-  const res = await fetch('https://tmpfiles.org/api/v1/upload', { method: 'POST', body: form });
-  if (!res.ok) throw new Error(`tmp audio host ${res.status}`);
-  const json = await res.json().catch(() => ({}));
-  const page = json?.data?.url || '';
-  const dl = page.replace('https://tmpfiles.org/', 'https://tmpfiles.org/dl/');   // page URL → direct download
-  if (!/^https?:\/\//.test(dl)) throw new Error('tmp audio host returned no url');
-  return dl;
+  form.append('reqtype', 'fileupload');
+  form.append('time', '1h');
+  form.append('fileToUpload', new Blob([buffer], { type: contentType }), filename);
+  const res = await fetch('https://litterbox.catbox.moe/resources/internals/api.php', { method: 'POST', body: form });
+  if (!res.ok) throw new Error(`litterbox ${res.status}`);
+  const url = (await res.text()).trim();
+  if (!/^https?:\/\/\S+$/.test(url)) throw new Error(`litterbox bad response: ${url.slice(0, 120)}`);
+  return url;
 }
 
 /**
