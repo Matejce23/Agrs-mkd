@@ -920,10 +920,12 @@ app.post('/api/expansion/video-preview', requireAuth, expansionGate, async (req,
     (async () => {
       try {
         // clone-template often returns mainKeyword:null (topic lives in keywords/vertical) — derive it so the
-        // script is about the ACTUAL campaign topic, not a generic drift.
+        // script is about the ACTUAL campaign topic. The ARTICLE TITLE carries the exact angle → pass it too.
         const kw = tpl.mainKeyword || tpl.vertical || (Array.isArray(tpl.keywords) ? tpl.keywords.find(Boolean) : '') || '';
+        const articleTitle = tpl.articleTitle || tpl.articleName || '';
+        EXP_LOG(`video preview render: kw="${kw}" article="${articleTitle}" lang="${tpl.language}" prompt="${String(b.prompt || '').trim()}"`);
         const { fileUrl } = await renderVideoForTask(client, {
-          mainKeyword: kw, prompt: String(b.prompt || '').trim(),
+          mainKeyword: kw, articleTitle, prompt: String(b.prompt || '').trim(),
           language: tpl.language, templateKey: b.templateKey || 'ken-burns', vertical: tpl.vertical || 'general',
         });
         videoPreviews.set(previewId, { status: 'done', videoUrl: fileUrl, at: Date.now() });

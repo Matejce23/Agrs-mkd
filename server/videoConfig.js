@@ -39,6 +39,18 @@ export const TTS_URL = TTS_PROVIDER === 'openai'
 export const MAX_VIDEOS_PER_RUN = Math.max(1, Number(process.env.VIDEO_MAX_PER_RUN) || 25);
 export const SCENES_PER_VIDEO = Math.max(3, Math.min(10, Number(process.env.VIDEO_SCENES) || 6));
 
+// Caption look (CapCut-style by default). All env-overridable so the look can be tuned without a code change.
+// SUB_STYLE: 'boxed-word' (box jumps word-by-word), 'boxed-line', or 'classic' (outlined). SUB_FONT: any
+// Google Font name (Montserrat, Poppins, Anton, Bebas Neue…). SUB_BOX_COLOR: the highlight box color.
+export const SUB_STYLE = process.env.VIDEO_SUB_STYLE || 'boxed-word';
+export const SUB_FONT = process.env.VIDEO_SUB_FONT || 'Montserrat';
+export const SUB_SIZE = Math.max(40, Number(process.env.VIDEO_SUB_SIZE) || 96);
+export const SUB_BOX_COLOR = process.env.VIDEO_SUB_BOX_COLOR || '#7C3AED';   // vivid purple highlight
+export const SUB_WORD_COLOR = process.env.VIDEO_SUB_WORD_COLOR || '#FFFFFF';
+export const SUB_LINE_COLOR = process.env.VIDEO_SUB_LINE_COLOR || '#FFFFFF';
+export const SUB_POSITION = process.env.VIDEO_SUB_POSITION || 'bottom-center';
+export const SUB_MAX_WORDS = Math.max(1, Number(process.env.VIDEO_SUB_MAX_WORDS) || 3);
+
 // v1 template registry. Only Ken Burns is live; the others are documented placeholders so the UI + history
 // already know their labels when we add them. Ken Burns is built as a movie JSON in code (no template id).
 export const VIDEO_TEMPLATES = {

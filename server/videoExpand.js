@@ -10,6 +10,7 @@ import {
   SCRIPT_MODEL, SCRIPT_API_KEY, SCRIPT_URL,
   TTS_PROVIDER, TTS_MODEL, TTS_VOICE, TTS_API_KEY, TTS_URL, TTS_FORMAT, TTS_CONTENT_TYPE,
   SCENES_PER_VIDEO, videoConfigured, missingVideoConfig,
+  SUB_STYLE, SUB_FONT, SUB_SIZE, SUB_BOX_COLOR, SUB_WORD_COLOR, SUB_LINE_COLOR, SUB_POSITION, SUB_MAX_WORDS,
 } from './videoConfig.js';
 
 const VLOG = (...a) => { if (process.env.VIDEO_DEBUG !== 'off') console.log('[video]', ...a); };
@@ -19,9 +20,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // policy applies to spoken + on-screen text too. Kept short; the image pipeline has the full list.
 const SCRIPT_SYSTEM = `You write SHORT (~20-30 second, ~55-75 word) voiceover scripts for Facebook/Instagram 9:16 videos that drive RSOC search-arbitrage traffic to an informational article.
 
-ON-TOPIC (critical): the ENTIRE script — voiceover, captions AND scene queries — must be specifically about the campaign's MAIN KEYWORD topic (the product/service/subject). Never drift into generic "searching online", "browsing the web", "you're already searching for", laptops, or Google — those are off-topic and wrong. If the keyword is "jacuzzi hot tub clearance", the video is about hot tubs (backyard spas, relaxing in a hot tub, tubs being installed) — nothing else.
+ON-TOPIC (critical): the ENTIRE script — voiceover, captions AND scene queries — must be specifically about the campaign's exact angle. When an ARTICLE HEADLINE is provided, that headline IS the angle — sell THAT specific story (e.g. "unsold hot tubs" → the script is about unsold/overstock hot tubs, not hot tubs in general). Never drift into generic "searching online", "browsing the web", laptops, or Google — those are off-topic and wrong.
 
-STYLE: informational and curiosity-driven, never a hard sell. Hook in the first line, then 2-4 quick "what to know" beats, then a soft CTA to learn more. Sound like a helpful explainer, not an ad.
+STYLE (match this closely): punchy, vivid, benefit-driven — a scroll-stopping short-video hook, NOT a dry explainer. Open with a bold reframe or contrast, then build momentum, then a soft CTA. Short evocative sentences. Convey that it's a trend people are moving toward. Example of the exact tone/length wanted:
+"It's not just a walker — it's a revolution in senior mobility. Across America, seniors are choosing a device that's sleek, quiet, and built for effortless movement. It's transforming how people walk, and it's gaining attention. Learn more in the article."
+Mirror that structure and energy for THIS campaign's angle. End with a soft CTA such as "Learn more in the article." Keep it ~55-70 words.
 
 HARD COMPLIANCE — the following words/phrases are STRICTLY PROHIBITED in the voiceover, captions AND scene queries, no matter the context, in no shape or form, no exceptions:
 funded, fully funded, instant, pricing, approved, now, right now, government, covered, buy, sell, shop, deals, cash, money, free, paid, budget, cheap, today, near you, near your area, in your city, in your area, in your place, bad credit, low credit, guarantee, immediately, action now, action, future, funding, best, most, top, greatest, perfect, amazing, claim now, only today, close, near, no deposit, no down payment, limited offers, get yours, register inside, claim it, dont miss, start training, apply, get now, sign up, buy now, debt, jobs, job, wages, wage, hours, openings, for sale, quick, fast, only, limited, enhanced, guaranteed, tomorrow, near me, near your, deals, clearance, immediately, price, cost, Amazon, Apple, Google, Microsoft, Macy's, Gucci, Rolex, low rent.
@@ -35,12 +38,15 @@ OUTPUT: reply with ONLY a JSON object:
 - sceneQueries: literal, SAFE, on-topic stock-photo search phrases in ENGLISH (Pexels searches best in English), one per scene, concrete nouns/scenes — no brands, no text-in-image.`;
 
 // 1) SCRIPT — gpt-oss on Groq, JSON mode. Returns { voiceover, captions[], sceneQueries[] }.
-export async function generateScript({ mainKeyword, prompt, language = 'English' } = {}) {
+export async function generateScript({ mainKeyword, articleTitle, prompt, language = 'English' } = {}) {
   if (!SCRIPT_API_KEY) { const e = new Error('script model not configured (GROQ_API_KEY)'); e.status = 400; throw e; }
+  VLOG(`script gen: article="${articleTitle || ''}" kw="${mainKeyword || ''}" lang="${language}" brief="${prompt || ''}"`);
   const user = [
-    `Campaign main keyword: ${mainKeyword}`,
+    // The ARTICLE TITLE is the campaign's exact angle — anchor the whole script to it.
+    articleTitle ? `Campaign article headline (THIS is the exact angle — the video must sell this specific angle): "${articleTitle}"` : '',
+    `Campaign main keyword / topic: ${mainKeyword}`,
     `Campaign language: ${language}`,
-    prompt ? `Creator brief / angle: ${prompt}` : '',
+    prompt ? `Extra creator brief: ${prompt}` : '',
     '', 'Return the JSON object only.',
   ].filter(Boolean).join('\n');
   const reasoning = /gpt-oss|o1|o3|o4|deepseek-r/i.test(SCRIPT_MODEL);
@@ -152,11 +158,12 @@ export async function renderJson2Video({ voiceoverUrl, images = [], language = '
     })),
     elements: [
       { type: 'audio', src: voiceoverUrl },
-      // Auto-transcribed captions from the voiceover: BIG, ALL-CAPS, lower-third (muted-feed thumb-stop).
+      // Auto-transcribed captions: BIG, ALL-CAPS, trendy CapCut look — a coloured box that jumps word-by-word
+      // (boxed-word) in a modern Google Font, lower-third. All values env-overridable (VIDEO_SUB_*).
       { type: 'subtitles', language: langCode, settings: {
-        style: 'classic', position: 'bottom-center', 'all-caps': true, 'font-family': 'Oswald', 'font-size': 64,
-        'word-color': '#FFDD00', 'line-color': '#FFFFFF', 'outline-color': '#000000', 'outline-width': 6,
-        'max-words-per-line': 4,
+        style: SUB_STYLE, position: SUB_POSITION, 'all-caps': true, 'font-family': SUB_FONT, 'font-size': SUB_SIZE,
+        'word-color': SUB_WORD_COLOR, 'line-color': SUB_LINE_COLOR, 'box-color': SUB_BOX_COLOR,
+        'shadow-color': '#000000', 'outline-color': '#000000', 'outline-width': 4, 'max-words-per-line': SUB_MAX_WORDS,
       } },
     ],
   };
@@ -189,12 +196,12 @@ export async function renderJson2Video({ voiceoverUrl, images = [], language = '
  * Full pipeline for ONE video. Returns { fileUrl, script } where fileUrl is a Skalio file-manager URL
  * ready to drop into a campaign creative. `client` must expose uploadFileFromBuffer + uploadFileFromUrl.
  */
-export async function renderVideoForTask(client, { mainKeyword, prompt, language = 'English', templateKey = 'ken-burns', vertical = 'general' } = {}) {
+export async function renderVideoForTask(client, { mainKeyword, articleTitle, prompt, language = 'English', templateKey = 'ken-burns', vertical = 'general' } = {}) {
   if (!videoConfigured(templateKey)) { const e = new Error(`Video not configured — missing: ${missingVideoConfig(templateKey).join(', ')}`); e.status = 400; throw e; }
   const langCode = (String(language).includes(' - ') ? String(language).split(' - ')[1] : 'en').toLowerCase();
   const slug = String(mainKeyword || 'video').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
 
-  const script = await generateScript({ mainKeyword, prompt, language });
+  const script = await generateScript({ mainKeyword, articleTitle, prompt, language });
 
   // Voiceover → host it so the renderer can fetch it (audio elements need a URL).
   const voBuf = await synthesizeVoiceover(script.voiceover, {});
