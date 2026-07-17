@@ -206,8 +206,10 @@ export async function renderVideoForTask(client, { mainKeyword, prompt, language
   const estSeconds = Math.max(12, Math.min(45, (String(script.voiceover).split(/\s+/).filter(Boolean).length / 150) * 60));
   const renderUrl = await renderJson2Video({ voiceoverUrl: vo.URL, images, language, estSeconds });
 
-  // Final mp4 → host on Skalio's file-manager so Facebook can fetch it as the ad creative.
-  const file = await client.uploadFileFromUrl({ url: renderUrl, filename: `vid-${slug}-${Date.now()}.mp4`, contentType: 'video/mp4', vertical, language: langCode });
-  VLOG(`video hosted: ${file.URL}`);
-  return { fileUrl: file.URL, script };
+  // Use the JSON2Video-hosted .mp4 URL DIRECTLY as the creative. We do NOT re-upload it to Skalio's
+  // file-manager: that endpoint runs on Vercel (≈4.5 MB request-body cap) and 413s on a multi-MB video.
+  // Skalio accepts external public URLs for manual creatives (same as ads-spy image URLs), and Facebook
+  // downloads the file at campaign-creation time, so the render URL only needs to be live briefly (it is).
+  VLOG(`video hosted (json2video direct): ${renderUrl}`);
+  return { fileUrl: renderUrl, script };
 }
