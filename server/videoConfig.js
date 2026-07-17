@@ -39,12 +39,20 @@ export const TTS_URL = TTS_PROVIDER === 'openai'
 export const MAX_VIDEOS_PER_RUN = Math.max(1, Number(process.env.VIDEO_MAX_PER_RUN) || 25);
 export const SCENES_PER_VIDEO = Math.max(3, Math.min(10, Number(process.env.VIDEO_SCENES) || 6));
 
+// Render size/quality. Kept modest so the finished .mp4 fits Skalio's public /files upload (its endpoint
+// runs on Vercel ≈4.5 MB body cap). 720×1280 9:16 at high quality is small (Ken Burns compresses well) and
+// looks sharp on mobile. Bump via env if your uploads stay small; drop VIDEO_QUALITY to 'medium'/'low' if
+// they 413. (There's also a fallback to the JSON2Video URL if the upload is rejected.)
+export const VIDEO_WIDTH = Math.max(360, Number(process.env.VIDEO_WIDTH) || 720);
+export const VIDEO_HEIGHT = Math.max(640, Number(process.env.VIDEO_HEIGHT) || 1280);
+export const VIDEO_QUALITY = process.env.VIDEO_QUALITY || 'high';   // low | medium | high
+
 // Caption look (CapCut-style by default). All env-overridable so the look can be tuned without a code change.
 // SUB_STYLE: 'boxed-word' (box jumps word-by-word), 'boxed-line', or 'classic' (outlined). SUB_FONT: any
 // Google Font name (Montserrat, Poppins, Anton, Bebas Neue…). SUB_BOX_COLOR: the highlight box color.
 export const SUB_STYLE = process.env.VIDEO_SUB_STYLE || 'boxed-word';
 export const SUB_FONT = process.env.VIDEO_SUB_FONT || 'Montserrat';
-export const SUB_SIZE = Math.max(40, Number(process.env.VIDEO_SUB_SIZE) || 96);
+export const SUB_SIZE = Math.max(40, Number(process.env.VIDEO_SUB_SIZE) || 72);   // sized for 720-wide canvas
 export const SUB_BOX_COLOR = process.env.VIDEO_SUB_BOX_COLOR || '#7C3AED';   // vivid purple highlight
 export const SUB_WORD_COLOR = process.env.VIDEO_SUB_WORD_COLOR || '#FFFFFF';
 export const SUB_LINE_COLOR = process.env.VIDEO_SUB_LINE_COLOR || '#FFFFFF';

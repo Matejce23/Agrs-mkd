@@ -11,6 +11,7 @@ import {
   TTS_PROVIDER, TTS_MODEL, TTS_VOICE, TTS_API_KEY, TTS_URL, TTS_FORMAT, TTS_CONTENT_TYPE,
   SCENES_PER_VIDEO, videoConfigured, missingVideoConfig,
   SUB_STYLE, SUB_FONT, SUB_SIZE, SUB_BOX_COLOR, SUB_WORD_COLOR, SUB_LINE_COLOR, SUB_POSITION, SUB_MAX_WORDS,
+  VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_QUALITY,
 } from './videoConfig.js';
 
 const VLOG = (...a) => { if (process.env.VIDEO_DEBUG !== 'off') console.log('[video]', ...a); };
@@ -184,7 +185,7 @@ export async function renderJson2Video({ voiceoverUrl, images = [], language = '
   const perScene = Math.max(2.5, Math.min(6, Number(estSeconds) / images.length || 4));
 
   const movie = {
-    resolution: 'custom', width: 1080, height: 1920, quality: 'high',
+    resolution: 'custom', width: VIDEO_WIDTH, height: VIDEO_HEIGHT, quality: VIDEO_QUALITY,
     scenes: images.map((src, i) => ({
       duration: perScene,
       // resize:cover fills the whole 9:16 canvas (no letterbox bars); zoom = Ken Burns pan.
@@ -226,9 +227,22 @@ export async function renderJson2Video({ voiceoverUrl, images = [], language = '
   const e = new Error('json2video render timed out'); e.status = 504; throw e;
 }
 
+// Host the throwaway voiceover on a TEMPORARY public host (tmpfiles.org) — it only needs to live for the
+// ~1-minute render, then auto-expires, so it never clutters Skalio's file-manager. Returns a direct URL.
+async function hostTempAudio(buffer, filename, contentType) {
+  const form = new FormData();
+  form.append('file', new Blob([buffer], { type: contentType }), filename);
+  const res = await fetch('https://tmpfiles.org/api/v1/upload', { method: 'POST', body: form });
+  if (!res.ok) throw new Error(`tmp audio host ${res.status}`);
+  const json = await res.json().catch(() => ({}));
+  const page = json?.data?.url || '';
+  const dl = page.replace('https://tmpfiles.org/', 'https://tmpfiles.org/dl/');   // page URL → direct download
+  if (!/^https?:\/\//.test(dl)) throw new Error('tmp audio host returned no url');
+  return dl;
+}
+
 /**
- * Full pipeline for ONE video. Returns { fileUrl, script } where fileUrl is a Skalio file-manager URL
- * ready to drop into a campaign creative. `client` must expose uploadFileFromBuffer + uploadFileFromUrl.
+ * Full pipeline for ONE video. Returns { fileUrl, script } — fileUrl is a ready-to-use video creative URL.
  */
 export async function renderVideoForTask(client, { mainKeyword, articleTitle, prompt, language = 'English', templateKey = 'ken-burns', vertical = 'general' } = {}) {
   if (!videoConfigured(templateKey)) { const e = new Error(`Video not configured — missing: ${missingVideoConfig(templateKey).join(', ')}`); e.status = 400; throw e; }
@@ -237,20 +251,33 @@ export async function renderVideoForTask(client, { mainKeyword, articleTitle, pr
 
   const script = await generateScript({ mainKeyword, articleTitle, prompt, language });
 
-  // Voiceover → host it so the renderer can fetch it (audio elements need a URL).
+  // Voiceover → host it so the renderer can fetch it. Prefer the temporary host (keeps the file-manager
+  // clean); fall back to a Skalio upload only if the temp host is unreachable.
   const voBuf = await synthesizeVoiceover(script.voiceover, {});
-  const vo = await client.uploadFileFromBuffer({ buffer: voBuf, filename: `vo-${slug}-${Date.now()}.${TTS_FORMAT}`, contentType: TTS_CONTENT_TYPE, vertical, language: langCode });
-  VLOG(`voiceover hosted: ${vo.URL}`);
+  let voUrl;
+  try {
+    voUrl = await hostTempAudio(voBuf, `vo-${slug}.${TTS_FORMAT}`, TTS_CONTENT_TYPE);
+    VLOG(`voiceover hosted (temp): ${voUrl}`);
+  } catch (e) {
+    const vo = await client.uploadFileFromBuffer({ buffer: voBuf, filename: `vo-${slug}-${Date.now()}.${TTS_FORMAT}`, contentType: TTS_CONTENT_TYPE, vertical, language: langCode });
+    voUrl = vo.URL;
+    VLOG(`temp audio host failed (${e.message}) — used Skalio upload: ${voUrl}`);
+  }
 
   const images = await fetchStock(script.sceneQueries, SCENES_PER_VIDEO);
   // Estimate VO length (~150 wpm) so scene durations roughly span the voiceover.
   const estSeconds = Math.max(12, Math.min(45, (String(script.voiceover).split(/\s+/).filter(Boolean).length / 150) * 60));
-  const renderUrl = await renderJson2Video({ voiceoverUrl: vo.URL, images, language, estSeconds });
+  const renderUrl = await renderJson2Video({ voiceoverUrl: voUrl, images, language, estSeconds });
 
-  // Use the JSON2Video-hosted .mp4 URL DIRECTLY as the creative. We do NOT re-upload it to Skalio's
-  // file-manager: that endpoint runs on Vercel (≈4.5 MB request-body cap) and 413s on a multi-MB video.
-  // Skalio accepts external public URLs for manual creatives (same as ads-spy image URLs), and Facebook
-  // downloads the file at campaign-creation time, so the render URL only needs to be live briefly (it is).
-  VLOG(`video hosted (json2video direct): ${renderUrl}`);
-  return { fileUrl: renderUrl, script };
+  // Host the finished .mp4 on Skalio's file-manager (Skalio's async pipeline wants a file-manager file for
+  // video ads). The render is kept small (720p) so it fits the public /files upload cap. If the upload is
+  // still rejected (e.g. too large), fall back to the JSON2Video URL directly.
+  try {
+    const file = await client.uploadFileFromUrl({ url: renderUrl, filename: `vid-${slug}-${Date.now()}.mp4`, contentType: 'video/mp4', vertical, language: langCode });
+    VLOG(`video hosted (skalio file-manager): ${file.URL}`);
+    return { fileUrl: file.URL, script };
+  } catch (e) {
+    VLOG(`Skalio video upload failed (${e?.status} ${e?.message}) — falling back to JSON2Video direct URL`);
+    return { fileUrl: renderUrl, script };
+  }
 }
