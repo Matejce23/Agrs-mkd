@@ -26,6 +26,7 @@ export const PREDICTO_DOMAINS = [
   'therocketsscience.com', 'query-pilot.com', 'familylifespace.com', 'analogaudiohub.com',
   'wealthyandstylish.com', 'traveler-door.com', 'butterflyarchive.com', 'normapproves.com',
   'quizquests.com', 'instructseek.com', 'theinkforager.com', 'storyimagur.com', 'sportfoy.com',
+  'searchpredictor.com',
 ];
 
 // Mine landing domains (auto = rotate across these).
