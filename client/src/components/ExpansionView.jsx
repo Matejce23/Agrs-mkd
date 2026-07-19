@@ -89,7 +89,8 @@ export default function ExpansionView({ user } = {}) {
     catch (e) { setErr(e.message); } finally { setBusy(''); }
   }
   async function loadHistory() {
-    try { const h = (await getExpansionHistory()).history || []; const m = {}; for (const x of h) { const k = String(x.sourceFbId); m[k] = (m[k] || 0) + 1; } setExpanded(m); } catch { /* */ }
+    // Map each source campaign → TOTAL expansion campaigns created from it (same number the History tab shows).
+    try { const h = (await getExpansionHistory()).history || []; const m = {}; for (const x of h) { const k = String(x.sourceFbId); m[k] = (m[k] || 0) + (Number(x.total) || 0); } setExpanded(m); } catch { /* */ }
   }
   useEffect(() => { loadHistory(); }, []);   // tags only; campaigns are fetched on demand
 
@@ -180,7 +181,7 @@ export default function ExpansionView({ user } = {}) {
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
             <tr>
-              <th style={th}>Creative</th><th style={th}>Campaign</th><th style={th}>Feed</th>
+              <th style={th}>Total exp</th><th style={th}>Campaign</th><th style={th}>Feed</th>
               <th style={th}>Cost</th><th style={th}>Rev</th><th style={th}>Profit</th>
               <th style={th}>ROI</th><th style={th}>TS RPC</th><th style={th}>CTR</th><th style={th}>Days</th><th style={th}></th>
             </tr>
@@ -196,7 +197,9 @@ export default function ExpansionView({ user } = {}) {
               return (
                 <React.Fragment key={c.fbId || c.name}>
                   <tr>
-                    <td style={td}><span style={{ color: 'var(--text-muted)' }}>—</span></td>
+                    <td style={td}>{exCount > 0
+                      ? <span title={`${exCount} expansion campaigns created from this source`} style={{ fontWeight: 700, fontSize: 13, padding: '2px 9px', borderRadius: 999, background: 'rgba(22,163,74,0.14)', color: 'var(--success,#16a34a)' }}>{exCount}</span>
+                      : <span style={{ color: 'var(--text-muted)' }}>—</span>}</td>
                     <td style={{ ...td, maxWidth: 360 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {exCount ? <span title={`expanded ${exCount}×`} style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 999, color: '#fff', background: 'var(--success,#16a34a)', flexShrink: 0 }}>EXPANDED{exCount > 1 ? ` ×${exCount}` : ''}</span>
