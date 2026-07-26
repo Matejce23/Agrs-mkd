@@ -34,6 +34,8 @@ export default function ExpansionView({ user } = {}) {
   const [job, setJob] = useState(null);
   const [note, setNote] = useState('');
   const [minCost, setMinCost] = useState('');
+  const [minDays, setMinDays] = useState('2');    // days running (was hardcoded 2)
+  const [minRoi, setMinRoi] = useState('20');     // ROI % (was hardcoded 20%); sent as a ratio
   const [expanded, setExpanded] = useState({});      // sourceFbId -> times expanded (from history)
   const [filter, setFilter] = useState('all');       // all | expanded | not
   const [details, setDetails] = useState({});        // fbId -> { mainKeyword, keywords, language }
@@ -85,7 +87,14 @@ export default function ExpansionView({ user } = {}) {
   // Campaigns load ON THE FETCH BUTTON (not automatically).
   async function load() {
     setErr(''); setBusy('load');
-    try { setRows((await getExpansionCampaigns({ minCost: Number(minCost) || 0 })).campaigns || []); }
+    // ROI is entered as a percent in the UI but the API filters on a ratio (0.20 = 20%).
+    try {
+      setRows((await getExpansionCampaigns({
+        minCost: Number(minCost) || 0,
+        minDays: Number(minDays) || 0,
+        minRoi: (Number(minRoi) || 0) / 100,
+      })).campaigns || []);
+    }
     catch (e) { setErr(e.message); } finally { setBusy(''); }
   }
   async function loadHistory() {
@@ -156,9 +165,17 @@ export default function ExpansionView({ user } = {}) {
     <div className="main">
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
         <h1>AI Expansion</h1>
-        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>running ≥ 2 days · ROI ≥ 20% · scheduled for tomorrow</span>
+        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>running ≥ {Number(minDays) || 0} days · ROI ≥ {Number(minRoi) || 0}% · scheduled for tomorrow</span>
       </div>
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 14, flexWrap: 'wrap', margin: '12px 0' }}>
+        <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4 }}>Min days running
+          <input type="number" min="0" value={minDays} onChange={(e) => setMinDays(e.target.value)} placeholder="2"
+            style={{ width: 110, padding: '7px 9px', fontSize: 13, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)' }} />
+        </label>
+        <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4 }}>Min ROI (%)
+          <input type="number" value={minRoi} onChange={(e) => setMinRoi(e.target.value)} placeholder="20"
+            style={{ width: 100, padding: '7px 9px', fontSize: 13, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)' }} />
+        </label>
         <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4 }}>Min cost ($)
           <input type="number" min="0" value={minCost} onChange={(e) => setMinCost(e.target.value)} placeholder="0"
             style={{ width: 90, padding: '7px 9px', fontSize: 13, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)' }} />
@@ -188,7 +205,7 @@ export default function ExpansionView({ user } = {}) {
           </thead>
           <tbody>
             {rows == null && <tr><td style={td} colSpan={11}>Click <b>Fetch campaigns</b> to load.</td></tr>}
-            {rows && rows.length === 0 && <tr><td style={td} colSpan={11}>No campaigns match (ROI ≥ 20% · 2+ days · min cost).</td></tr>}
+            {rows && rows.length === 0 && <tr><td style={td} colSpan={11}>No campaigns match (ROI ≥ {Number(minRoi) || 0}% · {Number(minDays) || 0}+ days · min cost ${Number(minCost) || 0}).</td></tr>}
             {(rows || []).filter((c) => filter === 'all' || (filter === 'expanded' ? expanded[String(c.fbId)] : !expanded[String(c.fbId)])).map((c) => {
               const e = getExp(c.fbId);
               const bd = breakdown[c.fbId];

@@ -794,9 +794,12 @@ const expansionGate = (req, res, next) => canExpand(req.user.sub) ? next() : res
 app.get('/api/expansion/campaigns', requireAuth, expansionGate, async (req, res) => {
   try {
     const client = buildClient(req.user.sub);
-    const minDays = Number(req.query.minDays) || 2;
-    const minRoi = req.query.minRoi != null ? Number(req.query.minRoi) : 0.20;
-    const minCost = Number(req.query.minCost) || 0;
+    // All three come from the UI filter row. Parsed so an explicit 0 is honoured (a plain `||` would
+    // silently fall back to the default and make "0 days" / "0% ROI" impossible to select).
+    const numOr = (v, dflt) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : dflt);
+    const minDays = numOr(req.query.minDays, 2);
+    const minRoi = numOr(req.query.minRoi, 0.20);   // ratio (0.20 = 20%); the UI sends percent/100
+    const minCost = numOr(req.query.minCost, 0);
     const campaigns = await listExpandableCampaigns(client, { minDays, minRoi, minCost });
     // Auto-probe the TOP campaign (clone-template only — fast) so opening the screen surfaces the recon log.
     if (campaigns[0]) { try { await probeCampaign(client, { fbId: campaigns[0].fbId, uuid: campaigns[0].uuid, name: campaigns[0].name }); } catch (e) { EXP_LOG('auto-probe failed:', e?.message || e); } }
