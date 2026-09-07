@@ -8,7 +8,26 @@ const inp = { background: 'var(--bg)', border: '1px solid var(--border)', border
 // Launch from a CSV instead of the ad-spy scan. Parses keyword;headline rows, resolves them
 // (fresh = AI keywords, existing = existing articles in a feed), shows readiness + count, then
 // hands the prepared items to the parent's normal launch path.
-export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', busy, canFormat = false, onClose, onLaunch }) {
+const CAT_LABEL = { none: 'No special', credit: 'Credit', employment: 'Employment', housing: 'Housing' };
+
+// Which (feed, category) pairs in this CSV have no matching Auto preset. launchOne hard-skips those
+// rows, so without this warning a CSV of Housing keywords just silently launches nothing.
+function coverageGaps({ presetSel, counts, feeds, coverageByFeed, bidStrategyByFeed }) {
+  if (presetSel !== 'auto' || !counts || !coverageByFeed) return [];
+  const gaps = [];
+  for (const cat of ['credit', 'employment', 'housing', 'none']) {
+    if (!counts[cat]) continue;
+    for (const f of feeds) {
+      const strat = (bidStrategyByFeed || {})[f] === 'lc' ? 'lc' : 'troas';
+      const cov = (coverageByFeed[f] || {})[strat] || {};
+      if (cov[cat] === false) gaps.push({ feed: f, cat, strat, rows: counts[cat] });
+    }
+  }
+  return gaps;
+}
+
+export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', busy, canFormat = false,
+  presetSel = 'auto', coverageByFeed = null, bidStrategyByFeed = null, onClose, onLaunch }) {
   const [mode, setMode] = useState('fresh');           // fresh | existing
   const [feed, setFeed] = useState('mine');
   const [format, setFormat] = useState('basic');       // basic = keyword;headline | langgeo = +lang;geo | full = +pills;lang;geo
@@ -73,6 +92,13 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
   const effLoaded = launchItems.length;
   const campaigns = effLoaded * feedsCount * langMult;
   const canLaunch = prep && effLoaded > 0 && !busy && phase !== 'preparing';
+  // Auto-preset coverage check for the categories actually present in this CSV.
+  const launchFeeds = mode === 'existing' ? [feed] : feeds;
+  const gaps = useMemo(
+    () => coverageGaps({ presetSel, counts: prep?.categoryCounts, feeds: launchFeeds, coverageByFeed, bidStrategyByFeed }),
+    [presetSel, prep, launchFeeds.join(','), coverageByFeed, bidStrategyByFeed],
+  );
+  const skippedRows = [...new Set(gaps.map((g) => g.cat))].reduce((s, c) => s + (prep?.categoryCounts?.[c] || 0), 0);
 
   const formatHint = mode === 'fresh'
     ? (fullFmt ? 'main-keyword;headline;pills;lang;geo' : geoFmt ? 'main-keyword;headline;lang;geo' : 'main-keyword;headline')
@@ -158,6 +184,36 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
                 </div>
                 <div style={{ fontSize: 11.5, opacity: 0.75, marginTop: 3 }}>
                   Launching rows <b>{skipN + 1}</b>–<b>{skipN + effLoaded}</b>. Page through a big file: 0 / 150, then 150 / 150, then 300 / 150… (leave launch blank for all remaining).
+                </div>
+              </div>
+            )}
+            {prep.categoryCounts && (
+              <div style={{ marginTop: 8 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
+                  Special ad category (same classifier the preview uses):
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {['housing', 'credit', 'employment', 'none'].filter((c) => prep.categoryCounts[c]).map((c) => (
+                    <span key={c} style={{ fontSize: 11.5, padding: '2px 9px', borderRadius: 999, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                      {CAT_LABEL[c]} <b>{prep.categoryCounts[c]}</b>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {gaps.length > 0 && (
+              <div style={{ marginTop: 10, padding: '9px 11px', borderRadius: 8, border: '1px solid var(--danger)', background: 'var(--danger-soft, transparent)' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--danger)', marginBottom: 4 }}>
+                  ⚠ {skippedRows} row{skippedRows === 1 ? '' : 's'} will be skipped — missing Auto preset
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.55 }}>
+                  {gaps.map((g, i) => (
+                    <div key={i}>
+                      {FEEDS.find((f) => f.id === g.feed)?.label || g.feed} has no <b>{CAT_LABEL[g.cat]}</b> preset
+                      for {g.strat === 'lc' ? 'Lowest Cost' : 'Target ROAS'} — its {g.rows} row{g.rows === 1 ? '' : 's'} won't launch.
+                    </div>
+                  ))}
+                  <div style={{ marginTop: 4 }}>Add the missing preset in Skalio, or switch that feed's Bid Strategy, then press Preview to refresh preset coverage.</div>
                 </div>
               </div>
             )}

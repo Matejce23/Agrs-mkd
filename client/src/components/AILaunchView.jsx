@@ -993,6 +993,7 @@ export default function AILaunchView({ user } = {}) {
       {csvOpen && (
         <CsvLaunchModal
           feeds={p.feeds} langCount={1 + (p.extraLanguages?.length || 0)} language={p.language} busy={busy} canFormat={canCsvFormat}
+          presetSel={p.presetSel} coverageByFeed={opts.presetCoverageByFeed} bidStrategyByFeed={p.bidStrategyByFeed}
           onClose={() => setCsvOpen(false)} onLaunch={doCsvLaunch}
         />
       )}

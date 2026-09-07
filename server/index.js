@@ -758,6 +758,13 @@ app.post('/api/launch/csv/prepare', requireAuth, async (req, res) => {
       articleByFeed: null, articleModeByFeed: {}, ...extra,
     });
 
+    // Special-category tally, so the modal can warn BEFORE launching that a category present in the
+    // CSV has no matching preset — those rows are hard-skipped by launchOne (Auto preset mode), which
+    // otherwise looks like "the CSV silently ignored my special categories".
+    const tallyCategories = (list) => list.reduce((acc, it) => {
+      const c = it.category || 'none'; acc[c] = (acc[c] || 0) + 1; return acc;
+    }, { none: 0, credit: 0, employment: 0, housing: 0 });
+
     if (mode === 'fresh') {
       // Attach per-row overrides (pills/lang/geo) when present — the runner reads item.pills/csvLang/csvGeo.
       const items = rows.map((r) => mkItem(r.keyword, r.headline, {
@@ -765,7 +772,7 @@ app.post('/api/launch/csv/prepare', requireAuth, async (req, res) => {
         ...(r.csvLang ? { csvLang: r.csvLang } : {}),
         ...(r.csvGeo.length ? { csvGeo: r.csvGeo } : {}),
       }));
-      return res.json({ mode, items, total: items.length, loaded: items.length, notFound: [] });
+      return res.json({ mode, items, total: items.length, loaded: items.length, notFound: [], categoryCounts: tallyCategories(items) });
     }
 
     // existing: resolve each keyword to an article in the feed (sequential — gentle on the old API).
@@ -782,7 +789,7 @@ app.post('/api/launch/csv/prepare', requireAuth, async (req, res) => {
       if (art && art.articleId) items.push(mkItem(r.keyword, r.headline, { articleByFeed: { [feed]: art }, articleModeByFeed: { [feed]: 'manual' } }));
       else notFound.push(r.keyword);
     }
-    return res.json({ mode, feed, items, total: rows.length, loaded: items.length, notFound });
+    return res.json({ mode, feed, items, total: rows.length, loaded: items.length, notFound, categoryCounts: tallyCategories(items) });
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
 });
 
