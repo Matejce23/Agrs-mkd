@@ -46,9 +46,15 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
 
   // Parse the raw file text into rows for the current format. basic = keyword;headline (headline may
   // contain ';'). langgeo = keyword;headline;lang;geo (4 fields). full = keyword;headline;pills;lang;geo (5 fields).
+  // A header line ("main keyword;headline;lang;geo") would otherwise become a real campaign whose
+  // keyword is literally "main keyword" — drop it if the first row's first field looks like a header.
+  const isHeaderRow = (line) => /^(main[\s_-]*keyword|keyword|kw)$/i.test(String(line).split(';')[0].trim());
+
   const rows = useMemo(() => {
     if (!rawText) return null;
-    const out = String(rawText).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+    const lines = String(rawText).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length && isHeaderRow(lines[0])) lines.shift();
+    const out = lines.map((l) => {
       if (fullFmt) {
         const [keyword = '', headline = '', pills = '', lang = '', geo = ''] = l.split(';').map((s) => s.trim());
         return keyword ? { keyword, headline, pills, lang, geo } : null;

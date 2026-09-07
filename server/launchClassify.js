@@ -79,6 +79,8 @@ export function geoForLanguage(lang, scrapeLang, scrapeGeo) {
 //   • House/Housing/Home(s)/Apartment(s)/Rent/Rent-To-Own -> Housing
 //       (this also routes "Housing Grants" and "Home Loan" -> Housing as required)
 //   • Grants / Scholarships / Loans / Insurance / Credit / Mortgage -> Credit (FB "Financial products & services")
+//   • Financing / finance / payments / payment plans -> Credit (same FB category: a payment plan or
+//     financing offer IS a financial service, even when the product itself is a trailer or a hot tub)
 //   • Careers / Jobs / Training / Visa -> Employment
 //   • otherwise -> No Special
 // Per the bot-ai guide: Housing triggers ONLY on house/apartment words.
@@ -86,8 +88,15 @@ export const HOUSING_TERMS = ['house', 'apartment', 'housing']; // house(s), apa
 export const CREDIT_TERMS = [
   'scholarship', 'loan', 'mortgage', 'insurance', 'credit', 'rent to own', 'rent-to-own', 'lease to own', 'lease-to-own',
   'grant', 'pay monthly', 'installment', 'pay', 'funding', 'funded',
+  // 'payment' covers "payment plans" and "monthly payments". NOTE: plain 'pay' above is whole-word
+  // (\bpays?\b) so it does NOT match "payments" — that gap put financing offers in No-special.
+  'payment',
   'assistance program', 'trial', 'clinical trial',
 ];
+// leading-boundary credit terms: "financ" catches finance / finances / financing / financed /
+// financial (and the French "financement"), which whole-word matching misses entirely. Meta treats
+// financing and payment-plan offers as Financial Products & Services, so they must not stay No-special.
+export const CREDIT_LEAD = ['financ'];
 export const EMPLOYMENT_TERMS = ['career', 'job', 'training', 'visa'];
 // leading-boundary employment terms: "work" catches work/working/workforce and
 // phrases like "Work In Spain As Construction" (but not network/artwork).
@@ -116,7 +125,7 @@ export function classifyCategory(keyword) {
   const k = (keyword || '').toLowerCase();
   if (word('lawyer').test(k)) return 'none';        // lawyer override (incl. "housing lawyers")
   if (anyWord(k, HOUSING_TERMS)) return 'housing';  // housing words first -> handles grants/loan exceptions
-  if (anyWord(k, CREDIT_TERMS)) return 'credit';
+  if (anyWord(k, CREDIT_TERMS) || anyLead(k, CREDIT_LEAD)) return 'credit';
   if (anyWord(k, EMPLOYMENT_TERMS) || anyLead(k, EMPLOYMENT_LEAD)) return 'employment';
   return 'none';
 }

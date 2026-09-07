@@ -23,6 +23,21 @@ test('classifyCategory — credit (scholarship/loan/grant/rent-to-own/lease/pay/
     assert.equal(classifyCategory(k), 'credit', k);
 });
 
+test('classifyCategory — credit (financing / finance / payments / payment plans)', () => {
+  for (const k of ['dump trailer financing options', 'skid steer financing plans', 'camper van finance plans',
+    'atv financing plans', 'utility trailer monthly payments', 'hot tub payment plans',
+    'storage shed payment plans', 'shipping container home financing', 'formation cariste financement',
+    'car finance', 'financed equipment guide'])
+    assert.equal(classifyCategory(k), 'credit', k);
+});
+
+test('financ-/payment additions do not over-match unrelated keywords', () => {
+  // "installation" must not trip "installment"; these stay No special.
+  for (const k of ['walk in tub installation options', 'artificial grass installation guide',
+    'ducted air conditioning installation', 'home battery storage guide', 'Police Impound Suvs'])
+    assert.equal(classifyCategory(k), 'none', k);
+});
+
 test('housing word beats credit (Rent To Own House -> housing)', () => {
   assert.equal(classifyCategory('Rent To Own House'), 'housing');     // house wins over "rent to own"
   assert.equal(classifyCategory('Rent To Own Motorcycle'), 'credit'); // no house -> credit
