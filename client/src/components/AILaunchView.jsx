@@ -92,6 +92,16 @@ function ArticleField({ feed, value, language, onPick }) {
   );
 }
 
+// Ad-spy VIDEO ads return a bare .mp4 in media_url (and carry no media_url_gcs image copy), so the
+// scraped "image" can actually be a video. Rendering it in an <img> is what produced blank cards.
+export const isVideoUrl = (u) => /\.(mp4|mov|webm|m4v)(\?|#|$)/i.test(String(u || ''));
+function Media({ url, style, onClick, title, controls = false }) {
+  if (!url) return null;
+  return isVideoUrl(url)
+    ? <video src={url} style={style} onClick={onClick} title={title} controls={controls} muted playsInline preload="metadata" />
+    : <img src={url} alt="" style={style} onClick={onClick} title={title} />;
+}
+
 const inp = { padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg)', color: 'var(--text)', fontSize: 14 };
 const sel = { ...inp, background: 'var(--surface)' };
 const lbl = { fontSize: 12, color: 'var(--text-muted)', marginBottom: 5, display: 'block' };
@@ -305,6 +315,12 @@ export default function AILaunchView({ user } = {}) {
       if (p.apiVersion !== 'v1') { setErr('Prompts-mode creatives run on the New Api only — set API version to New Api.'); return; }
     }
     if (p.presetSel === 'custom' && p.apiVersion !== 'v1') { setErr('Custom Preset runs on the New Api only — set API version to New Api.'); return; }
+    if (p.creativeMode === 'video') {
+      if (p.apiVersion !== 'v1') { setErr('Competitor video runs on the New Api only — set API version to New Api.'); return; }
+      const withVideo = items.filter((it) => (it.images || []).some((im) => isVideoUrl(im.URL))).length;
+      if (!withVideo) { setErr('No competitor videos in this preview — set Media type to Video and press Preview again.'); return; }
+      if (withVideo < items.length && !window.confirm(`${items.length - withVideo} of ${items.length} keyword(s) have no competitor video and will be skipped. Continue?`)) return;
+    }
     const cc = items.reduce((a, it) => { a[it.category] = (a[it.category] || 0) + 1; return a; }, {});
     const langCount = 1 + (p.extraLanguages?.length || 0);   // scrape language + extras
     const breakdown = Object.entries(cc).map(([k, v]) => `${CAT[k][0]}: ${v}`).join(', ');
@@ -600,7 +616,18 @@ export default function AILaunchView({ user } = {}) {
         <div style={GROUP_HEAD}>Creative</div>
         <div style={GROUP_GRID}>
           <div style={field}><label style={lbl}>Creative</label>
-            <select style={sel} value={p.creativeMode} onChange={(e) => set('creativeMode', e.target.value)}><option value="manual">Competitor image (1:1)</option><option value="ai">AI-generated</option></select></div>
+            <select style={sel} value={p.creativeMode} onChange={(e) => set('creativeMode', e.target.value)}>
+              <option value="manual">Competitor image (1:1)</option>
+              <option value="ai">AI-generated</option>
+              <option value="video">Competitor video (1:1)</option>
+            </select>
+            {p.creativeMode === 'video' && (
+              <div style={{ fontSize: 11, color: p.mediaType === 'image' ? 'var(--danger)' : 'var(--text-muted)', marginTop: 5, lineHeight: 1.45 }}>
+                {p.mediaType === 'image'
+                  ? 'Set Media type to Video (or Both) — an Image scan finds no videos to launch.'
+                  : 'Each competitor video is re-hosted on Skalio’s file manager, then launched as a single-video ad. New Api only. Videos over ~4.5 MB are rejected by the upload and that keyword is reported as failed.'}
+              </div>
+            )}</div>
           <div style={field}><label style={lbl}>Aspect ratio (AI image)</label>
             <select style={sel} value={p.aspectRatio} onChange={(e) => set('aspectRatio', e.target.value)} title="Aspect ratio for gpt-image creatives (AI / fixed images)">
               <option value="1:1">1:1 (square)</option>
@@ -764,7 +791,7 @@ export default function AILaunchView({ user } = {}) {
                   <button onClick={() => removeItem(i)} aria-label="Remove" style={{ position: 'absolute', top: 9, right: 9, width: 30, height: 30, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.55)', color: '#fff', cursor: 'pointer', fontSize: 17, lineHeight: '30px', padding: 0 }}>×</button>
                   {it.fixedCount > 0 && <span style={{ position: 'absolute', top: 9, left: 9, fontSize: 12, padding: '3px 10px', borderRadius: 999, background: 'rgba(180,120,0,0.85)', color: '#fff' }}>fixing {it.fixedCount}</span>}
                   {(it.images?.[0]?.URL || it.fixCreatives?.[0]?.referenceFile?.url)
-                    ? <img src={it.images?.[0]?.URL || it.fixCreatives[0].referenceFile.url} alt="" onClick={() => setModalIndex(i)} title="Click to preview all images" style={{ width: '100%', height: 180, objectFit: 'cover', display: 'block', cursor: 'zoom-in' }} />
+                    ? <Media url={it.images?.[0]?.URL || it.fixCreatives[0].referenceFile.url} onClick={() => setModalIndex(i)} title="Click to preview all creatives" style={{ width: '100%', height: 180, objectFit: 'cover', display: 'block', cursor: 'zoom-in', background: 'var(--surface-2)' }} />
                     : <div style={{ width: '100%', height: 180, background: 'var(--surface-2)' }} />}
                   <div style={{ padding: '12px 14px' }}>
                     <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Main keyword</label>
@@ -781,7 +808,17 @@ export default function AILaunchView({ user } = {}) {
                         <option value="employment">Employment</option>
                         <option value="housing">Housing</option>
                       </select>
-                      <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{it.competitors} ads · {it.imageCount} img{it.fixedCount > 0 ? ` (${it.fixedCount} fix)` : ''}</span>
+                      {(() => {
+                        const vids = (it.images || []).filter((im) => isVideoUrl(im.URL)).length;
+                        const imgs = (it.imageCount || 0) - vids;
+                        return (
+                          <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                            {it.competitors} ads · {imgs > 0 ? `${imgs} img` : ''}{imgs > 0 && vids > 0 ? ' · ' : ''}
+                            {vids > 0 ? <span style={{ color: 'var(--warning)' }}>{vids} vid</span> : ''}
+                            {it.fixedCount > 0 ? ` (${it.fixedCount} fix)` : ''}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 7, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.geo?.length ? it.geo.slice(0, 6).join(', ') : 'no geo'}</div>
                     {it.fixedCount > 0 && <div onClick={() => setModalIndex(i)} style={{ fontSize: 12.5, color: '#c98a00', marginTop: 7, cursor: 'pointer', textDecoration: 'underline' }}>⚠ {it.fixedCount} image{it.fixedCount > 1 ? 's' : ''} need fixing</div>}
@@ -868,8 +905,10 @@ export default function AILaunchView({ user } = {}) {
                         title="Drop this image — campaign launches without it"
                         style={{ position: 'absolute', top: 8, right: 8, width: 26, height: 26, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.6)', color: '#fff', cursor: 'pointer', fontSize: 15, lineHeight: '26px', padding: 0, zIndex: 2 }}>×</button>
                     )}
-                    <img src={im.url} alt="" style={{ width: '100%', height: 'auto', display: 'block', background: 'var(--surface-2)' }} />
-                    <div style={{ padding: '7px 9px', fontSize: 11.5, color: tag.c }}>{tag.t}</div>
+                    <Media url={im.url} controls style={{ width: '100%', height: 'auto', display: 'block', background: 'var(--surface-2)' }} />
+                    <div style={{ padding: '7px 9px', fontSize: 11.5, color: tag.c }}>
+                      {isVideoUrl(im.url) ? '🎬 Video — preview only, see note below' : tag.t}
+                    </div>
                   </div>
                 );
               })}
@@ -881,6 +920,19 @@ export default function AILaunchView({ user } = {}) {
               ))}
             </div>
             {total === 0 && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 12 }}>No images left — this campaign can’t launch. Remove the card or re-preview.</div>}
+            {creatives.some((c) => isVideoUrl(c.url)) && (
+              p.creativeMode === 'video'
+                ? <div style={{ fontSize: 11.5, color: 'var(--success)', marginTop: 12, lineHeight: 1.5, border: '1px solid var(--success)', borderRadius: 8, padding: '9px 11px' }}>
+                    <b>Will launch as a single-video ad.</b> At launch each video is downloaded and re-hosted on
+                    Skalio’s file manager, then sent as a manual creative with <code>format: "single"</code>.
+                    Videos over ~4.5 MB fail the upload and that keyword is reported as failed.
+                  </div>
+                : <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 12, lineHeight: 1.5, border: '1px solid var(--danger)', borderRadius: 8, padding: '9px 11px' }}>
+                    <b>This is a video, but Creative is set to “{p.creativeMode === 'ai' ? 'AI-generated' : 'Competitor image'}”.</b>{' '}
+                    Switch Creative to <b>Competitor video (1:1)</b> to launch it as a video ad — otherwise the
+                    <code>.mp4</code> goes out as an image file and Skalio/Facebook will reject it.
+                  </div>
+            )}
             {modalItem.fixedCount > 0 && (
               <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 12, lineHeight: 1.4 }}>
                 Flagged images shown here are the original references. gpt-image-2-low generates the compliant version at launch; it isn’t shown here.

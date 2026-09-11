@@ -2,7 +2,7 @@
 // they're testable. Preview returns rich, editable items; run launches the exact
 // items it's given (after the user deletes any), with per-category presets.
 
-import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative } from './aiLaunch.js';
+import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative, isVideoUrl } from './aiLaunch.js';
 import { buildPublicLaunchPayload } from './aiLaunchV1.js';
 import { DEFAULT_FEEDS, pickFeedDomain } from './launchConfig.js';
 import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normalizeMainKeyword, cleanMainKeyword, geoForLanguage } from './launchClassify.js';
@@ -41,6 +41,35 @@ export function fillPillBlock(pills) {
 const TIMEZONE = process.env.BOT_TIMEZONE || 'Europe/Skopje';
 const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 export const normKeyword = (k) => (k || '').trim().toLowerCase();
+
+// ---- Competitor-video creatives ----------------------------------------------------------------
+// Ad-spy hands back a raw adheart .mp4. Facebook can't reliably fetch that, and Skalio's async
+// pipeline wants a file-manager file for video ads (same conclusion videoExpand.js reached), so the
+// video is downloaded and re-hosted on /public/v1/files before it becomes a creative.
+// Cached per SOURCE url for the process: competitors reuse the same video across many keywords, and
+// re-uploading it per keyword × feed × language would be slow and burn the upload quota.
+const VIDEO_HOST_CACHE = new Map();   // adspy mp4 url -> skalio file-manager url
+export function _clearVideoHostCache() { VIDEO_HOST_CACHE.clear(); }   // test hook
+
+async function rehostCompetitorVideos(client, urls, { language = 'en', vertical = 'general' } = {}) {
+  const out = [];
+  for (const src of urls) {
+    const hit = VIDEO_HOST_CACHE.get(src);
+    if (hit) { out.push(hit); continue; }
+    // Bounded inside the client: the source is rejected on Content-Length BEFORE any bytes are pulled
+    // when it exceeds Skalio's ~4.5 MB /public/v1/files cap, aborted mid-stream if it lies about its
+    // length, and abort-timed-out if the CDN hangs. Any of those throws, and launchOne turns it into a
+    // per-keyword failure rather than launching a creative Facebook would reject anyway.
+    const file = await client.uploadFileFromUrl({
+      url: src, filename: `adspy-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.mp4`,
+      contentType: 'video/mp4', vertical, language,
+    });
+    if (!file || !file.URL) throw new Error('file-manager returned no URL');
+    VIDEO_HOST_CACHE.set(src, file.URL);
+    out.push(file.URL);
+  }
+  return out;
+}
 
 export function lastDaysRange(days = 7) {
   const end = new Date();
@@ -179,29 +208,36 @@ export async function collectTargets(client, params, ctx = {}) {
     // fix-creatives; scan-errors are dropped. Campaign dropped only if nothing usable remains.
     let fixCreatives = [];
     let imageReview;
-    if (scanFn) {
-      const verdicts = await Promise.all(images.map((img) => scanFn({ url: img.URL, keyword: kw })));
-      stats.imageScanned += images.length;
+    // Vision is an IMAGE model: handing it an .mp4 makes the fetch/sharp step throw and scanImage
+    // fails CLOSED, so with mediaType=video every keyword would be silently blocked. Videos bypass
+    // the scan and are carried through unscanned; only still images are reviewed.
+    const videoMedia = images.filter((im) => isVideoUrl(im.URL));
+    const stillMedia = images.filter((im) => !isVideoUrl(im.URL));
+    const videoReview = videoMedia.map((im) => ({ url: im.URL, status: 'ok', reason: 'video — not scanned' }));
+    if (scanFn && stillMedia.length) {
+      const verdicts = await Promise.all(stillMedia.map((img) => scanFn({ url: img.URL, keyword: kw })));
+      stats.imageScanned += stillMedia.length;
       const kept = [];
       const reasons = [];
       imageReview = [];
       verdicts.forEach((v, i) => {
-        const url = images[i].URL;
+        const url = stillMedia[i].URL;
         if (v && v._error) { stats.imageRejected++; reasons.push(v.reasons?.[0] || 'scan error'); imageReview.push({ url, status: 'dropped', reason: v.reasons?.[0] || 'scan error' }); return; }
-        if (v && v.compliant && (v.hasIntroText || !v.hasText)) { kept.push(images[i]); imageReview.push({ url, status: 'ok' }); return; }
+        if (v && v.compliant && (v.hasIntroText || !v.hasText)) { kept.push(stillMedia[i]); imageReview.push({ url, status: 'ok' }); return; }
         const introOnly = !!(v && v.compliant);
         stats.imageFixed++;
         if (!introOnly && v?.reasons?.[0]) reasons.push(v.reasons[0]);
-        fixCreatives.push(buildFixCreative(images[i], v, fixCreatives.length, { introText: params.introText, introOnly, aspectRatio: params.aspectRatio }));
+        fixCreatives.push(buildFixCreative(stillMedia[i], v, fixCreatives.length, { introText: params.introText, introOnly, aspectRatio: params.aspectRatio }));
         imageReview.push({ url, status: 'fix', reason: introOnly ? 'add intro text' : (v?.reasons?.[0] || 'non-compliant') });
       });
-      if (!kept.length && !fixCreatives.length) {
+      imageReview = imageReview.concat(videoReview);
+      if (!kept.length && !fixCreatives.length && !videoMedia.length) {
         blockedList.push({ keyword: kw, term: `image: ${reasons[0] || 'non-compliant'}` });
         return;
       }
-      images = kept;
+      images = kept.concat(videoMedia);
     } else {
-      imageReview = images.map((im) => ({ url: im.URL, status: 'ok' }));
+      imageReview = stillMedia.map((im) => ({ url: im.URL, status: 'ok' })).concat(videoReview);
     }
 
     const category = classifyCategory(kw);
@@ -364,6 +400,28 @@ export async function launchOne(client, item, ctx) {
     bannerHeadline: (item.bannerHeadline != null ? item.bannerHeadline : item.keyword),   // on-image text
     countries: item.geo, articleByFeed: item.articleByFeed,
   };
+  // Competitor VIDEO creative: swap the scraped adheart .mp4s for Skalio-hosted copies, and drop any
+  // still images on the card (a video ad is video-only). New API only — the Old API's
+  // manualCreativeFiles path has no video handling.
+  if (ctx.opts.creativeMode === 'video') {
+    if (ctx.opts.apiVersion !== 'v1') {
+      return { keyword: item.keyword, category: cat, ok: false, skipped: 'Competitor video requires the New Api' };
+    }
+    const srcs = (item.images || []).map((im) => im.URL).filter(isVideoUrl);
+    if (!srcs.length) {
+      return { keyword: item.keyword, category: cat, ok: false, skipped: 'no competitor video for this keyword' };
+    }
+    const shortLang = (String(ctx.language).includes(' - ') ? String(ctx.language).split(' - ')[1] : 'en').toLowerCase();
+    try {
+      const hosted = await rehostCompetitorVideos(client, srcs, { language: shortLang });
+      spec.images = hosted.map((URL, i) => ({ id: `adspy-video-${i}`, URL, name: 'ads-spy', type: 'video', source: 'ads-spy' }));
+      spec.fixCreatives = [];
+    } catch (e) {
+      const tooBig = e?.status === 413 || /payload too large|413/i.test(e?.message || '');
+      return { keyword: item.keyword, category: cat, ok: false,
+        error: tooBig ? 'video too large for Skalio file upload (~4.5 MB cap)' : `video re-host failed: ${e.message}` };
+    }
+  }
   // Landing domain per feed: explicit pick wins; "auto"/empty rotates randomly across the
   // feed's domain list. Resolved per item so a batch spreads across domains.
   const domainByFeed = {

@@ -24,6 +24,13 @@ export function bestImageUrl(ad) {
   return parseMediaArray(ad.media_url_gcs)[0] || parseMediaArray(ad.media_url)[0] || null;
 }
 
+// Ad-spy VIDEO ads put a bare .mp4 in media_url and carry NO media_url_gcs image copy, so a scraped
+// "image" can actually be a video. Everything downstream (preview render, vision scan, creative build)
+// has to be able to tell them apart.
+export function isVideoUrl(u) {
+  return /\.(mp4|mov|webm|m4v)(\?|#|$)/i.test(String(u || ''));
+}
+
 // Up to `max` DISTINCT images across a keyword's ads (competitors reuse images).
 export function imagesFromAds(ads, max = 3) {
   const seen = new Set();
@@ -32,7 +39,7 @@ export function imagesFromAds(ads, max = 3) {
     const url = bestImageUrl(ad);
     if (!url || seen.has(url)) continue;
     seen.add(url);
-    out.push({ id: `scrapper-${ad.id}-${out.length}`, URL: url, name: ad.page_name || 'ads-spy', type: 'image', source: 'ads-spy' });
+    out.push({ id: `scrapper-${ad.id}-${out.length}`, URL: url, name: ad.page_name || 'ads-spy', type: isVideoUrl(url) ? 'video' : 'image', source: 'ads-spy' });
     if (out.length >= max) break;
   }
   return out;

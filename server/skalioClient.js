@@ -17,6 +17,57 @@ function ownerOfToken(token) {
 const OLD_REQ_TIMEOUT_MS = Number(process.env.OLD_REQ_TIMEOUT_MS) || 60000;   // old API gets slow under multi-buyer load; 30s was aborting article searches
 const LAUNCH_TIMEOUT_MS = Number(process.env.LAUNCH_TIMEOUT_MS) || 90000;
 
+// Media we pull from third parties (ads-spy mp4s, JSON2Video renders) before re-hosting it on
+// Skalio's file-manager. Skalio's /public/v1/files runs on Vercel (~4.5 MB request-body cap), so
+// anything bigger is guaranteed to 413 — there is no point downloading it at all.
+const MEDIA_FETCH_TIMEOUT_MS = Number(process.env.MEDIA_FETCH_TIMEOUT_MS) || 60000;
+const MEDIA_MAX_BYTES = Number(process.env.FILE_UPLOAD_MAX_BYTES) || 4.5 * 1024 * 1024;
+const mb = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`;
+
+// Download a remote file into a Buffer with BOTH bounds enforced:
+//   • a hard abort timeout (via trackedFetch) — a bare fetch() here could hang forever, which is the
+//     exact socket-leak that once exhausted the outbound pool;
+//   • a size ceiling checked against Content-Length FIRST (so an oversized file is never downloaded)
+//     and again while streaming (covers chunked responses that declare no length).
+// Oversize throws with status 413 so callers can report it like any other upload rejection.
+async function fetchBoundedBuffer(url, { timeoutMs = MEDIA_FETCH_TIMEOUT_MS, maxBytes = MEDIA_MAX_BYTES } = {}) {
+  let res;
+  try {
+    res = await trackedFetch(url, {}, timeoutMs);
+  } catch (err) {
+    // trackedFetch aborts on timeout; surface that as a readable cause instead of "This operation
+    // was aborted", which tells the buyer nothing about which step failed.
+    const aborted = err?.name === 'AbortError' || /abort|timed out/i.test(err?.message || '');
+    const e = new Error(aborted ? `source download timed out after ${timeoutMs}ms` : `source fetch failed: ${err.message}`);
+    e.status = aborted ? 504 : (err.status || 502); throw e;
+  }
+  if (!res.ok) { const e = new Error(`source fetch failed (${res.status}) for ${url}`); e.status = res.status; throw e; }
+
+  const declared = Number(res.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    try { await res.body?.cancel(); } catch { /* */ }
+    const e = new Error(`source is ${mb(declared)} — over the ${mb(maxBytes)} upload cap (not downloaded)`);
+    e.status = 413; throw e;
+  }
+  const sourceType = res.headers.get('content-type') || '';
+  if (!res.body) return { buffer: Buffer.from(await res.arrayBuffer()), sourceType };
+
+  const reader = res.body.getReader();
+  const chunks = []; let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      try { await reader.cancel(); } catch { /* */ }
+      const e = new Error(`source exceeds the ${mb(maxBytes)} upload cap (aborted mid-download)`);
+      e.status = 413; throw e;
+    }
+    chunks.push(value);
+  }
+  return { buffer: Buffer.concat(chunks), sourceType };
+}
+
 const BASE = process.env.SKALIO_BASE_URL || 'https://skalio-487118111089.europe-west1.run.app';
 // Public API (separate base + skl_live_ token) — used ONLY to upload reference images
 // to the file-manager so AI-creative reference launches have a real file-manager URL.
@@ -718,11 +769,10 @@ export class SkalioClient {
       const e = new Error('No Skalio public (skl_live_) token configured — needed to upload reference images.');
       e.status = 400; throw e;
     }
-    // 1) fetch the source bytes (external URL; not rate-limited by Skalio)
-    const imgRes = await fetch(url);
-    if (!imgRes.ok) { const e = new Error(`reference image fetch failed (${imgRes.status})`); e.status = imgRes.status; throw e; }
-    const buf = Buffer.from(await imgRes.arrayBuffer());
-    const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
+    // 1) fetch the source bytes (external URL; not rate-limited by Skalio). Bounded by timeout +
+    //    size ceiling — a bare fetch() here could hang forever and leak the socket.
+    const { buffer: buf, sourceType } = await fetchBoundedBuffer(url);
+    const contentType = sourceType || 'image/jpeg';
     const name = filename || (url.split('?')[0].split('/').pop() || 'reference.jpg');
 
     return this.uploadFileFromBuffer({ buffer: buf, filename: name, contentType, vertical, language });
@@ -768,12 +818,11 @@ export class SkalioClient {
     }
   }
 
-  // Download bytes from an external URL (e.g. a Creatomate render) and upload them to the file-manager.
-  async uploadFileFromUrl({ url, filename, contentType, vertical = 'general', language = 'en' } = {}) {
-    const res = await fetch(url);
-    if (!res.ok) { const e = new Error(`source fetch failed (${res.status}) for ${url}`); e.status = res.status; throw e; }
-    const buffer = Buffer.from(await res.arrayBuffer());
-    const ct = contentType || res.headers.get('content-type') || 'application/octet-stream';
+  // Download bytes from an external URL (a JSON2Video render, an ads-spy competitor mp4) and upload
+  // them to the file-manager. Bounded by timeout + size ceiling — see fetchBoundedBuffer.
+  async uploadFileFromUrl({ url, filename, contentType, vertical = 'general', language = 'en', maxBytes } = {}) {
+    const { buffer, sourceType } = await fetchBoundedBuffer(url, maxBytes ? { maxBytes } : {});
+    const ct = contentType || sourceType || 'application/octet-stream';
     const name = filename || (url.split('?')[0].split('/').pop() || 'file.bin');
     return this.uploadFileFromBuffer({ buffer, filename: name, contentType: ct, vertical, language });
   }

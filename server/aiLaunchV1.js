@@ -121,6 +121,10 @@ export function buildPublicLaunchPayload(spec, opts = {}) {
     notes: opts.notes || '',
     campaignsAmount: 1,
     ...(feedSetup ? { feedSetupConfig: feedSetup } : {}),
+    // Competitor-video creative: one video per ad. `format: 'single'` is what makes Skalio build a
+    // single-video ad (the same field videoExpand's launch body sets); the runner has already
+    // re-hosted the mp4 on the file-manager by this point.
+    ...(opts.creativeMode === 'video' ? { format: 'single' } : {}),
     article: manualArticle ? { mode: 'manual', ...(articleId ? { id: articleId } : {}) } : { mode: 'ai' },
     keywords: { mode: 'ai', provider: opts.keywordProvider || 'openai' },
     // Pass the chosen RSOC text template through (default "RSOC Template 1" if omitted/Custom).
