@@ -681,6 +681,19 @@ export class SkalioClient {
     }
   }
 
+  // ---- FEED DISCOVERY ----
+  // The feeds this token may publish to (static + dynamic). This is the authoritative source for a
+  // feed's `feed` identifier — the launch docs say "pick from the dropdown", there is no fixed enum.
+  async listFeeds() {
+    const json = await this.#publicReq('/public/v1/feeds', { method: 'GET', category: 'read', timeoutMs: 30000 });
+    return json.data || json.feeds || json || [];
+  }
+  // Valid landing domains for one feed (`domain` is required for most article-based feeds).
+  async listFeedDomains(feed) {
+    const json = await this.#publicReq(`/public/v1/domains?feed=${encodeURIComponent(feed)}`, { method: 'GET', category: 'read', timeoutMs: 30000 });
+    return json.data || json.domains || json || [];
+  }
+
   // Performance query (read). Returns { platform, data:[rows], pagination }.
   async queryPublicPerformance(body) {
     let lastErr;

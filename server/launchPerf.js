@@ -15,6 +15,7 @@ const feedCode = (label) => {
   if (f.includes('mine')) return 'mine';
   if (f.includes('tarzo')) return 'tarzo';
   if (f.includes('predicto')) return 'predicto';
+  if (f.includes('visymo')) return 'visymo';
   return f || 'other';
 };
 const zero = () => ({ cost: 0, revenue: 0, profit: 0 });

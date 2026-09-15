@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { getLaunchHistory, getLaunchPerf } from '../api.js';
 
 const CARD = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 12 };
-const FEED_LABEL = { mine: 'Mine', tarzo: 'Tarzo', predicto: 'Predicto', other: 'Other' };
+const FEED_LABEL = { mine: 'Mine', tarzo: 'Tarzo', predicto: 'Predicto', visymo: 'Visymo', other: 'Other' };
 
 function fmtDate(iso) {
   try { return new Date(iso).toLocaleString(); } catch { return iso || ''; }

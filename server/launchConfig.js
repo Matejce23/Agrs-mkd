@@ -7,11 +7,39 @@
 
 export const DEFAULT_FEEDS = ['predicto', 'mine'];
 
+// ─── VISYMO ───────────────────────────────────────────────────────────────────────────────────────
+// Visymo is wired through the whole launch path exactly like mine/predicto/tarzo, but these five
+// values are ACCOUNT-SPECIFIC and cannot be guessed — Skalio's `feed` field is "every static and
+// dynamic feed YOU have access to", not a fixed enum. Fill them in and Visymo goes live; until then
+// assertFeedConfigured() blocks a Visymo launch instead of firing one at the wrong pixel/domain.
+//
+//   VISYMO_FEED_ID  → GET /api/launch/feeds   (proxies GET /public/v1/feeds) — the exact `feed` string
+//   VISYMO_DOMAINS  → GET /api/launch/feeds?domains=<feed-id>  (GET /public/v1/domains?feed=…)
+//   VISYMO_PIXEL    → your "Pixel - RSOC - …" id for Visymo (Custom-Preset launches only)
+//   VISYMO_PRESET_MARKER → the token your Visymo presets START with, mirroring MM/TZ/PRD
+//                          (e.g. a preset named "VSM -5$ - Troas100 - Housing" ⇒ 'vsm')
+//   VISYMO_NAME_TAG → the feed tag Skalio puts in campaign names (mine '-mm-rsoc' ⇒ Visymo '-vsm-rsoc')
+export const VISYMO_FEED_ID = 'visymo';
+export const VISYMO_DOMAINS = ['www.questivefinds.com'];
+export const VISYMO_PIXEL = '';
+export const VISYMO_PRESET_MARKER = 'vsm';
+export const VISYMO_NAME_TAG = 'vsm';
+
 export const DEFAULT_FEED_SETUP = {
   predicto: { domain: 'storyimagur.com', articleStyle: '', url_structure: 'unified' },
   mine: { domain: 'www.all-you-search.com', articleStyle: 'bluen', adsCategory: 'l', url_structure: 'unified' },
   tarzo: { domain: 'www.atv.com/dcg', articleStyle: '', url_structure: 'unified' },
+  [VISYMO_FEED_ID]: { domain: VISYMO_DOMAINS[0] || '', articleStyle: '', url_structure: 'unified' },
 };
+
+// What's still missing before <feed> can launch. Empty array = ready.
+export function missingFeedConfig(feed, { customPreset = false } = {}) {
+  if (feed !== VISYMO_FEED_ID) return [];
+  const miss = [];
+  if (!VISYMO_DOMAINS.length) miss.push('VISYMO_DOMAINS (no landing domain)');
+  if (customPreset && !VISYMO_PIXEL) miss.push('VISYMO_PIXEL (needed for Custom Preset)');
+  return miss;
+}
 
 // Tarzo landing domains (selectable per launch; "" / auto = rotate across these).
 export const TARZO_DOMAINS = [
@@ -39,13 +67,17 @@ export const MINE_DOMAINS = [
 ];
 
 // Auto-rotate domains per feed. List per feed; falls back to the feed's default domain.
-export const DOMAINS_BY_FEED = { predicto: PREDICTO_DOMAINS, mine: MINE_DOMAINS, tarzo: TARZO_DOMAINS };
+export const DOMAINS_BY_FEED = {
+  predicto: PREDICTO_DOMAINS, mine: MINE_DOMAINS, tarzo: TARZO_DOMAINS,
+  [VISYMO_FEED_ID]: VISYMO_DOMAINS,
+};
 
 // Custom Preset (no-preset launch) pixels per feed — hardcoded per buyer request.
 export const CUSTOM_PIXEL_BY_FEED = {
   mine: '4312473092232443',     // Pixel - RSOC - MM
   predicto: '1460465192241342', // Pixel - RSOC - PRD
   tarzo: '2300469987129864',    // Pixel - RSOC - Tarzo
+  [VISYMO_FEED_ID]: VISYMO_PIXEL,
 };
 
 // Mine article styles — only the "(Image)" variants (embed an image header on the landing page).

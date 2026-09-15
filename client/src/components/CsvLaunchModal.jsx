@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { csvPrepare } from '../api.js';
 
-const FEEDS = [{ id: 'mine', label: 'Mine' }, { id: 'predicto', label: 'Predicto' }, { id: 'tarzo', label: 'Tarzo' }];
+const FEEDS = [{ id: 'mine', label: 'Mine' }, { id: 'predicto', label: 'Predicto' }, { id: 'tarzo', label: 'Tarzo' }, { id: 'visymo', label: 'Visymo' }];
 const box = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', width: 'min(680px, 100%)', padding: 22 };
 const inp = { background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', color: 'var(--text)', font: 'inherit', fontSize: 13 };
 

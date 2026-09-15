@@ -4,8 +4,8 @@ import { getExpansionHistory } from '../api.js';
 // AI Expansion history (mat/tale). One card per SOURCE campaign — every Expand on it merges into the same
 // card. Each of the 10 types shows only its TOTAL count; clicking a type opens a modal with the full,
 // uncut detail (what / when / how) of every run that used that type.
-const feedKey = (f) => { const s = String(f || '').toLowerCase(); if (s.includes('mine')) return 'mine'; if (s.includes('tarzo')) return 'tarzo'; if (s.includes('predicto')) return 'predicto'; return 'other'; };
-const FEEDS = [['all', 'All feeds'], ['mine', 'Mine'], ['tarzo', 'Tarzo'], ['predicto', 'Predicto']];
+const feedKey = (f) => { const s = String(f || '').toLowerCase(); if (s.includes('mine')) return 'mine'; if (s.includes('tarzo')) return 'tarzo'; if (s.includes('predicto')) return 'predicto'; if (s.includes('visymo')) return 'visymo'; return 'other'; };
+const FEEDS = [['all', 'All feeds'], ['mine', 'Mine'], ['tarzo', 'Tarzo'], ['predicto', 'Predicto'], ['visymo', 'Visymo']];
 const arr = (a) => (Array.isArray(a) ? a : []);
 const PROVIDER_LABEL = { gem: 'Gemini', gpt: 'OpenAI (GPT)', cld: 'Claude' };
 const longDate = (iso) => { try { return new Date(iso).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return String(iso || ''); } };

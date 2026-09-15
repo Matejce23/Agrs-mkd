@@ -21,7 +21,7 @@ import { computeSuggestions, buildClient, TIMEZONE } from './optimizer.js';
 import { runForUser, startScheduler } from './botRunner.js';
 import { previewBatch, launchLanguage, launchLanguageSet } from './launchRunner.js';
 import { enqueueLaunch, getActiveJob } from './launchJobs.js';
-import { DEFAULT_FEEDS } from './launchConfig.js';
+import { DEFAULT_FEEDS, VISYMO_FEED_ID, VISYMO_PRESET_MARKER, missingFeedConfig } from './launchConfig.js';
 import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL, GEO_TEMPLATES, classifyCategory } from './launchClassify.js';
 import { DEFAULT_AI_CREATIVE_INSTRUCTIONS } from './launchConfig.js';
 import { pingFacebook } from './skalioClient.js';
@@ -173,7 +173,7 @@ const normName = (s) => (s || '').toLowerCase().replace(/[\s\-_.]/g, '');
 // an unrelated preset (e.g. "MM Calculator …" contains "lc" inside "calc"). We split the name on
 // spaces/dashes/underscores/dots and require an exact token match.
 const nameTokens = (s) => (s || '').toLowerCase().replace(/[\s\-_.]+/g, ' ').trim().split(' ');
-const FEED_MARKER = { mine: 'mm', tarzo: 'tz', predicto: 'prd' };
+const FEED_MARKER = { mine: 'mm', tarzo: 'tz', predicto: 'prd', [VISYMO_FEED_ID]: VISYMO_PRESET_MARKER };
 const strategyToken = (strategy) => (strategy === 'lc' ? 'lc' : 'troas100');
 function matchPreset(presets, feed, cat, strategy = 'troas') {
   const marker = FEED_MARKER[feed];
@@ -189,7 +189,7 @@ function matchPreset(presets, feed, cat, strategy = 'troas') {
 // Per-feed preset map: { mine: {none,credit,employment,housing}, tarzo: {...} }. Auto mode matches each
 // feed's own MM/TZ Troas100 [category] preset by name — a missing one stays null and that feed HARD-SKIPS
 // at launch (no fallback). Static mode applies one explicitly-chosen preset to every feed+category.
-const PRESET_FEEDS = ['mine', 'tarzo', 'predicto'];
+const PRESET_FEEDS = ['mine', 'tarzo', 'predicto', VISYMO_FEED_ID];
 const blankCats = () => ({ none: null, credit: null, employment: null, housing: null });
 async function buildPresetMap({ client, user, presetMode, presetId, bidStrategyByFeed = {} }) {
   const map = {}; for (const f of PRESET_FEEDS) map[f] = blankCats();
@@ -286,7 +286,7 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
       const sharedUser = process.env.SHARED_OLDAPI_USER || 'mat';
       try { channels = await buildClient(sharedUser).freeChannelsCount(); } catch (e) { console.warn('[channels shared]', e.message); }
     }
-    const LAUNCH_FEEDS = ['predicto', 'mine', 'tarzo']; // publishable feeds
+    const LAUNCH_FEEDS = ['predicto', 'mine', 'tarzo', VISYMO_FEED_ID]; // publishable feeds
     // Per-feed preset coverage, computed for BOTH bid strategies. A category counts as covered only when
     // ALL feeds (MM/TZ/PRD) have a matching preset for that strategy, since launches are split per feed
     // and each feed needs its own preset. presetCoverage = Troas100 (back-compat); presetCoverageLC = LC.
@@ -318,6 +318,18 @@ app.get('/api/launch/options', requireAuth, async (req, res) => {
       // fixed geo templates (country-code lists) so the Custom geo builder can offer them
       geoTemplates: Object.fromEntries(Object.entries(GEO_TEMPLATES).filter(([, v]) => Array.isArray(v))),
     });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
+// Feed discovery. Skalio's `feed` field is not a fixed enum — it's whatever feeds THIS token can
+// publish to — so the only authoritative source for a new feed's id + domains is the account itself.
+// GET /api/launch/feeds                 -> the feeds this buyer can launch on
+// GET /api/launch/feeds?domains=<feed>  -> valid landing domains for that feed
+app.get('/api/launch/feeds', requireAuth, async (req, res) => {
+  try {
+    const client = buildClient(req.user.sub);
+    const feed = (req.query.domains || '').toString().trim();
+    res.json(feed ? { feed, domains: await client.listFeedDomains(feed) } : { feeds: await client.listFeeds() });
   } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
 });
 
@@ -415,6 +427,14 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     if (!items.length) return res.status(400).json({ error: 'No campaigns to launch.' });
 
     const customPreset = body.presetMode === 'custom';
+    // Refuse rather than launch a feed whose account-specific config is still blank — a missing
+    // domain or pixel would silently send real spend to the wrong place.
+    for (const f of (body.feeds || DEFAULT_FEEDS)) {
+      const miss = missingFeedConfig(f, { customPreset });
+      if (miss.length) {
+        return res.status(400).json({ error: `${f} is not configured yet — fill in ${miss.join(' and ')} in server/launchConfig.js. Use GET /api/launch/feeds to look up the feed id and its domains.` });
+      }
+    }
     // Per-feed Bid Strategy: { mine:'troas'|'lc', tarzo:..., predicto:... } — drives Auto preset selection per feed.
     const bidStrategyByFeed = (body.bidStrategyByFeed && typeof body.bidStrategyByFeed === 'object') ? body.bidStrategyByFeed : {};
     const presetForCategory = customPreset ? {} : await buildPresetMap({ client, user, presetMode: body.presetMode || 'auto', presetId: body.presetId, bidStrategyByFeed });

@@ -23,9 +23,10 @@ const feedOf = (name) => {
   if (/-tz-rsoc/i.test(n)) return 'tarzo';
   if (/-mm-rsoc/i.test(n)) return 'mine';
   if (/-prd-rsoc/i.test(n)) return 'predicto';
+  if (/-vsm-rsoc/i.test(n)) return 'visymo';
   return 'other';
 };
-const FEEDS = [['all', 'All'], ['mine', 'Mine'], ['tarzo', 'Tarzo'], ['predicto', 'Predicto']];
+const FEEDS = [['all', 'All'], ['mine', 'Mine'], ['tarzo', 'Tarzo'], ['predicto', 'Predicto'], ['visymo', 'Visymo']];
 const RFILTERS = [['all', 'All'], ['no', 'Not Relaunched'], ['yes', 'Relaunched']];
 // The list is already filtered to Target-ROAS, but show the actual bid strategy so it's explicit.
 const bidLabel = (b) => (/min_roas/i.test(String(b || '')) ? 'TARGET ROAS' : 'LOWEST COST');

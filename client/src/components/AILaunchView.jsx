@@ -4,13 +4,19 @@ import { countryName, GEO_TEMPLATE_LABELS } from '../countries.js';
 import PromptPicker from './PromptPicker.jsx';
 import CsvLaunchModal from './CsvLaunchModal.jsx';
 
-const FEED_LABEL = { predicto: 'Predicto', mine: 'Mine', tarzo: 'Tarzo', frontstory: 'FrontStory', mobitech: 'Mobitech', singular: 'Singular', tonic: 'Tonic' };
+const FEED_LABEL = { predicto: 'Predicto', mine: 'Mine', tarzo: 'Tarzo', visymo: 'Visymo', frontstory: 'FrontStory', mobitech: 'Mobitech', singular: 'Singular', tonic: 'Tonic' };
 
 // Landing domains per feed (auto = rotate). Mirror server/launchConfig.js.
 const PREDICTO_DOMAINS = ['therocketsscience.com', 'query-pilot.com', 'familylifespace.com', 'analogaudiohub.com', 'wealthyandstylish.com', 'traveler-door.com', 'butterflyarchive.com', 'normapproves.com', 'quizquests.com', 'instructseek.com', 'theinkforager.com', 'storyimagur.com', 'sportfoy.com', 'searchpredictor.com'];
 const MINE_DOMAINS = ['www.owlsintel.com', 'sharpminute.com', 'www.insights-daily.com', 'www.wiserlens.com', 'www.trendspeaks.com', 'www.getdailyinsights.com', 'articlespeaks.com', 'www.trendy-topics.com', 'www.earlybullets.com', 'www.sharksmind.com', 'www.digestinsights.com', 'www.yourinsightvault.com', 'www.topinsightstoday.com', 'www.whatpeoplesee.com', 'www.morningpools.com', 'www.all-you-search.com'];
 const MINE_STYLES = [['bluen', 'Blue (Image)'], ['blackn', 'Black (Image)'], ['ngreen', 'Green (Image)'], ['nred', 'Red (Image)'], ['nyellow', 'Yellow (Image)'], ['nbrown', 'Brown (Image)'], ['ngrey', 'Grey (Image)'], ['norange', 'Orange (Image)'], ['nwhite', 'White Blue (Image)'], ['nwhitey', 'White Yellow (Image)']];
 const MINE_ADS_CATEGORIES = [['l', 'Low (Default)'], ['m', 'Medium'], ['h', 'High']];
+// Mirrors VISYMO_DOMAINS in server/launchConfig.js — fill both when Visymo domains are known.
+const VISYMO_DOMAINS = ['www.questivefinds.com'];
+// Per-feed default Bid Strategy. Visymo presets are LC-only ("VSM -5$ - LC - …"), so defaulting it to
+// Target Roas would match no preset and hard-skip every Visymo campaign.
+const DEFAULT_BID_STRATEGY = { visymo: 'lc' };
+const bidStratFor = (f, map = {}) => (map[f] || DEFAULT_BID_STRATEGY[f] || 'troas');
 const INTRO_OPTIONS = ['Read More On', 'Guide To', 'Explore Information', 'Learn About', 'Find More About'];
 
 // Target languages for "Also launch in" (labeled "Name - code" form Skalio accepts).
@@ -134,7 +140,7 @@ export default function AILaunchView({ user } = {}) {
   const [launchNote, setLaunchNote] = useState('');     // free-text launch note — shown in Launch History
   const [launchCountByFeed, setLaunchCountByFeed] = useState({});   // per-feed launch cap (top-N of previewed keywords; blank = all)
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', bidStrategyByFeed: {}, creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', bidStrategyByFeed: {}, creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', visymoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [previewProg, setPreviewProg] = useState(null);   // { status, found, scanned, total } while a preview job runs
@@ -213,7 +219,7 @@ export default function AILaunchView({ user } = {}) {
     quantity: Number(p.quantity) || 1, geoMode: p.geoMode, feeds: p.feeds,
     // Per-feed bid strategy: each selected feed is 'troas' (Troas100 presets) or 'lc' (LC presets);
     // drives Auto preset selection per feed. Unset feed = 'troas'.
-    bidStrategyByFeed: p.feeds.reduce((acc, f) => { acc[f] = p.bidStrategyByFeed[f] === 'lc' ? 'lc' : 'troas'; return acc; }, {}),
+    bidStrategyByFeed: p.feeds.reduce((acc, f) => { acc[f] = bidStratFor(f, p.bidStrategyByFeed) === 'lc' ? 'lc' : 'troas'; return acc; }, {}),
     customGeo: p.geoMode === 'custom' ? customGeo : undefined,
     keywordProvider: p.keywordProvider, textTemplate: p.textTemplate, scanImages: p.scanImages,
     articleModeByFeed: p.articleModeByFeed,
@@ -225,6 +231,7 @@ export default function AILaunchView({ user } = {}) {
     aspectRatio: p.aspectRatio,
     tarzoDomain: p.feeds.includes('tarzo') ? p.tarzoDomain : undefined,
     mineDomain: p.feeds.includes('mine') ? p.mineDomain : undefined,
+    visymoDomain: p.feeds.includes('visymo') ? p.visymoDomain : undefined,
     predictoDomain: p.feeds.includes('predicto') ? p.predictoDomain : undefined,
     mineStyle: p.feeds.includes('mine') ? p.mineStyle : undefined,
     mineAdsCategory: p.feeds.includes('mine') ? p.mineAdsCategory : undefined,
@@ -479,6 +486,15 @@ export default function AILaunchView({ user } = {}) {
                 {PREDICTO_DOMAINS.map((d) => <option key={d} value={d}>{d}</option>)}
               </select></div>
           )}
+          {p.feeds.includes('visymo') && (
+            <div style={field}><label style={lbl}>Visymo domain</label>
+              <select style={sel} value={p.visymoDomain} onChange={(e) => set('visymoDomain', e.target.value)} title="Landing domain for Visymo. Auto Select rotates across all domains.">
+                <option value="auto">Auto Select (rotate)</option>
+                {VISYMO_DOMAINS.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select>
+              {!VISYMO_DOMAINS.length && <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 4 }}>No Visymo domains configured — set VISYMO_DOMAINS in server/launchConfig.js (GET /api/launch/feeds?domains=visymo).</div>}
+            </div>
+          )}
           {p.feeds.includes('mine') && (
             <div style={field}><label style={lbl}>Mine domain</label>
               <select style={sel} value={p.mineDomain} onChange={(e) => set('mineDomain', e.target.value)} title="Landing domain for Mine. Auto Select rotates across all domains.">
@@ -576,7 +592,7 @@ export default function AILaunchView({ user } = {}) {
               {p.feeds.map((f) => (
                 <div key={f} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                   <span style={{ fontSize: 11.5, width: 48, flexShrink: 0, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={FEED_LABEL[f] || f}>{FEED_LABEL[f] || f}</span>
-                  <select style={{ ...sel, flex: 1, minWidth: 0, padding: '4px 6px', fontSize: 12 }} value={p.bidStrategyByFeed[f] || 'troas'}
+                  <select style={{ ...sel, flex: 1, minWidth: 0, padding: '4px 6px', fontSize: 12 }} value={bidStratFor(f, p.bidStrategyByFeed)}
                     title="Auto preset selection uses this feed's Troas100 presets (Target Roas) or LC presets (Lowest Cost)."
                     onChange={(e) => set('bidStrategyByFeed', { ...p.bidStrategyByFeed, [f]: e.target.value })}>
                     <option value="troas">Target Roas</option>
@@ -595,7 +611,7 @@ export default function AILaunchView({ user } = {}) {
         {opts.presetCoverageByFeed && p.presetSel === 'auto' && p.feeds.length > 0 && (
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
             {p.feeds.map((f) => {
-              const lc = (p.bidStrategyByFeed[f] || 'troas') === 'lc';
+              const lc = bidStratFor(f, p.bidStrategyByFeed) === 'lc';
               const tok = lc ? 'LC' : 'Troas100';
               const cov = (opts.presetCoverageByFeed[f] || {})[lc ? 'lc' : 'troas'] || {};
               return (
