@@ -24,6 +24,9 @@ export function buildClient(username) {
   if (!user) { const e = new Error('User not found'); e.status = 404; throw e; }
   const hasOld = user.skalioToken && !user.skalioToken.startsWith('PASTE_');
   const publicToken = user.skalioPublicToken || process.env.SKALIO_PUBLIC_TOKEN || '';
+  // Which one won matters when Skalio says 401: a buyer with no skalioPublicToken silently falls back to
+  // the shared env token, so the dashboard can show a healthy token while this server sends another.
+  const publicTokenSource = user.skalioPublicToken ? 'users.json' : (process.env.SKALIO_PUBLIC_TOKEN ? 'env SKALIO_PUBLIC_TOKEN (fallback)' : 'none');
   const hasNew = publicToken && !publicToken.startsWith('PASTE_');
   // We're shifting to the New (public) API. A buyer with ONLY a skl_live_ token is valid —
   // build a public-only client (token:'') instead of throwing. Old-API calls on such a client
@@ -32,6 +35,7 @@ export function buildClient(username) {
   return new SkalioClient({
     token: hasOld ? user.skalioToken : '',
     publicToken,
+    publicTokenSource,
     buyerCode: user.buyerCode,
     adAccountIds: user.adAccountIds,
     readTokenPool: getPublicTokenPool(),   // shared pool for preview reads (Ad Spy only)

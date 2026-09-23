@@ -79,19 +79,46 @@ async function cloneTemplate(client, id) {
 
 // agrsaid -> articleUrl: date-ranged map (fresh) -> manual store -> direct /articles?search=<agrsaid>
 // (covers OLDER reused articles not in the date window). Cached so shared agrsaids resolve once.
-async function resolveUrl(client, agrsaid, articleMap, storeMap, cache, log) {
-  if (!agrsaid) return '';
-  if (articleMap.has(agrsaid)) return articleMap.get(agrsaid);
-  if (storeMap.has(agrsaid)) return storeMap.get(agrsaid);
+// Returns { url, why }. `why` names the step that failed, so an unresolved campaign in the log says
+// WHICH of these it was instead of a bare "no article":
+//   not_visible — the public API has no row for this AGRSAID. GET /public/v1/articles is documented as
+//                 "the articles you own — scoped to your buyers", so a REUSED article (expansion,
+//                 relaunch, duplicate, manual-article launch) that another buyer created is invisible
+//                 to this token. That is the usual case.
+//   no_url      — the article was found but carries no articleUrl yet (e.g. still processing).
+//   error       — the lookup itself failed.
+async function resolveUrl(client, agrsaid, articleMap, storeMap, cache, log, tpl = {}) {
+  if (!agrsaid) return { url: '', why: 'no_agrsaid' };
+  if (articleMap.has(agrsaid)) return { url: articleMap.get(agrsaid), why: 'ok' };
+  if (storeMap.has(agrsaid)) return { url: storeMap.get(agrsaid), why: 'ok' };
   // Cache the in-flight PROMISE so concurrent campaigns that share an agrsaid only search once.
   if (cache.has(agrsaid)) return cache.get(agrsaid);
   const p = (async () => {
+    // EXACT match only. The old code also accepted "the single row the search returned", which warms
+    // an UNRELATED article whenever a search happens to come back with one wrong hit.
+    const pick = (rows) => (rows || []).find((a) => a && a.agrsaid === agrsaid) || null;
+    let found = null; let errored = false;
     try {
-      const json = await client.listArticles({ search: agrsaid, pageSize: 10 });
-      const rows = (json && json.data) || [];
-      const hit = rows.find((a) => a.agrsaid === agrsaid) || (rows.length === 1 ? rows[0] : null);
-      return hit ? (hit.articleUrl || '') : '';
-    } catch (e) { log(`articles search FAIL agrsaid=${agrsaid} ${String(e.message).slice(0, 80)}`); return ''; }
+      // 1) documented exact lookup, then 2) free-text search (which also covers AGRSAID).
+      found = pick((await client.listArticles({ agrsaid, pageSize: 10 }))?.data);
+      if (!found) found = pick((await client.listArticles({ search: agrsaid, pageSize: 10 }))?.data);
+    } catch (e) { errored = true; log(`articles lookup FAIL agrsaid=${agrsaid} ${String(e.message).slice(0, 80)}`); }
+    if (found && found.articleUrl) return { url: found.articleUrl, why: 'ok' };
+
+    // 3) Shared library. The OLD-API article search spans ALL buyers' approved articles (it's the search
+    //    the launch screen uses), so it can see a reused article this buyer doesn't own. Search by the
+    //    article's own title inside its feed and accept only an EXACT AGRSAID match.
+    const title = tpl.articleTitle || tpl.articleName || '';
+    if (title && tpl.feed && typeof client.searchArticles === 'function') {
+      try {
+        const lang = String(tpl.language || 'English').split(' - ')[0].trim() || 'English';
+        const rows = await client.searchArticles({ search: title, feed: tpl.feed, language: lang, limit: 10 });
+        const hit = (rows || []).find((a) => a && a.articleId === agrsaid);
+        if (hit && hit.articleUrl) return { url: hit.articleUrl, why: 'ok_shared' };
+        if (hit) return { url: '', why: 'no_url' };
+      } catch (e) { log(`shared-library lookup FAIL agrsaid=${agrsaid} ${String(e.message).slice(0, 80)}`); }
+    }
+    return { url: '', why: found ? 'no_url' : (errored ? 'error' : 'not_visible') };
   })();
   cache.set(agrsaid, p);
   return p;
@@ -163,7 +190,8 @@ async function buildArticleMap(client, { from, to }, log) {
 export async function gatherWarmUrls(client, username, { from, to } = {}) {
   const log = (...a) => { if (process.env.AUTO_OPEN_DEBUG !== 'off') console.log('[auto-open]', ...a); };
   const urls = new Set();
-  const counts = { completed: 0, perf: 0, template: 0, unresolved: 0, swapped: 0, total: 0 };
+  const counts = { completed: 0, perf: 0, template: 0, shared: 0, unresolved: 0, swapped: 0, total: 0 };
+  const reasons = {};   // why each unresolved campaign failed (see resolveUrl)
   log(`gather user=${username} from=${from} to=${to}`);
 
   let completed = [];
@@ -203,10 +231,17 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
       try { tpl = await cloneTemplate(client, fbId); }
       catch (e) { counts.unresolved++; log(`clone-template FAIL cid=${fbId} status=${e.status}`); return; }
       const agrsaid = agrsaidOf(tpl);
-      const url = await resolveUrl(client, agrsaid, articleMap, storeMap, urlCache, log);
-      if (url) { if (!urls.has(url)) counts.template++; urls.add(url); }
-      else { counts.unresolved++; log(`no article for agrsaid=${agrsaid} cid=${fbId}`); }
+      const { url, why } = await resolveUrl(client, agrsaid, articleMap, storeMap, urlCache, log, tpl);
+      if (url) {
+        if (!urls.has(url)) { counts.template++; if (why === 'ok_shared') counts.shared++; }
+        urls.add(url);
+      } else {
+        counts.unresolved++;
+        reasons[why] = (reasons[why] || 0) + 1;
+        log(`no article [${why}] agrsaid=${agrsaid} cid=${fbId}`);
+      }
     });
+    if (Object.keys(reasons).length) log(`unresolved by reason: ${JSON.stringify(reasons)}`);
   }
 
   // DOMAIN SWAP — re-host every resolved URL onto a different domain in its feed (warm the alternate combo).

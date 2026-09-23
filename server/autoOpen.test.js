@@ -100,6 +100,42 @@ test('performance link short-circuits (no clone-template needed)', async () => {
   assert.equal(cloned, false);
 });
 
+test('reused article NOT owned by this buyer resolves via the shared (old-API) library, exact AGRSAID only', async () => {
+  // /public/v1/articles is scoped to the token's own buyers, so it returns nothing for another buyer's article.
+  const client = makeClient({
+    logs: [{ facebookCampaignId: '120111' }],
+    perfRows: [],
+    templates: { '120111': { agrsaid: 'FOREIGN-494968', feed: 'mine', language: 'English - en', articleTitle: 'Senior Walk In Tubs' } },
+    searchById: {},                                   // not visible to this token
+  });
+  const seen = [];
+  client.searchArticles = async (q) => {
+    seen.push(q);
+    return [
+      { articleId: 'SOMETHING-ELSE', articleUrl: 'https://x/WRONG' },            // same title, different article
+      { articleId: 'FOREIGN-494968', articleUrl: 'https://www.owlsintel.com/senior-walk-in-tubs' },
+    ];
+  };
+  const { urls, counts } = await gatherWarmUrls(client, 'u_foreign', RANGE);
+  assert.equal(counts.shared, 1);
+  assert.equal(counts.unresolved, 0);
+  assert.equal(urls.length, 1);
+  assert.match(urls[0], /\/senior-walk-in-tubs$/, 'resolved the EXACT article (then domain-swapped)');
+  assert.deepEqual(seen[0], { search: 'Senior Walk In Tubs', feed: 'mine', language: 'English', limit: 10 });
+});
+
+test('a single UNRELATED search hit is never warmed (old behaviour warmed it)', async () => {
+  const client = makeClient({
+    logs: [{ facebookCampaignId: '120111' }],
+    perfRows: [],
+    templates: { '120111': { agrsaid: 'WANTED' } },
+    searchById: { WANTED: { agrsaid: 'SOME-OTHER-ARTICLE', articleUrl: 'https://x/wrong-article' } },
+  });
+  const { urls, counts } = await gatherWarmUrls(client, 'u_wrong', RANGE);
+  assert.deepEqual(urls, []);
+  assert.equal(counts.unresolved, 1);
+});
+
 test('no completed campaigns = empty, no crash', async () => {
   const { urls, counts } = await gatherWarmUrls(makeClient({ logs: [] }), 'u_empty', RANGE);
   assert.deepEqual(urls, []);

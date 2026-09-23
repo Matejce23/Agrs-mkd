@@ -124,9 +124,10 @@ function adspyCacheSet(key, data) {
 }
 
 export class SkalioClient {
-  constructor({ token, publicToken, buyerCode, adAccountIds, readTokenPool, articleTokenPool }) {
+  constructor({ token, publicToken, publicTokenSource, buyerCode, adAccountIds, readTokenPool, articleTokenPool }) {
     this.token = token;
     this.publicToken = publicToken || '';
+    this.publicTokenSource = publicTokenSource || 'unknown';
     this.buyerCode = buyerCode;
     this.adAccountIds = adAccountIds || [];
     // Shared pool of public tokens — only for SHARED reads (Ad Spy), to borrow idle buyers' read budget.
@@ -195,6 +196,14 @@ export class SkalioClient {
   // buyers without a skl_live token, plus channels-per-feed + article search.
   #hasPublic() {
     return !!this.publicToken && !this.publicToken.startsWith('PASTE_');
+  }
+
+  // "buyer=mat token=skl_live_…ab12 (users.json)" — enough to match against Skalio's token page without
+  // ever logging the secret (same last-4 mask the Token Monitor uses). Pool tokens are marked as such.
+  tokenHint(tok = this.publicToken) {
+    const mask = tok ? `skl_live_…${String(tok).slice(-4)}` : '(none)';
+    const src = tok === this.publicToken ? this.publicTokenSource : 'shared read pool';
+    return `buyer=${this.buyerCode || '?'} token=${mask} (${src})`;
   }
 
   headers() {
@@ -625,7 +634,7 @@ export class SkalioClient {
         }
         // Log the FULL Skalio response so the exact validation error is visible in Render logs.
         console.error('[V1 ai-campaigns RESPONSE FAIL %s] %s\n  RESPONSE: %s', res.status, sum, t);
-        const e = new Error(`Skalio V1 ai-campaigns -> ${res.status}: ${t.slice(0, 500)}`);
+        const e = new Error(`Skalio V1 ai-campaigns -> ${res.status}: ${t.slice(0, 500)}${res.status === 401 ? ` [${this.tokenHint()}]` : ''}`);
         e.status = res.status; throw e;
       }
       // DEBUG: log the FULL success response (processId/status, or the dry_run resolved_payload).
@@ -674,7 +683,7 @@ export class SkalioClient {
       }
       if (!res.ok) {
         const txt = await res.text().catch(() => '');
-        const e = new Error(`Skalio public ${method} ${path} -> ${res.status}: ${txt.slice(0, 300)}`);
+        const e = new Error(`Skalio public ${method} ${path} -> ${res.status}: ${txt.slice(0, 300)}${res.status === 401 ? ` [${this.tokenHint(token)}]` : ''}`);
         e.status = res.status; throw e;
       }
       return res.json().catch(() => ({}));
@@ -818,7 +827,9 @@ export class SkalioClient {
       }
       if (!res.ok) {
         const t = await res.text().catch(() => '');
-        const e = new Error(`Skalio file upload -> ${res.status}: ${t.slice(0, 200)}`);
+        const hint = res.status === 401 ? ` [${this.tokenHint()}]` : '';
+        const redir = res.redirected ? ` [redirected to ${res.url} — Authorization is dropped on cross-origin redirects]` : '';
+        const e = new Error(`Skalio file upload -> ${res.status}: ${t.slice(0, 200)}${hint}${redir}`);
         e.status = res.status; throw e;
       }
       const json = await res.json();
