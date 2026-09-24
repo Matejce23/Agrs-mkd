@@ -148,13 +148,13 @@ test('domain swap — a known feed domain is re-hosted onto a DIFFERENT domain i
   const { MINE_DOMAINS } = await import('./launchConfig.js');
   const client = makeClient({
     logs: [{ facebookCampaignId: '120111' }],
-    perfRows: [{ campaign_id: '120111', rsoc_link: 'https://www.owlsintel.com/some-article?x=1' }],
+    perfRows: [{ campaign_id: '120111', rsoc_link: 'https://www.owlsintel.com/some-article?channel=1&x=1' }],
   });
   const { urls, counts } = await gatherWarmUrls(client, 'u_swap', RANGE);
   assert.equal(urls.length, 1);
   const swapped = urls[0];
   assert.equal(counts.swapped, 1);
-  assert.match(swapped, /\/some-article\?x=1$/, 'article path + query preserved');
+  assert.match(swapped, /\/some-article\?channel=1&x=1$/, 'article path + query preserved');
   assert.ok(!swapped.startsWith('https://www.owlsintel.com/'), 'launched domain was replaced');
   const host = swapped.replace(/^https?:\/\//, '').split('/')[0];
   assert.ok(MINE_DOMAINS.includes(host) && host !== 'www.owlsintel.com', 'alternate is another mine domain');
@@ -310,4 +310,30 @@ test('creation log failure or no JWT falls back to clone-template', async () => 
   noJwt.getCreationLog = async () => { called = true; return CREATION_LOG; };
   const r2 = await gatherWarmUrls(noJwt, 'u_cl_nojwt', RANGE);
   assert.equal(called, false); assert.deepEqual(r2.urls, ['https://x/base']);
+});
+
+test('bare Mine rsoc_link (no channel) is NOT exact — creation log supplies the channel', async () => {
+  const client = makeClient({
+    logs: [{ campaignId: 'p9', facebookCampaignId: '120999' }],
+    perfRows: [{ campaign_id: '120999', rsoc_link: 'https://articlespeaks.com/modern-bathroom-2026-check' }],
+  });
+  client.token = 'jwt';
+  client.getCreationLog = async () => ({ logs: [{ details: { complete_feed_campaign_response: {
+    link: 'https://articlespeaks.com/modern-bathroom-2026-check', channelId: '40000', styleId: 'bluen', feedType: 'Mine - RSOC' } } }],
+    originalRequestData: { adsCategory: 'l' } });
+  const { urls, counts } = await gatherWarmUrls(client, 'u_bare_mine', RANGE);
+  assert.deepEqual(urls, ['https://articlespeaks.com/modern-bathroom-2026-check?channel=40000&st=bluen&as=l']);
+  assert.equal(counts.fromLogs, 1);
+});
+
+test('non-Mine rsoc_link without channel stays exact (its own format)', async () => {
+  let asked = false;
+  const client = makeClient({
+    logs: [{ campaignId: 'p8', facebookCampaignId: '120888' }],
+    perfRows: [{ campaign_id: '120888', rsoc_link: 'https://unknown-feed.example/dcg/1/a' }],
+  });
+  client.token = 'jwt'; client.getCreationLog = async () => { asked = true; return {}; };
+  const { urls } = await gatherWarmUrls(client, 'u_nonmine', RANGE);
+  assert.deepEqual(urls, ['https://unknown-feed.example/dcg/1/a']);
+  assert.equal(asked, false);
 });

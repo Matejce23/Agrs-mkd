@@ -32,6 +32,12 @@ const KNOWN_DOMAINS = Object.entries(DOMAINS_BY_FEED)
   .sort((a, b) => b.domain.length - a.domain.length);
 
 const stripScheme = (u) => String(u || '').replace(/^https?:\/\//i, '');
+// Which feed a landing URL belongs to, by its domain ('' if unknown).
+const feedOfUrl = (u) => {
+  const bare = stripScheme(u);
+  const m = KNOWN_DOMAINS.find(({ domain }) => bare.startsWith(domain) && ['', '/', '?', '#'].includes(bare.charAt(domain.length)));
+  return m ? m.feed : '';
+};
 const schemeOf = (u) => (/^http:\/\//i.test(String(u || '')) ? 'http://' : 'https://');
 
 // Re-host a resolved landing URL onto a random DIFFERENT domain in the SAME feed. Identifies the feed by
@@ -237,7 +243,10 @@ async function fetchPerfLinks(client, { from, to }, log) {
     if (page === 1 && rows[0]) log(`perf sample keys=${Object.keys(rows[0]).join(',')}`);
     for (const r of rows) {
       const url = pickPerfUrl(r); if (!url) continue;
-      const val = { url, exact: !!r.rsoc_link };
+      // Exact only if it really carries the channel — Skalio sometimes reports a bare rsoc_link, which
+      // must still go through the creation-log lookup to get ?channel=…&st=…&as=….
+      // (Mine only — other feeds use their own link format and keep the report's link as-is.)
+      const val = { url, exact: !!r.rsoc_link && (/[?&]channel=/.test(r.rsoc_link) || feedOfUrl(r.rsoc_link) !== 'mine') };
       put(r.campaign_id, val); put(r.external_campaign_id, val);
     }
     const total = json?.pagination?.total ?? json?.meta?.pagination?.total;
