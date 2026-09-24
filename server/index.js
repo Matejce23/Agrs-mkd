@@ -20,6 +20,7 @@ import { botConfigured, deepLink, sendTelegram, findChat } from './telegram.js';
 import { computeSuggestions, buildClient, TIMEZONE } from './optimizer.js';
 import { runForUser, startScheduler } from './botRunner.js';
 import { previewBatch, launchLanguage, launchLanguageSet } from './launchRunner.js';
+import { geoForKeyword } from './geoAI.js';
 import { enqueueLaunch, getActiveJob } from './launchJobs.js';
 import { DEFAULT_FEEDS, VISYMO_FEED_ID, VISYMO_PRESET_MARKER, missingFeedConfig } from './launchConfig.js';
 import { CATEGORY_PRESET_MATCH, CATEGORY_LABEL, GEO_TEMPLATES, classifyCategory } from './launchClassify.js';
@@ -551,6 +552,19 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
 
 // Skip campaign(s): record the keyword(s) as launched so they're treated as duplicates and
 // won't reappear on a refresh — without launching anything.
+// Per-card geo: a preview card switched to "AI target (from keyword)" asks for its own countries.
+// Same model + cache the preview uses when AI geo is chosen launch-wide.
+app.post('/api/launch/geo-ai', requireAuth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const keyword = String(b.keyword || '').trim();
+    if (!keyword) return res.status(400).json({ error: 'keyword required' });
+    const language = launchLanguage(b.language).split(' - ')[0];
+    const countries = await geoForKeyword(keyword, { language, category: b.category || 'none' });
+    res.json({ countries });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message }); }
+});
+
 app.post('/api/launch/skip', requireAuth, (req, res) => {
   const b = req.body || {};
   const keywords = Array.isArray(b.keywords) ? b.keywords : (b.keyword ? [b.keyword] : []);

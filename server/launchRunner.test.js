@@ -126,7 +126,7 @@ test('preview filters compliance + dedupe, gathers 3 images, counts categories',
   };
   const client = fakeClient({ folders, adsByKeyword });
   // launched-set stores the padded campaign keyword ("Already Launched Kw" -> +Guide 2026)
-  const r = await previewBatch(client, { quantity: 10, feeds: ['predicto', 'mine'], geoMode: 'competitor' }, { launched: new Set(['already launched kw guide 2026']), scanImage: null });
+  const r = await previewBatch(client, { quantity: 10, feeds: ['predicto', 'mine'], geoMode: 'competitor', complianceFilter: true }, { launched: new Set(['already launched kw guide 2026']), scanImage: null });
 
   assert.equal(r.stats.avoidedCompliance, 1);
   assert.equal(r.stats.skippedDuplicate, 1);
@@ -344,4 +344,96 @@ test('runBatch SKIPS a special-category keyword with no matching preset (ban saf
   assert.equal(r.launched, 0);
   assert.equal(client.calls.create.length, 0);
   assert.match(r.results[0].skipped, /Credit preset/);
+});
+
+
+// ---- Sep 2026: compliance filter off by default, per-card geo, competitor image re-host ----
+
+test('compliance filter OFF (default): prohibited keyword is KEPT and flagged, not blocked', async () => {
+  const folders = [{ main_keyword: 'Free Phones For Seniors', count: 50 }];
+  const adsByKeyword = { 'Free Phones For Seniors': [mkAd('a1', 'x', 'https://g/1.jpg', 'US')] };
+  const r = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 5, geoMode: 'competitor' }, { scanImage: null });
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].complianceTerm, 'free');
+  assert.equal(r.stats.flaggedCompliance, 1);
+  assert.equal(r.stats.avoidedCompliance, 0);
+  assert.deepEqual(r.blocked, []);
+});
+
+test('preview cards carry competitorGeo and start on the launch-wide geo (geoMode null)', async () => {
+  const folders = [{ main_keyword: 'Police Impound Suvs', count: 40 }];
+  const adsByKeyword = { 'Police Impound Suvs': [mkAd('a1', 'x', 'https://g/1.jpg', 'DE, FR')] };
+  const r = await previewBatch(fakeClient({ folders, adsByKeyword }), { quantity: 1, geoMode: 't1en' }, { scanImage: null });
+  assert.deepEqual(r.items[0].geo, ['US', 'AU', 'CA', 'GB']);      // launch-wide template
+  assert.deepEqual(r.items[0].competitorGeo, ['DE', 'FR']);        // kept for switching back
+  assert.equal(r.items[0].geoMode, null);
+});
+
+const geoCtx = (geoMode) => ({ opts: { geoMode, retries: 0, retryMs: 0 }, presetFor: PF_ALL, language: 'English - en', feeds: ['mine'] });
+const sentCountries = async (item, ctx) => {
+  let body; const client = { createAICampaign: async (b) => { body = b; return { processId: 'p' }; } };
+  await launchOne(client, { category: 'none', images: [{ id: 'i', URL: 'u' }], ...item }, ctx);
+  return body.countries[0];
+};
+
+test('launch: a card with its OWN geo wins over the launch-wide template', async () => {
+  const c = await sentCountries({ keyword: 'K', geo: ['DE', 'FR'], geoMode: 'custom' }, geoCtx('t1en'));
+  assert.deepEqual(c, ['DE', 'FR']);
+});
+
+test('launch: a card that follows the launch-wide setting still gets the template (unchanged)', async () => {
+  const c = await sentCountries({ keyword: 'K', geo: ['DE', 'FR'], geoMode: null }, geoCtx('t1en'));
+  assert.deepEqual(c, ['US', 'AU', 'CA', 'GB']);
+});
+
+test('launch: per-card geo with no countries falls back to the card competitor geo', async () => {
+  const c = await sentCountries({ keyword: 'K', geo: [], geoMode: 'ai', competitorGeo: ['NZ'] }, geoCtx('t1en'));
+  assert.deepEqual(c, ['NZ']);
+});
+
+test('competitor IMAGE 1:1 on the New API re-hosts to the file manager first, then launches that URL', async () => {
+  const { _clearMediaHostCache } = await import('./launchRunner.js');
+  _clearMediaHostCache();
+  const uploads = []; const sent = [];
+  const client = {
+    uploadFileFromUrl: async (a) => { uploads.push(a); return { id: 'f', URL: `https://storage.googleapis.com/file_manager_bucket/${uploads.length}.jpg` }; },
+    createPublicAICampaign: async (b) => { sent.push(b); return { processId: 'p' }; },
+  };
+  const ctx = { opts: { apiVersion: 'v1', creativeMode: 'manual', buyer: 'mat', retries: 0, retryMs: 0 }, presetFor: PF_ALL, language: 'English - en', feeds: ['mine'] };
+  const item = { keyword: 'K', category: 'none', geo: ['US'],
+    images: [{ URL: 'https://ms-6.adheart.me/a.jpg' }, { URL: 'https://ms-6.adheart.me/v.mp4' }] };   // video on the card is ignored
+  const r = await launchOne(client, item, ctx);
+  assert.equal(r.ok, true);
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].url, 'https://ms-6.adheart.me/a.jpg');
+  assert.match(uploads[0].filename, /\.jpg$/);
+  assert.equal(uploads[0].contentType, undefined);                       // source content-type is used for images
+  assert.deepEqual(sent[0].creative, { mode: 'manual', files: [{ URL: 'https://storage.googleapis.com/file_manager_bucket/1.jpg' }] });
+  // cached: a second keyword with the same competitor image does not upload again
+  await launchOne(client, { ...item, keyword: 'K2' }, ctx);
+  assert.equal(uploads.length, 1);
+});
+
+test('competitor IMAGE 1:1: upload failure fails that keyword with a clear reason, nothing launched', async () => {
+  const { _clearMediaHostCache } = await import('./launchRunner.js');
+  _clearMediaHostCache();
+  const sent = [];
+  const client = {
+    uploadFileFromUrl: async () => { const e = new Error('Skalio file upload -> 401: invalid_token'); e.status = 401; throw e; },
+    createPublicAICampaign: async (b) => { sent.push(b); return { processId: 'p' }; },
+  };
+  const ctx = { opts: { apiVersion: 'v1', creativeMode: 'manual', buyer: 'mat', retries: 0, retryMs: 0 }, presetFor: PF_ALL, language: 'English - en', feeds: ['mine'] };
+  const r = await launchOne(client, { keyword: 'K', category: 'none', geo: ['US'], images: [{ URL: 'https://g/x.jpg' }] }, ctx);
+  assert.equal(r.ok, false);
+  assert.match(r.error, /image re-host failed: .*401/);
+  assert.equal(sent.length, 0);
+});
+
+test('competitor IMAGE 1:1 on the OLD API is untouched (no upload, ads-spy files as before)', async () => {
+  let uploads = 0; let body;
+  const client = { uploadFileFromUrl: async () => { uploads++; return { URL: 'x' }; }, createAICampaign: async (b) => { body = b; return { processId: 'p' }; } };
+  const ctx = { opts: { creativeMode: 'manual', retries: 0, retryMs: 0 }, presetFor: PF_ALL, language: 'English - en', feeds: ['mine'] };
+  await launchOne(client, { keyword: 'K', category: 'none', geo: ['US'], images: [{ id: 'i', URL: 'https://g/x.jpg', type: 'image' }] }, ctx);
+  assert.equal(uploads, 0);
+  assert.equal(body.aiGenerationSettings.manualCreativeFiles[0].URL, 'https://g/x.jpg');
 });

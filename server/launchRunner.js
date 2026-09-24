@@ -48,28 +48,38 @@ export const normKeyword = (k) => (k || '').trim().toLowerCase();
 // video is downloaded and re-hosted on /public/v1/files before it becomes a creative.
 // Cached per SOURCE url for the process: competitors reuse the same video across many keywords, and
 // re-uploading it per keyword × feed × language would be slow and burn the upload quota.
-const VIDEO_HOST_CACHE = new Map();   // adspy mp4 url -> skalio file-manager url
-export function _clearVideoHostCache() { VIDEO_HOST_CACHE.clear(); }   // test hook
+// The same applies to competitor STILL images (Competitor image 1:1): the raw ads-spy/adheart URL is
+// not accepted as a creative, so it's re-hosted the same way and the file-manager URL is launched.
+const MEDIA_HOST_CACHE = new Map();   // adspy media url -> skalio file-manager url (videos + images)
+export function _clearVideoHostCache() { MEDIA_HOST_CACHE.clear(); }   // test hook (name kept for callers)
+export const _clearMediaHostCache = _clearVideoHostCache;
 
-async function rehostCompetitorVideos(client, urls, { language = 'en', vertical = 'general' } = {}) {
+const imageExt = (u) => (/\.(png|webp|gif|jpe?g)(\?|#|$)/i.exec(String(u || ''))?.[1] || 'jpg').toLowerCase();
+
+async function rehostCompetitorMedia(client, urls, { kind = 'video', language = 'en', vertical = 'general' } = {}) {
   const out = [];
   for (const src of urls) {
-    const hit = VIDEO_HOST_CACHE.get(src);
+    const hit = MEDIA_HOST_CACHE.get(src);
     if (hit) { out.push(hit); continue; }
     // Bounded inside the client: the source is rejected on Content-Length BEFORE any bytes are pulled
     // when it exceeds Skalio's ~4.5 MB /public/v1/files cap, aborted mid-stream if it lies about its
     // length, and abort-timed-out if the CDN hangs. Any of those throws, and launchOne turns it into a
     // per-keyword failure rather than launching a creative Facebook would reject anyway.
+    const tag = `adspy-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const file = await client.uploadFileFromUrl({
-      url: src, filename: `adspy-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.mp4`,
-      contentType: 'video/mp4', vertical, language,
+      url: src,
+      filename: kind === 'video' ? `${tag}.mp4` : `${tag}.${imageExt(src)}`,
+      // Images: let the source's own Content-Type through (jpeg/png/webp) instead of guessing.
+      ...(kind === 'video' ? { contentType: 'video/mp4' } : {}),
+      vertical, language,
     });
     if (!file || !file.URL) throw new Error('file-manager returned no URL');
-    VIDEO_HOST_CACHE.set(src, file.URL);
+    MEDIA_HOST_CACHE.set(src, file.URL);
     out.push(file.URL);
   }
   return out;
 }
+const rehostCompetitorVideos = (client, urls, opts = {}) => rehostCompetitorMedia(client, urls, { ...opts, kind: 'video' });
 
 export function lastDaysRange(days = 7) {
   const end = new Date();
@@ -189,8 +199,12 @@ export async function collectTargets(client, params, ctx = {}) {
     // Ad lookup MUST use the ORIGINAL keyword (the exact Ad Spy index key). Cleaning strips trailing
     // ids/years ("… In 2026 884899" -> "… In 2026"), which would never match the folder -> "no image".
     const searchKw = folder.main_keyword;
+    // Keyword compliance blocking is OFF by default (buyer request, Sep 2026) — the term is still
+    // detected and carried on the card as `complianceTerm` so it stays visible, but the keyword is no
+    // longer dropped. Send params.complianceFilter === true (UI toggle) to turn blocking back on.
     const term = complianceBlock(cleaned);
-    if (term) { stats.avoidedCompliance++; blockedList.push({ keyword: cleaned, term }); return; }
+    if (term && params.complianceFilter === true) { stats.avoidedCompliance++; blockedList.push({ keyword: cleaned, term }); return; }
+    if (term) stats.flaggedCompliance = (stats.flaggedCompliance || 0) + 1;
     // article needs >=4 words: pad 2-3 word keywords with "Guide 2026".
     const kw = words.length <= 3 ? `${cleaned} Guide 2026` : cleaned;
     const nk = normKeyword(kw);
@@ -265,6 +279,11 @@ export async function collectTargets(client, params, ctx = {}) {
       competitors: folder.count,
       category,
       geo,
+      // Kept alongside `geo` so a card can switch back to "Competitor's countries" after the buyer picks
+      // a different geo for just that card. geoMode stays null = "follow the launch-wide Geo setting".
+      competitorGeo,
+      geoMode: null,
+      ...(term ? { complianceTerm: term } : {}),   // flagged but NOT blocked (see complianceFilter above)
       images,
       fixCreatives,
       imageReview,
@@ -422,6 +441,25 @@ export async function launchOne(client, item, ctx) {
         error: tooBig ? 'video too large for Skalio file upload (~4.5 MB cap)' : `video re-host failed: ${e.message}` };
     }
   }
+  // Competitor IMAGE 1:1 (creativeMode 'manual') on the New API: same principle as video — the raw
+  // ads-spy/adheart image URL is not accepted as a creative, so each still is uploaded to Skalio's
+  // file manager first and the file-manager URL is what gets launched. Videos on the card are dropped
+  // here (this is an image ad). The Old API keeps its own ads-spy file objects, untouched.
+  if (ctx.opts.creativeMode === 'manual' && ctx.opts.apiVersion === 'v1') {
+    const srcs = (item.images || []).map((im) => im.URL).filter((u) => u && !isVideoUrl(u));
+    if (!srcs.length) {
+      return { keyword: item.keyword, category: cat, ok: false, skipped: 'no competitor image for this keyword' };
+    }
+    const shortLang = (String(ctx.language).includes(' - ') ? String(ctx.language).split(' - ')[1] : 'en').toLowerCase();
+    try {
+      const hosted = await rehostCompetitorMedia(client, srcs, { kind: 'image', language: shortLang });
+      spec.images = hosted.map((URL, i) => ({ id: `adspy-image-${i}`, URL, name: 'ads-spy', type: 'image', source: 'ads-spy' }));
+    } catch (e) {
+      const tooBig = e?.status === 413 || /payload too large|413/i.test(e?.message || '');
+      return { keyword: item.keyword, category: cat, ok: false,
+        error: tooBig ? 'image too large for Skalio file upload (~4.5 MB cap)' : `image re-host failed: ${e.message}` };
+    }
+  }
   // Landing domain per feed: explicit pick wins; "auto"/empty rotates randomly across the
   // feed's domain list. Resolved per item so a batch spreads across domains.
   const domainByFeed = {
@@ -499,8 +537,15 @@ export async function launchOne(client, item, ctx) {
   // item.geo at preview time, but CSV launches have NO preview (item.geo = []), so without this they'd send
   // no countries and Skalio defaults to WORLDWIDE. Applying customGeo here fixes CSV "US only" → US.
   const customGeo = (ctx.opts.geoMode === 'custom' && Array.isArray(ctx.opts.customGeo) && ctx.opts.customGeo.length) ? ctx.opts.customGeo : null;
-  // A CSV per-row geo override (csvGeo) wins over everything — that row targets exactly its listed countries.
-  const scrapeGeo = csvGeo || customGeo || ((fixedGeo && fixedGeo.length) ? fixedGeo : spec.countries);
+  // A card whose geo the buyer changed on its own (item.geoMode set) keeps THAT choice — without this the
+  // launch-wide template above silently overwrote every per-card pick. Empty result (e.g. AI returned
+  // nothing) falls back to the card's competitor countries, then to the launch-wide logic.
+  const cardGeo = item.geoMode
+    ? ((Array.isArray(item.geo) && item.geo.length) ? item.geo
+      : (Array.isArray(item.competitorGeo) && item.competitorGeo.length) ? item.competitorGeo : null)
+    : null;
+  // Precedence: CSV per-row geo > per-card choice > launch-wide custom > launch-wide template > preview geo.
+  const scrapeGeo = csvGeo || cardGeo || customGeo || ((fixedGeo && fixedGeo.length) ? fixedGeo : spec.countries);
   const sent = [];   // [{ feeds, res }] — one entry per (language × group) call
   const warmMap = new Map();   // articleUrl -> {articleUrl, agrsaid, feed, keyword} — manual landings to warm later (deduped)
   const presetSkips = new Set();   // "Mine: no Housing preset" — feeds hard-skipped for a missing MM/TZ preset

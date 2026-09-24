@@ -65,6 +65,7 @@ export function getRelaunchHistory() { return req('/api/relaunch/history'); }
 export function renamePromptCategory(from, to) { return req('/api/prompts/category', { method: 'PUT', body: JSON.stringify({ from, to }) }); }
 export function deletePromptCategory(name) { return req(`/api/prompts/category/${encodeURIComponent(name)}`, { method: 'DELETE' }); }
 export function clearDedupe() { return req('/api/launch/dedupe/clear', { method: 'POST' }); }
+export function geoAi({ keyword, language, category }) { return req('/api/launch/geo-ai', { method: 'POST', body: JSON.stringify({ keyword, language, category }) }); }
 export function skipKeyword(keyword) { return req('/api/launch/skip', { method: 'POST', body: JSON.stringify({ keyword }) }); }
 export function searchArticles({ feed, search, language }) {
   const qs = new URLSearchParams({ feed, search: search || '', language: language || 'English' });

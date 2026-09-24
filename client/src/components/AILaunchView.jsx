@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, getPreviewStatus, launchRun, getLaunchLog, getActiveJob, clearDedupe, skipKeyword, searchArticles, getAiInstructions, saveAiInstructions, getApiStatus } from '../api.js';
+import { getLaunchOptions, getLaunchPresets, getLaunchCreativePresets, launchPreview, getPreviewStatus, launchRun, getLaunchLog, getActiveJob, clearDedupe, skipKeyword, geoAi, searchArticles, getAiInstructions, saveAiInstructions, getApiStatus } from '../api.js';
 import { countryName, GEO_TEMPLATE_LABELS } from '../countries.js';
 import PromptPicker from './PromptPicker.jsx';
 import CsvLaunchModal from './CsvLaunchModal.jsx';
@@ -10,6 +10,14 @@ const FEED_LABEL = { predicto: 'Predicto', mine: 'Mine', tarzo: 'Tarzo', visymo:
 const PREDICTO_DOMAINS = ['therocketsscience.com', 'query-pilot.com', 'familylifespace.com', 'analogaudiohub.com', 'wealthyandstylish.com', 'traveler-door.com', 'butterflyarchive.com', 'normapproves.com', 'quizquests.com', 'instructseek.com', 'theinkforager.com', 'storyimagur.com', 'sportfoy.com', 'searchpredictor.com'];
 const MINE_DOMAINS = ['www.owlsintel.com', 'sharpminute.com', 'www.insights-daily.com', 'www.wiserlens.com', 'www.trendspeaks.com', 'www.getdailyinsights.com', 'articlespeaks.com', 'www.trendy-topics.com', 'www.earlybullets.com', 'www.sharksmind.com', 'www.digestinsights.com', 'www.yourinsightvault.com', 'www.topinsightstoday.com', 'www.whatpeoplesee.com', 'www.morningpools.com', 'www.all-you-search.com'];
 const MINE_STYLES = [['bluen', 'Blue (Image)'], ['blackn', 'Black (Image)'], ['ngreen', 'Green (Image)'], ['nred', 'Red (Image)'], ['nyellow', 'Yellow (Image)'], ['nbrown', 'Brown (Image)'], ['ngrey', 'Grey (Image)'], ['norange', 'Orange (Image)'], ['nwhite', 'White Blue (Image)'], ['nwhitey', 'White Yellow (Image)']];
+// Geo options — the SAME list drives the launch-wide "Geo targeting" select and each preview card's own.
+const GEO_OPTIONS = [
+  ['competitor', "Competitor's countries"], ['ai', 'AI target (from keyword)'],
+  ['t1en', 'Tier 1 English (US/AU/CA/GB)'], ['t1', 'Tier 1 (17 countries)'], ['t1t2eu', 'Tier 1 + Tier 2 + Europe'],
+  ['t2', 'Tier 2'], ['europe', 'Europe'], ['t1fr', 'Tier 1 (French)'], ['t1de', 'Tier 1 (German)'],
+  ['t1nl', 'Tier 1 (Dutch)'], ['latam', 'LATAM'], ['worldwide', 'Worldwide'], ['worldwideEs', 'Worldwide (Spanish)'],
+  ['custom', 'Custom…'],
+];
 const MINE_ADS_CATEGORIES = [['l', 'Low (Default)'], ['m', 'Medium'], ['h', 'High']];
 // Mirrors VISYMO_DOMAINS in server/launchConfig.js — fill both when Visymo domains are known.
 const VISYMO_DOMAINS = ['www.questivefinds.com'];
@@ -140,7 +148,7 @@ export default function AILaunchView({ user } = {}) {
   const [launchNote, setLaunchNote] = useState('');     // free-text launch note — shown in Launch History
   const [launchCountByFeed, setLaunchCountByFeed] = useState({});   // per-feed launch cap (top-N of previewed keywords; blank = all)
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', bidStrategyByFeed: {}, creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', visymoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', bidStrategyByFeed: {}, creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, complianceFilter: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', visymoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [] });
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [previewProg, setPreviewProg] = useState(null);   // { status, found, scanned, total } while a preview job runs
@@ -156,6 +164,8 @@ export default function AILaunchView({ user } = {}) {
   const [customGeo, setCustomGeo] = useState([]);      // array of country codes
   const [introOther, setIntroOther] = useState(false); // intro-text dropdown is on "Other" (free text)
   const [geoOpen, setGeoOpen] = useState(false);       // popup visible
+  const [geoTarget, setGeoTarget] = useState(null);     // null = launch-wide Custom geo; number = that preview card
+  const [cardGeoDraft, setCardGeoDraft] = useState([]); // the card's country list while its modal is open
   const [geoSearch, setGeoSearch] = useState('');
   // General AI-creative instructions (server-side per buyer)
   const [aiInstr, setAiInstr] = useState('');
@@ -221,6 +231,7 @@ export default function AILaunchView({ user } = {}) {
     // drives Auto preset selection per feed. Unset feed = 'troas'.
     bidStrategyByFeed: p.feeds.reduce((acc, f) => { acc[f] = bidStratFor(f, p.bidStrategyByFeed) === 'lc' ? 'lc' : 'troas'; return acc; }, {}),
     customGeo: p.geoMode === 'custom' ? customGeo : undefined,
+    complianceFilter: !!p.complianceFilter,   // OFF by default: prohibited keywords are flagged, not removed
     keywordProvider: p.keywordProvider, textTemplate: p.textTemplate, scanImages: p.scanImages,
     articleModeByFeed: p.articleModeByFeed,
     creativeMode: p.creativeMode,
@@ -252,14 +263,55 @@ export default function AILaunchView({ user } = {}) {
     for (const codes of Object.values(geoTemplates)) for (const c of codes) set.add(c);
     return [...set].map((code) => ({ code, name: countryName(code) })).sort((a, b) => a.name.localeCompare(b.name));
   }, [geoTemplates]);
-  const addCountry = (code) => setCustomGeo((xs) => (xs.includes(code) ? xs : [...xs, code]));
-  const removeCountry = (code) => setCustomGeo((xs) => xs.filter((c) => c !== code));
-  const addTemplate = (key) => setCustomGeo((xs) => [...new Set([...xs, ...(geoTemplates[key] || [])])]); // dedupe
+  const editGeo = geoTarget == null ? customGeo : cardGeoDraft;
+  const setEditGeo = geoTarget == null ? setCustomGeo : setCardGeoDraft;
+  const addCountry = (code) => setEditGeo((xs) => (xs.includes(code) ? xs : [...xs, code]));
+  const removeCountry = (code) => setEditGeo((xs) => xs.filter((c) => c !== code));
+  const addTemplate = (key) => setEditGeo((xs) => [...new Set([...xs, ...(geoTemplates[key] || [])])]); // dedupe
+  // Closing the modal for a CARD commits that card's list as its own Custom geo.
+  function closeGeo() {
+    if (geoTarget != null) updateItem(geoTarget, { geoMode: 'custom', geo: [...new Set(cardGeoDraft)] });
+    setGeoTarget(null); setGeoOpen(false);
+  }
   const geoMatches = geoSearch.trim()
-    ? geoUniverse.filter((c) => !customGeo.includes(c.code)
+    ? geoUniverse.filter((c) => !editGeo.includes(c.code)
         && (c.name.toLowerCase().includes(geoSearch.trim().toLowerCase()) || c.code.toLowerCase() === geoSearch.trim().toLowerCase()))
     : [];
-  function onGeoModeChange(v) { set('geoMode', v); if (v === 'custom') { setGeoOpen(true); } }
+  function onGeoModeChange(v) { set('geoMode', v); if (v === 'custom') { setGeoTarget(null); setGeoOpen(true); } }
+
+  // ---- Per-card geo ----
+  // A card starts on the launch-wide Geo setting (geoMode null). Picking something on the card pins it to
+  // that card only, and the launch uses it instead of the launch-wide setting.
+  const cardGeoFor = (mode, it) => {
+    const base = it.competitorGeo && it.competitorGeo.length ? it.competitorGeo : (it.geo || []);
+    if (mode === 'competitor') return [...new Set(base)];
+    const t = (opts.geoTemplates || {})[mode];
+    return Array.isArray(t) ? [...new Set(t)] : [...new Set(base)];
+  };
+  async function setCardGeo(i, mode) {
+    const it = items && items[i]; if (!it) return;
+    if (mode === 'custom') { setCardGeoDraft([...(it.geo || [])]); setGeoSearch(''); setGeoTarget(i); setGeoOpen(true); return; }
+    if (mode === 'ai') {
+      updateItem(i, { geoMode: 'ai', geoLoading: true });
+      try {
+        const r = await geoAi({ keyword: it.keyword, language: p.language, category: it.category });
+        updateItem(i, { geo: (r.countries && r.countries.length) ? r.countries : cardGeoFor('competitor', it), geoLoading: false });
+      } catch { updateItem(i, { geo: cardGeoFor('competitor', it), geoLoading: false }); }
+      return;
+    }
+    updateItem(i, { geoMode: mode, geo: cardGeoFor(mode, it) });
+  }
+  // Changing the LAUNCH-WIDE geo after Preview re-resolves every card that hasn't been set individually, so
+  // each card always shows the countries it will actually launch with. (AI needs the model; left as-is.)
+  useEffect(() => {
+    setItems((xs) => (xs ? xs.map((it) => {
+      if (it.geoMode) return it;
+      if (p.geoMode === 'ai') return it;
+      if (p.geoMode === 'custom') return customGeo.length ? { ...it, geo: [...new Set(customGeo)] } : it;
+      return { ...it, geo: cardGeoFor(p.geoMode, it) };
+    }) : xs));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.geoMode, customGeo, opts.geoTemplates]);
 
   // Poll the background preview job. Recursive via setTimeout so it RESUMES after a page refresh
   // (the job lives on the server) and streams partial items as they're found.
@@ -425,6 +477,12 @@ export default function AILaunchView({ user } = {}) {
               <input style={{ ...inp, width: '50%' }} type="number" min="1" placeholder="max" value={p.daysActiveMax} onChange={(e) => set('daysActiveMax', e.target.value)} />
             </div></div>
           <div style={field}><label style={lbl}>Preview campaigns</label><input style={inp} type="number" min="1" max="200" value={p.quantity} onChange={(e) => set('quantity', e.target.value)} title="How many keywords to scan/preview." /></div>
+          <div style={field}><label style={lbl}>Keyword compliance filter</label>
+            <label title="On: keywords containing a prohibited term are removed from the preview. Off: they are kept and marked ⚠ on the card."
+              style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, minHeight: 38, cursor: 'pointer' }}>
+              <input type="checkbox" checked={!!p.complianceFilter} onChange={(e) => set('complianceFilter', e.target.checked)} />
+              {p.complianceFilter ? 'Block prohibited keywords' : 'Off — flag only'}
+            </label></div>
         </div>
         {p.feeds.length > 0 && (
           <div style={{ marginTop: 12 }}>
@@ -523,23 +581,10 @@ export default function AILaunchView({ user } = {}) {
         <div style={GROUP_GRID}>
           <div style={field}><label style={lbl}>Geo targeting</label>
             <select style={sel} value={p.geoMode} onChange={(e) => onGeoModeChange(e.target.value)}>
-              <option value="competitor">Competitor's countries</option>
-              <option value="ai">AI target (from keyword)</option>
-              <option value="t1en">Tier 1 English (US/AU/CA/GB)</option>
-              <option value="t1">Tier 1 (17 countries)</option>
-              <option value="t1t2eu">Tier 1 + Tier 2 + Europe</option>
-              <option value="t2">Tier 2</option>
-              <option value="europe">Europe</option>
-              <option value="t1fr">Tier 1 (French)</option>
-              <option value="t1de">Tier 1 (German)</option>
-              <option value="t1nl">Tier 1 (Dutch)</option>
-              <option value="latam">LATAM</option>
-              <option value="worldwide">Worldwide</option>
-              <option value="worldwideEs">Worldwide (Spanish)</option>
-              <option value="custom">Custom…</option>
+              {GEO_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
             {p.geoMode === 'custom' && (
-              <button type="button" onClick={() => setGeoOpen(true)} style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left', color: customGeo.length ? 'var(--text)' : 'var(--danger)' }}>
+              <button type="button" onClick={() => { setGeoTarget(null); setGeoOpen(true); }} style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left', color: customGeo.length ? 'var(--text)' : 'var(--danger)' }}>
                 {customGeo.length ? `${customGeo.length} countries — edit` : 'No countries — click to build'}
               </button>
             )}
@@ -781,6 +826,7 @@ export default function AILaunchView({ user } = {}) {
             >
               blocked {meta.blocked?.length || 0}{meta.blocked?.length ? (showBlocked ? ' ▴' : ' ▾') : ''}
             </button>
+            {meta.stats.flaggedCompliance ? <span style={{ color: 'var(--warning)' }}> · flagged {meta.stats.flaggedCompliance} (kept — compliance filter off)</span> : null}
             {' · '}skipped duplicate {meta.stats.skippedDuplicate} · no image {meta.stats.noImage}{meta.stats.oneWord ? ` · 1-word kws ${meta.stats.oneWord}` : ''}
             {meta.stats.imageScanned > 0 ? ` · images ${meta.stats.imageScanned} scanned, ${meta.stats.imageFixed || 0} to fix, ${meta.stats.imageRejected} dropped` : ''}
             {' · '}{Object.entries(items.reduce((a, it) => { a[it.category] = (a[it.category] || 0) + 1; return a; }, {})).map(([k, v]) => `${CAT[k]?.[0] || k} ${v}`).join(' · ')}
@@ -836,7 +882,24 @@ export default function AILaunchView({ user } = {}) {
                         );
                       })()}
                     </div>
-                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 7, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.geo?.length ? it.geo.slice(0, 6).join(', ') : 'no geo'}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 7, minWidth: 0 }}>
+                      <select value={it.geoMode || p.geoMode} onChange={(e) => setCardGeo(i, e.target.value)}
+                        title={it.geoMode ? 'Geo set for this card only' : 'Follows the launch-wide Geo targeting — change it to set this card only'}
+                        style={{ fontSize: 11.5, padding: '3px 5px', borderRadius: 6, background: 'var(--surface-2)', color: 'inherit', border: `1px solid ${it.geoMode ? 'var(--accent)' : 'var(--border)'}`, maxWidth: 140, flexShrink: 0 }}>
+                        {GEO_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                      </select>
+                      {(it.geoMode || p.geoMode) === 'custom' && (
+                        <button type="button" onClick={() => setCardGeo(i, 'custom')} style={{ fontSize: 11, padding: '2px 7px', borderRadius: 6, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', flexShrink: 0 }}>edit</button>
+                      )}
+                      <span title={(it.geo || []).join(', ')} style={{ fontSize: 12.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1, minWidth: 0 }}>
+                        {it.geoLoading ? 'AI picking countries…' : (it.geo?.length ? `${it.geo.slice(0, 6).join(', ')}${it.geo.length > 6 ? ` +${it.geo.length - 6}` : ''}` : 'no geo')}
+                      </span>
+                    </div>
+                    {it.complianceTerm && (
+                      <div title="Compliance filter is off — this keyword was kept, not blocked" style={{ fontSize: 12, color: 'var(--warning)', marginTop: 6 }}>
+                        ⚠ contains “{it.complianceTerm}”
+                      </div>
+                    )}
                     {it.fixedCount > 0 && <div onClick={() => setModalIndex(i)} style={{ fontSize: 12.5, color: '#c98a00', marginTop: 7, cursor: 'pointer', textDecoration: 'underline' }}>⚠ {it.fixedCount} image{it.fixedCount > 1 ? 's' : ''} need fixing</div>}
                     {(p.feeds || []).filter((feed) => (p.articleModeByFeed[feed] || 'ai') === 'manual').map((feed) => (
                       (it.articleModeByFeed?.[feed] === 'ai') ? (
@@ -960,14 +1023,14 @@ export default function AILaunchView({ user } = {}) {
       })()}
 
       {geoOpen && (
-        <div onClick={() => setGeoOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20 }}>
+        <div onClick={() => closeGeo()} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20 }}>
           <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', borderRadius: 12, padding: 20, maxWidth: 760, width: '100%', maxHeight: '88vh', overflow: 'auto', border: '1px solid var(--border)' }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 14 }}>
               <div>
-                <div style={{ fontSize: 16, fontWeight: 600 }}>Custom geo targeting</div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{customGeo.length} countr{customGeo.length === 1 ? 'y' : 'ies'} selected · search to add, or add whole templates below</div>
+                <div style={{ fontSize: 16, fontWeight: 600 }}>{geoTarget != null ? `Custom geo — this card only${items?.[geoTarget] ? `: ${items[geoTarget].keyword}` : ""}` : "Custom geo targeting"}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{editGeo.length} countr{editGeo.length === 1 ? 'y' : 'ies'} selected · search to add, or add whole templates below</div>
               </div>
-              <button onClick={() => setGeoOpen(false)} style={{ marginLeft: 'auto', border: 'none', background: 'var(--surface-2)', borderRadius: 8, width: 32, height: 32, cursor: 'pointer', fontSize: 17 }}>×</button>
+              <button onClick={() => closeGeo()} style={{ marginLeft: 'auto', border: 'none', background: 'var(--surface-2)', borderRadius: 8, width: 32, height: 32, cursor: 'pointer', fontSize: 17 }}>×</button>
             </div>
 
             {/* search to add a single country */}
@@ -990,8 +1053,8 @@ export default function AILaunchView({ user } = {}) {
 
             {/* selected countries — the "textarea" of chips */}
             <div style={{ border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface-2)', minHeight: 140, maxHeight: 280, overflow: 'auto', padding: 10, display: 'flex', flexWrap: 'wrap', gap: 7, alignContent: 'flex-start' }}>
-              {customGeo.length === 0 && <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>No countries yet — search above or add a template below.</span>}
-              {customGeo.map((code) => (
+              {editGeo.length === 0 && <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>No countries yet — search above or add a template below.</span>}
+              {editGeo.map((code) => (
                 <span key={code} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 6px 4px 10px', fontSize: 13 }}>
                   {countryName(code)} <span style={{ color: 'var(--text-muted)' }}>- {code}</span>
                   <button onClick={() => removeCountry(code)} aria-label={`Remove ${code}`} style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 15, lineHeight: 1, color: 'var(--danger)', padding: '0 2px' }}>×</button>
@@ -999,8 +1062,8 @@ export default function AILaunchView({ user } = {}) {
               ))}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', marginTop: 8 }}>
-              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{customGeo.length} selected (duplicates auto-filtered)</span>
-              {customGeo.length > 0 && <button onClick={() => setCustomGeo([])} style={{ marginLeft: 'auto', border: 'none', background: 'none', color: 'var(--danger)', cursor: 'pointer', fontSize: 12.5, textDecoration: 'underline' }}>Clear all</button>}
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{editGeo.length} selected (duplicates auto-filtered)</span>
+              {editGeo.length > 0 && <button onClick={() => setEditGeo([])} style={{ marginLeft: 'auto', border: 'none', background: 'none', color: 'var(--danger)', cursor: 'pointer', fontSize: 12.5, textDecoration: 'underline' }}>Clear all</button>}
             </div>
 
             {/* add whole templates */}
@@ -1009,7 +1072,7 @@ export default function AILaunchView({ user } = {}) {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
                 {Object.entries(geoTemplates).map(([key, codes]) => {
                   const uniq = [...new Set(codes)];
-                  const have = uniq.filter((c) => customGeo.includes(c)).length;
+                  const have = uniq.filter((c) => editGeo.includes(c)).length;
                   const allIn = have === uniq.length;
                   return (
                     <button key={key} onClick={() => addTemplate(key)} disabled={allIn}
@@ -1023,7 +1086,7 @@ export default function AILaunchView({ user } = {}) {
             </div>
 
             <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
-              <button className="btn primary" onClick={() => setGeoOpen(false)} style={{ marginLeft: 'auto' }}>Done ({customGeo.length})</button>
+              <button className="btn primary" onClick={() => closeGeo()} style={{ marginLeft: 'auto' }}>Done ({editGeo.length})</button>
             </div>
           </div>
         </div>
