@@ -739,6 +739,13 @@ export class SkalioClient {
     }
     throw lastErr;
   }
+  // OLD API: the full creation log of one launch process — the same call the Skalio dashboard's
+  // "Campaign Details" makes. Its feed-campaign response carries the real ad destination
+  // (link + channelId + styleId), even before the campaign has any traffic. Buyer's OWN JWT only.
+  getCreationLog(processId) {
+    if (!this.token) { const e = new Error('no old-API token for creation logs'); e.status = 401; return Promise.reject(e); }
+    return this.#req(`/api/creationLogs/v2/campaign-creation-logs/${encodeURIComponent(processId)}`);
+  }
   // List the buyer's articles (newest first). Each row carries the live landing `articleUrl`.
   // Returns { platform, data:[{ agrsaid, articleUrl, feed, vertical, status, createdAt, ... }], pagination }.
   listArticles({ from, to, status, feed, search, agrsaid, page = 1, pageSize = 100 } = {}) {

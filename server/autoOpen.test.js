@@ -246,3 +246,68 @@ test('a perf row with only a bare article_link is not treated as the final link'
   assert.deepEqual(urls, ['https://www.all-you-search.com/a?st=bluen&as=l']);
   assert.equal(counts.perf, 0);
 });
+
+// ---- creation log (old API, dashboard "Campaign Details") -> exact link for no-traffic campaigns ----
+const { finalLinksFromCreationLog } = await import('./autoOpen.js');
+const CREATION_LOG = {
+  success: true, process_id: 'b845ff81', status: 'COMPLETED',
+  logs: [
+    { details: { feed: 'mine', complete_feed_campaign_response: { AGRS_CID: 'x', link: null } } },
+    { details: { feed_campaign_request: { adsCategory: 'l', articleStyle: 'bluen' } } },
+    { details: { complete_feed_campaign_response: {
+      link: 'https://www.yourinsightvault.com/divorce-support-2026-directory',
+      channelId: '23411', styleId: 'bluen', feedName: 'mm-rsoc', feedType: 'Mine - RSOC' } } },
+    { details: { complete_results: [{ feedCampaign: {
+      link: 'https://www.yourinsightvault.com/divorce-support-2026-directory',
+      channelId: '23411', styleId: 'bluen', feedName: 'mm-rsoc', feedType: 'Mine - RSOC' } }] } },
+  ],
+  originalRequestData: { adsCategory: 'l', articleStyle: 'bluen' },
+};
+
+test('creation log -> exact Mine final link with channel/st/as (deduped)', () => {
+  assert.deepEqual(finalLinksFromCreationLog(CREATION_LOG),
+    ['https://www.yourinsightvault.com/divorce-support-2026-directory?channel=23411&st=bluen&as=l']);
+});
+
+test('creation log: non-Mine feed or missing channel yields nothing', () => {
+  assert.deepEqual(finalLinksFromCreationLog({ logs: [{ details: { complete_feed_campaign_response: { link: 'https://t.com/a', channelId: '5', feedType: 'Tarzo - RSOC', feedName: 'tz-rsoc' } } }] }), []);
+  assert.deepEqual(finalLinksFromCreationLog({ logs: [{ details: { feed: 'mine', complete_feed_campaign_response: { link: 'https://m.com/a', feedType: 'Mine - RSOC' } } }] }), []);
+  assert.deepEqual(finalLinksFromCreationLog(null), []);
+});
+
+test('no-traffic campaign opens the creation-log link (channel included), not the base article', async () => {
+  let clones = 0;
+  const client = makeClient({
+    logs: [{ campaignId: 'b845ff81', facebookCampaignId: '120111' }],
+    perfRows: [],
+    templates: { '120111': { agrsaid: 'A1', feed: 'mine', domain: 'www.yourinsightvault.com', articleStyle: 'bluen', adsCategory: 'low' } },
+    searchById: { A1: { agrsaid: 'A1', articleUrl: 'https://www.yourinsightvault.com/divorce-support-2026-directory' } },
+    onClone: () => { clones++; },
+  });
+  client.token = 'jwt';
+  const asked = [];
+  client.getCreationLog = async (pid) => { asked.push(pid); return CREATION_LOG; };
+  const { urls, counts } = await gatherWarmUrls(client, 'u_creation', RANGE);
+  assert.deepEqual(asked, ['b845ff81']);
+  assert.deepEqual(urls, ['https://www.yourinsightvault.com/divorce-support-2026-directory?channel=23411&st=bluen&as=l']);
+  assert.equal(counts.perf, 1); assert.equal(counts.fromLogs, 1); assert.equal(counts.noChannel, 0);
+  assert.equal(clones, 0, 'clone-template not needed');
+});
+
+test('creation log failure or no JWT falls back to clone-template', async () => {
+  const mk = () => makeClient({
+    logs: [{ campaignId: 'p1', facebookCampaignId: '120111' }],
+    perfRows: [],
+    templates: { '120111': { agrsaid: 'A1' } },
+    searchById: { A1: { agrsaid: 'A1', articleUrl: 'https://x/base' } },
+  });
+  const failing = mk(); failing.token = 'jwt';
+  failing.getCreationLog = async () => { const e = new Error('boom'); e.status = 500; throw e; };
+  const r1 = await gatherWarmUrls(failing, 'u_cl_fail', RANGE);
+  assert.deepEqual(r1.urls, ['https://x/base']); assert.equal(r1.counts.noChannel, 1);
+
+  const noJwt = mk(); let called = false;
+  noJwt.getCreationLog = async () => { called = true; return CREATION_LOG; };
+  const r2 = await gatherWarmUrls(noJwt, 'u_cl_nojwt', RANGE);
+  assert.equal(called, false); assert.deepEqual(r2.urls, ['https://x/base']);
+});

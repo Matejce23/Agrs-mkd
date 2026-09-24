@@ -13,9 +13,10 @@
 //
 // WHAT GETS OPENED: the campaign's EXACT final link on its launched domain — e.g.
 //   https://www.all-you-search.com/<article>?channel=40000&st=bluen&as=l
-// Source 1 (performance `rsoc_link`) IS that link, channel included. Source 2 (no traffic yet) can only
-// rebuild it without the channel: the channel id is not exposed by campaign-logs / clone-template /
-// articles until the campaign has performance data. Those are counted separately (`noChannel`).
+// Source 1 (performance `rsoc_link`) IS that link, channel included — but only once there's traffic.
+// Source 2 (old-API creation log, the dashboard's "Campaign Details" call) has link + channelId + styleId
+// from launch, so no-traffic Mine campaigns get the exact link too. Both count as `perf` (exact).
+// Source 3 (clone-template) is the last resort and can only rebuild it WITHOUT the channel (`noChannel`).
 //
 // DOMAIN SWAP is OFF (buyer decision, Sep 2026). It used to re-host every URL onto a DIFFERENT domain in
 // the same feed. Set AUTO_OPEN_DOMAIN_SWAP=on to bring that behaviour back.
@@ -98,6 +99,38 @@ function toFinalLink(url, tpl = {}) {
   }
   return out;
 }
+// Creation log (old API, same call as the dashboard's "Campaign Details") -> the ad's real destination.
+// The feed-campaign response holds { link, channelId, styleId }; the final link the ad runs is
+//   <link>?channel=<channelId>&st=<styleId>&as=<adsCategory>
+// Only built for Mine (that's the verified format). Other feeds return [] and fall through.
+const isMineFc = (fc, details) => /mine/i.test(fc.feedType || fc.feedProvider || '') || /^mm-/i.test(fc.feedName || '') || String(details?.feed || '').toLowerCase() === 'mine';
+export function finalLinksFromCreationLog(json) {
+  if (!json || typeof json !== 'object') return [];
+  const logs = Array.isArray(json.logs) ? json.logs : [];
+  let adsCat = json.originalRequestData?.adsCategory || json.campaign_info?.additional_data?.adsCategory || '';
+  const fcs = [];
+  for (const l of logs) {
+    const d = l && l.details; if (!d) continue;
+    adsCat = adsCat || d.feed_campaign_request?.adsCategory || d.feed_data?.adsCategory || '';
+    if (d.complete_feed_campaign_response) fcs.push([d.complete_feed_campaign_response, d]);
+    for (const r of d.complete_results || []) if (r && r.feedCampaign) fcs.push([r.feedCampaign, d]);
+  }
+  const out = new Set();
+  for (const [fc, d] of fcs) {
+    if (!fc.link || !fc.channelId || !isMineFc(fc, d)) continue;
+    try {
+      const u = new URL(/^https?:\/\//i.test(fc.link) ? fc.link : `https://${fc.link}`);
+      if (!u.searchParams.has('channel')) u.searchParams.set('channel', String(fc.channelId));
+      if (fc.styleId && !u.searchParams.has('st')) u.searchParams.set('st', String(fc.styleId));
+      const as = AS_CODE[String(adsCat).toLowerCase()];
+      if (as && !u.searchParams.has('as')) u.searchParams.set('as', as);
+      out.add(u.toString());
+    } catch { /* unparseable link — skip */ }
+  }
+  return [...out];
+}
+const LOG_POOL = Math.max(1, Number(process.env.AUTO_OPEN_LOG_CONCURRENCY) || 3);
+
 const agrsaidOf = (tpl) => (tpl && (tpl.agrsaid || (tpl.data && tpl.data.agrsaid))) || '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -237,7 +270,7 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
   const log = (...a) => { if (process.env.AUTO_OPEN_DEBUG !== 'off') console.log('[auto-open]', ...a); };
   const urls = new Set();
   // perf = exact final link (with channel) · template = rebuilt, no channel (no traffic yet)
-  const counts = { completed: 0, perf: 0, template: 0, noChannel: 0, shared: 0, unresolved: 0, swapped: 0, total: 0 };
+  const counts = { completed: 0, perf: 0, fromLogs: 0, template: 0, noChannel: 0, shared: 0, unresolved: 0, swapped: 0, total: 0 };
   const reasons = {};   // why each unresolved campaign failed (see resolveUrl)
   log(`gather user=${username} from=${from} to=${to}`);
 
@@ -261,9 +294,27 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
     if (hit && hit.exact) { if (!urls.has(hit.url)) counts.perf++; urls.add(hit.url); }
     else needFallback.push(c);   // no traffic yet (or only a bare article_link) -> rebuild from the template
   }
-  log(`exact final links from performance = ${counts.perf}; rebuilding ${needFallback.length}`);
+  log(`exact final links from performance = ${counts.perf}; ${needFallback.length} without traffic`);
 
-  // 2) clone-template fallback ONLY for the campaigns performance didn't cover (zero delivery yet).
+  // 2) Creation log (old API, buyer's own JWT) — the exact ad destination for campaigns with no traffic
+  //    yet. Anything it can't resolve (no JWT, non-Mine feed, missing process) drops to step 3.
+  if (needFallback.length && typeof client.getCreationLog === 'function' && client.token) {
+    const rest = [];
+    let failed = 0;
+    await pooled(needFallback, LOG_POOL, async (c) => {
+      const pid = c.processId || c.process_id || c.campaignId;
+      if (!pid) { rest.push(c); return; }
+      let links = [];
+      try { links = finalLinksFromCreationLog(await client.getCreationLog(pid)); }
+      catch (e) { failed++; if (failed <= 3) log(`creation-log FAIL pid=${pid} status=${e.status} ${String(e.message).slice(0, 100)}`); }
+      if (!links.length) { rest.push(c); return; }
+      for (const u of links) { if (!urls.has(u)) { counts.perf++; counts.fromLogs++; } urls.add(u); }
+    });
+    log(`exact final links from creation logs = ${counts.fromLogs}; ${rest.length} left (${failed} failed)`);
+    needFallback.length = 0; needFallback.push(...rest);
+  }
+
+  // 3) clone-template fallback ONLY for what neither source covered (no channel available).
   if (needFallback.length) {
     log(`clone-template fallback for ${needFallback.length} campaign(s)`);
     const articleMap = await buildArticleMap(client, { from, to }, log);
