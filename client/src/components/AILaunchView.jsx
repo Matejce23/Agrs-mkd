@@ -550,7 +550,6 @@ export default function AILaunchView({ user } = {}) {
                 <option value="auto">Auto Select (rotate)</option>
                 {VISYMO_DOMAINS.map((d) => <option key={d} value={d}>{d}</option>)}
               </select>
-              {!VISYMO_DOMAINS.length && <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 4 }}>No Visymo domains configured — set VISYMO_DOMAINS in server/launchConfig.js (GET /api/launch/feeds?domains=visymo).</div>}
             </div>
           )}
           {p.feeds.includes('mine') && (
@@ -663,7 +662,7 @@ export default function AILaunchView({ user } = {}) {
                 <div key={f} style={{ marginBottom: 2 }}>
                   {FEED_LABEL[f] || f} — {tok}: {['none', 'credit', 'employment', 'housing'].map((c) => `${CAT[c][0]} ${cov[c] ? '✓' : '✗'}`).join('  ·  ')}
                   {(!cov.none || !cov.credit || !cov.employment || !cov.housing) && (
-                    <span style={{ color: 'var(--danger)' }}> — missing a {tok} preset hard-skips that category for this feed.</span>
+                    <span style={{ color: 'var(--danger)' }}> — keywords in a ✗ category won't launch on this feed.</span>
                   )}
                 </div>
               );
@@ -682,15 +681,13 @@ export default function AILaunchView({ user } = {}) {
               <option value="ai">AI-generated</option>
               <option value="video">Competitor video (1:1)</option>
             </select>
-            {p.creativeMode === 'video' && (
-              <div style={{ fontSize: 11, color: p.mediaType === 'image' ? 'var(--danger)' : 'var(--text-muted)', marginTop: 5, lineHeight: 1.45 }}>
-                {p.mediaType === 'image'
-                  ? 'Set Media type to Video (or Both) — an Image scan finds no videos to launch.'
-                  : 'Each competitor video is re-hosted on Skalio’s file manager, then launched as a single-video ad. New Api only. Videos over ~4.5 MB are rejected by the upload and that keyword is reported as failed.'}
+            {p.creativeMode === 'video' && p.mediaType === 'image' && (
+              <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 5, lineHeight: 1.45 }}>
+                Set Media type to Video or Both to find competitor videos.
               </div>
             )}</div>
           <div style={field}><label style={lbl}>Aspect ratio (AI image)</label>
-            <select style={sel} value={p.aspectRatio} onChange={(e) => set('aspectRatio', e.target.value)} title="Aspect ratio for gpt-image creatives (AI / fixed images)">
+            <select style={sel} value={p.aspectRatio} onChange={(e) => set('aspectRatio', e.target.value)} title="Aspect ratio for AI-generated images">
               <option value="1:1">1:1 (square)</option>
               <option value="2:3">2:3</option>
               <option value="9:16">9:16</option>
@@ -721,7 +718,7 @@ export default function AILaunchView({ user } = {}) {
                 {creativePresets.map((cp) => <option key={cp.id} value={cp.id}>{cp.name}</option>)}
               </select>
               {p.creativePresetId === 'general' && (
-                <button type="button" onClick={() => setAiInstrOpen(true)} title="Edit the gpt-image instructions sent with every creative"
+                <button type="button" onClick={() => setAiInstrOpen(true)} title="Edit the instructions used for every AI creative"
                   style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left' }}>Instructions — edit</button>
               )}
               {p.creativePresetId === 'prompts' && (
@@ -765,14 +762,6 @@ export default function AILaunchView({ user } = {}) {
 
       {/* actions */}
       <div className="stat" style={{ marginBottom: 14 }}>
-        {false && (
-          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
-            Auto-tROAS presets (per feed): {['none', 'credit', 'employment', 'housing'].map((c) => `${CAT[c][0]} ${opts.presetCoverage[c] ? '✓' : '✗'}`).join('  ·  ')}
-            {(!opts.presetCoverage.none || !opts.presetCoverage.credit || !opts.presetCoverage.employment || !opts.presetCoverage.housing) && (
-              <span style={{ color: 'var(--danger)' }}> — each category needs an “MM …” (Mine), “TZ …” (Tarzo), and “PRD …” (Predicto) Troas100 preset; a missing feed-preset hard-skips that feed.</span>
-            )}
-          </div>
-        )}
         <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap', alignItems: 'center' }}>
           <button className="btn" onClick={doPreview} disabled={!!busy}>
             {busy === 'preview'
@@ -966,7 +955,7 @@ export default function AILaunchView({ user } = {}) {
                 <div style={{ fontSize: 15, fontWeight: 600 }}>{modalItem.keyword}</div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                   {total} image{total !== 1 ? 's' : ''} will launch
-                  {modalItem.fixedCount > 0 ? ` · ${modalItem.fixedCount} fixed by gpt-image at launch` : ' · all compliant'}
+                  {modalItem.fixedCount > 0 ? ` · ${modalItem.fixedCount} fixed automatically at launch` : ' · all compliant'}
                   {' · '}click ✕ on an image to drop it
                 </div>
               </div>
@@ -986,7 +975,7 @@ export default function AILaunchView({ user } = {}) {
                     )}
                     <Media url={im.url} controls style={{ width: '100%', height: 'auto', display: 'block', background: 'var(--surface-2)' }} />
                     <div style={{ padding: '7px 9px', fontSize: 11.5, color: tag.c }}>
-                      {isVideoUrl(im.url) ? '🎬 Video — preview only, see note below' : tag.t}
+                      {isVideoUrl(im.url) ? '🎬 Video' : tag.t}
                     </div>
                   </div>
                 );
@@ -1001,20 +990,14 @@ export default function AILaunchView({ user } = {}) {
             {total === 0 && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 12 }}>No images left — this campaign can’t launch. Remove the card or re-preview.</div>}
             {creatives.some((c) => isVideoUrl(c.url)) && (
               p.creativeMode === 'video'
-                ? <div style={{ fontSize: 11.5, color: 'var(--success)', marginTop: 12, lineHeight: 1.5, border: '1px solid var(--success)', borderRadius: 8, padding: '9px 11px' }}>
-                    <b>Will launch as a single-video ad.</b> At launch each video is downloaded and re-hosted on
-                    Skalio’s file manager, then sent as a manual creative with <code>format: "single"</code>.
-                    Videos over ~4.5 MB fail the upload and that keyword is reported as failed.
-                  </div>
+                ? null
                 : <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 12, lineHeight: 1.5, border: '1px solid var(--danger)', borderRadius: 8, padding: '9px 11px' }}>
-                    <b>This is a video, but Creative is set to “{p.creativeMode === 'ai' ? 'AI-generated' : 'Competitor image'}”.</b>{' '}
-                    Switch Creative to <b>Competitor video (1:1)</b> to launch it as a video ad — otherwise the
-                    <code>.mp4</code> goes out as an image file and Skalio/Facebook will reject it.
+                    To launch these videos, set Creative to <b>Competitor video (1:1)</b>.
                   </div>
             )}
             {modalItem.fixedCount > 0 && (
               <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 12, lineHeight: 1.4 }}>
-                Flagged images shown here are the original references. gpt-image-2-low generates the compliant version at launch; it isn’t shown here.
+                Images marked for fixing are shown as originals — the corrected version is created at launch.
               </div>
             )}
           </div>
@@ -1098,7 +1081,7 @@ export default function AILaunchView({ user } = {}) {
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
               <div>
                 <div style={{ fontSize: 16, fontWeight: 600 }}>AI creative instructions (General)</div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>Sent in the gpt-image instructions key with every reference creative. Saved to your account.</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>Used for every AI-generated creative. Saved to your account.</div>
               </div>
               <button onClick={() => setAiInstrOpen(false)} style={{ marginLeft: 'auto', border: 'none', background: 'var(--surface-2)', borderRadius: 8, width: 32, height: 32, cursor: 'pointer', fontSize: 17 }}>×</button>
             </div>

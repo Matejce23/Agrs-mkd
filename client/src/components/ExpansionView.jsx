@@ -271,7 +271,7 @@ export default function ExpansionView({ user } = {}) {
                             <button className="btn" style={{ padding: '2px 9px', fontSize: 11 }} onClick={() => loadBreakdown(c)} disabled={busy === 'bd:' + c.fbId}>{busy === 'bd:' + c.fbId ? '…' : '↻ Breakdown'}</button>
                           </div>
                           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>ROI ≥ 1% · click a box to add to one combined campaign · <b>Single</b> = one campaign for that country</div>
-                          {bd?.pending && <div style={{ fontSize: 11, color: 'var(--danger)', marginBottom: 6 }}>⚠ Revenue not attributed yet (Skalio data lag) — showing by cost. Click ↻ Breakdown to retry.</div>}
+                          {bd?.pending && <div style={{ fontSize: 11, color: 'var(--danger)', marginBottom: 6 }}>⚠ Revenue not reported yet — showing by cost. Click ↻ Breakdown to retry.</div>}
                           {bd == null ? <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{busy === 'bd:' + c.fbId ? 'Loading breakdown…' : '—'}</span>
                             : (bd.countries || []).length === 0 ? <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No countries with ROI ≥ 1%.</span>
                               : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -407,7 +407,7 @@ export default function ExpansionView({ user } = {}) {
                               })}
                             </div>
                             <textarea value={e.videoPrompt} onChange={(ev) => setExpFor(c.fbId, { videoPrompt: ev.target.value })} rows={2} style={{ ...ta, maxWidth: 760 }} placeholder="Optional angle/brief for the script (e.g. 'focus on comfort and mobility for seniors'). Leave blank to script from the keyword." />
-                            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 4 }}>Renders take a minute or two each (paid). Preview first, then Launch or Regenerate. Budget/bid/pixel come from the matched preset; geo + language match the source campaign.</div>
+                            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 4 }}>Renders take a minute or two. Preview first, then Launch or Regenerate.</div>
                             {(() => {
                               const pv = vprev[c.fbId] || {};
                               const rendering = pv.status === 'rendering';
@@ -427,7 +427,7 @@ export default function ExpansionView({ user } = {}) {
                                           <button className="btn primary" style={{ padding: '6px 16px', fontSize: 12.5 }} disabled={busy === 'vid:' + c.fbId} onClick={() => launchVideo(c)}>{busy === 'vid:' + c.fbId ? 'Launching…' : '🚀 Launch this video'}</button>
                                           <button className="btn" style={{ padding: '6px 12px', fontSize: 12.5 }} disabled={busy === 'vid:' + c.fbId} onClick={() => genVideoPreview(c)}>↻ Regenerate</button>
                                         </div>
-                                        <div style={{ fontSize: 10.5, color: 'var(--text-muted)', maxWidth: 240 }}>Regenerate makes a fresh script + video. Launch schedules it for tomorrow with the matched preset.</div>
+                                        <div style={{ fontSize: 10.5, color: 'var(--text-muted)', maxWidth: 240 }}>Regenerate makes a fresh script and video. Launch schedules it for tomorrow.</div>
                                       </div>
                                     </div>
                                   )}

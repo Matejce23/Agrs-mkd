@@ -196,7 +196,7 @@ export default function CsvLaunchModal({ feeds, langCount = 1, language = 'EN', 
             {prep.categoryCounts && (
               <div style={{ marginTop: 8 }}>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
-                  Special ad category (same classifier the preview uses):
+                  Special ad category:
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   {['housing', 'credit', 'employment', 'none'].filter((c) => prep.categoryCounts[c]).map((c) => (

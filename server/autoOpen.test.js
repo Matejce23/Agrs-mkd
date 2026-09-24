@@ -120,7 +120,7 @@ test('reused article NOT owned by this buyer resolves via the shared (old-API) l
   assert.equal(counts.shared, 1);
   assert.equal(counts.unresolved, 0);
   assert.equal(urls.length, 1);
-  assert.match(urls[0], /\/senior-walk-in-tubs$/, 'resolved the EXACT article (then domain-swapped)');
+  assert.match(urls[0], /\/senior-walk-in-tubs$/, 'resolved the EXACT article');
   assert.deepEqual(seen[0], { search: 'Senior Walk In Tubs', feed: 'mine', language: 'English', limit: 10 });
 });
 
@@ -143,6 +143,8 @@ test('no completed campaigns = empty, no crash', async () => {
 });
 
 test('domain swap — a known feed domain is re-hosted onto a DIFFERENT domain in the same feed, path kept', async () => {
+  process.env.AUTO_OPEN_DOMAIN_SWAP = 'on';
+  try {
   const { MINE_DOMAINS } = await import('./launchConfig.js');
   const client = makeClient({
     logs: [{ facebookCampaignId: '120111' }],
@@ -156,9 +158,12 @@ test('domain swap — a known feed domain is re-hosted onto a DIFFERENT domain i
   assert.ok(!swapped.startsWith('https://www.owlsintel.com/'), 'launched domain was replaced');
   const host = swapped.replace(/^https?:\/\//, '').split('/')[0];
   assert.ok(MINE_DOMAINS.includes(host) && host !== 'www.owlsintel.com', 'alternate is another mine domain');
+  } finally { delete process.env.AUTO_OPEN_DOMAIN_SWAP; }
 });
 
 test('domain swap — unrecognised domain is left unchanged', async () => {
+  process.env.AUTO_OPEN_DOMAIN_SWAP = 'on';
+  try {
   const client = makeClient({
     logs: [{ facebookCampaignId: '120111' }],
     perfRows: [{ campaign_id: '120111', rsoc_link: 'https://x/dcg/1/a' }],
@@ -166,9 +171,12 @@ test('domain swap — unrecognised domain is left unchanged', async () => {
   const { urls, counts } = await gatherWarmUrls(client, 'u_noswap', RANGE);
   assert.deepEqual(urls, ['https://x/dcg/1/a']);
   assert.equal(counts.swapped, 0);
+  } finally { delete process.env.AUTO_OPEN_DOMAIN_SWAP; }
 });
 
 test('domain swap — path-carrying tarzo domain (www.atv.com/dcg) matches before a bare host would', async () => {
+  process.env.AUTO_OPEN_DOMAIN_SWAP = 'on';
+  try {
   const { TARZO_DOMAINS } = await import('./launchConfig.js');
   const client = makeClient({
     logs: [{ facebookCampaignId: '120111' }],
@@ -180,4 +188,61 @@ test('domain swap — path-carrying tarzo domain (www.atv.com/dcg) matches befor
   const prefix = swapped.replace(/^https?:\/\//, '');
   const alt = TARZO_DOMAINS.find((d) => prefix.startsWith(d + '/'));
   assert.ok(alt && alt !== 'www.atv.com/dcg', 'alternate is a different tarzo /dcg domain');
+  } finally { delete process.env.AUTO_OPEN_DOMAIN_SWAP; }
+});
+
+
+// ---- Sep 2026: open the campaign's EXACT final link (no domain swap by default) ----
+const FINAL = 'https://www.all-you-search.com/ireland-scholarships-without-ielts-your-complete-2026-primer?channel=40000&st=bluen&as=l';
+
+test('default: the performance rsoc_link (the exact final link) is opened verbatim — no domain swap', async () => {
+  const client = makeClient({ logs: [{ facebookCampaignId: '120111' }], perfRows: [{ campaign_id: '120111', rsoc_link: FINAL }] });
+  const { urls, counts } = await gatherWarmUrls(client, 'u_exact', RANGE);
+  assert.deepEqual(urls, [FINAL]);
+  assert.equal(counts.perf, 1);
+  assert.equal(counts.swapped, 0);
+});
+
+test('performance rows match on the Skalio campaign id too (external_campaign_id)', async () => {
+  const client = makeClient({
+    logs: [{ campaignId: '9b8c7c70-uuid-497272', facebookCampaignId: '52589857407757' }],
+    perfRows: [{ campaign_id: '120999999999999999', external_campaign_id: '9b8c7c70-uuid-497272', rsoc_link: FINAL }],
+  });
+  const { urls } = await gatherWarmUrls(client, 'u_ext', RANGE);
+  assert.deepEqual(urls, [FINAL]);
+});
+
+test('performance is read from the launch date THROUGH TODAY (campaigns start the day after launch)', async () => {
+  let asked;
+  const client = makeClient({ logs: [{ facebookCampaignId: '120111' }], perfRows: [{ campaign_id: '120111', rsoc_link: FINAL }] });
+  const orig = client.queryPublicPerformance;
+  client.queryPublicPerformance = async (q) => { asked = asked || q; return orig(q); };
+  await gatherWarmUrls(client, 'u_window', { from: '2026-09-01', to: '2026-09-01' });
+  assert.equal(asked.startDate, '2026-09-01');
+  assert.ok(asked.endDate > '2026-09-01', `endDate should reach today, got ${asked.endDate}`);
+  assert.ok(asked.groupBy.includes('external_campaign_id'));
+});
+
+test('no traffic yet: article rebuilt on the LAUNCHED domain with st/as from the template (no channel)', async () => {
+  const client = makeClient({
+    logs: [{ facebookCampaignId: '120111' }],
+    perfRows: [],
+    templates: { '120111': { agrsaid: 'AG1', feed: 'mine', domain: '[www.all-you-search.com](https://www.all-you-search.com)', articleStyle: 'bluen', adsCategory: 'low' } },
+    searchById: { AG1: { agrsaid: 'AG1', articleUrl: 'https://www.owlsintel.com/ireland-scholarships-without-ielts-your-complete-2026-primer' } },
+  });
+  const { urls, counts } = await gatherWarmUrls(client, 'u_rebuild', RANGE);
+  assert.deepEqual(urls, ['https://www.all-you-search.com/ireland-scholarships-without-ielts-your-complete-2026-primer?st=bluen&as=l']);
+  assert.equal(counts.noChannel, 1);
+});
+
+test('a perf row with only a bare article_link is not treated as the final link', async () => {
+  const client = makeClient({
+    logs: [{ facebookCampaignId: '120111' }],
+    perfRows: [{ campaign_id: '120111', article_link: 'https://www.owlsintel.com/a' }],
+    templates: { '120111': { agrsaid: 'AG1', feed: 'mine', domain: 'www.all-you-search.com', articleStyle: 'bluen', adsCategory: 'l' } },
+    searchById: { AG1: { agrsaid: 'AG1', articleUrl: 'https://www.owlsintel.com/a' } },
+  });
+  const { urls, counts } = await gatherWarmUrls(client, 'u_bare', RANGE);
+  assert.deepEqual(urls, ['https://www.all-you-search.com/a?st=bluen&as=l']);
+  assert.equal(counts.perf, 0);
 });

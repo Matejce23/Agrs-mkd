@@ -11,10 +11,14 @@
 //
 // This never warms an article that isn't tied to a completed campaign.
 //
-// DOMAIN SWAP (always on): every resolved URL is re-hosted onto a DIFFERENT domain in the SAME feed
-// before it's opened. Re-opening the exact same article on another domain is the buyer's proven way to
-// force Google to generate RSOC monetization on a combo that came back empty — so we deliberately warm
-// the alternate combo, NOT the launched one.
+// WHAT GETS OPENED: the campaign's EXACT final link on its launched domain — e.g.
+//   https://www.all-you-search.com/<article>?channel=40000&st=bluen&as=l
+// Source 1 (performance `rsoc_link`) IS that link, channel included. Source 2 (no traffic yet) can only
+// rebuild it without the channel: the channel id is not exposed by campaign-logs / clone-template /
+// articles until the campaign has performance data. Those are counted separately (`noChannel`).
+//
+// DOMAIN SWAP is OFF (buyer decision, Sep 2026). It used to re-host every URL onto a DIFFERENT domain in
+// the same feed. Set AUTO_OPEN_DOMAIN_SWAP=on to bring that behaviour back.
 
 import { getWarmArticles } from './rulesStore.js';
 import { DOMAINS_BY_FEED } from './launchConfig.js';
@@ -62,6 +66,38 @@ const PERF_PAGE_SIZE = 200;
 const PAGE_DELAY_MS = Number(process.env.AUTO_OPEN_PAGE_DELAY_MS) || 400;   // gentle pacing between log/perf pages so it never overloads the API mid-launch
 
 const pickPerfUrl = (r) => r.rsoc_link || r.article_link || r.rsoc_article_link || r.rsoc_redirect_link || r.rsoc_url || '';
+const TZ = process.env.BOT_TIMEZONE || 'Europe/Skopje';
+const todayYmd = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+
+// clone-template returns the domain markdown-wrapped: "[www.x.com](https://www.x.com)" -> "www.x.com".
+const bareDomain = (d) => { const m = /^\[([^\]]+)\]\(/.exec(String(d || '')); return (m ? m[1] : String(d || '')).replace(/^https?:\/\//i, '').replace(/\/+$/, ''); };
+const AS_CODE = { low: 'l', medium: 'm', high: 'h', l: 'l', m: 'm', h: 'h' };
+
+// No traffic yet → rebuild the final link as far as the data allows: the article on the campaign's
+// LAUNCHED domain (the article lookup can return it on another domain of the same feed), plus Mine's
+// st (article style) and as (ads category) from the campaign template. The channel can't be added.
+function toFinalLink(url, tpl = {}) {
+  let out = String(url || '');
+  if (!out) return out;
+  const launched = bareDomain(tpl.domain);
+  const bare = stripScheme(out);
+  const match = KNOWN_DOMAINS.find(({ domain }) => {
+    if (!bare.startsWith(domain)) return false;
+    const next = bare.charAt(domain.length);
+    return next === '' || next === '/' || next === '?' || next === '#';
+  });
+  if (launched && match && match.domain !== launched) out = schemeOf(out) + launched + bare.slice(match.domain.length);
+  if (String(tpl.feed || '').toLowerCase() === 'mine') {
+    try {
+      const u = new URL(out);
+      if (tpl.articleStyle && !u.searchParams.has('st')) u.searchParams.set('st', tpl.articleStyle);
+      const as = AS_CODE[String(tpl.adsCategory || '').toLowerCase()];
+      if (as && !u.searchParams.has('as')) u.searchParams.set('as', as);
+      out = u.toString();
+    } catch { /* not a parseable URL — leave it */ }
+  }
+  return out;
+}
 const agrsaidOf = (tpl) => (tpl && (tpl.agrsaid || (tpl.data && tpl.data.agrsaid))) || '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -147,20 +183,30 @@ async function fetchCompletedCampaigns(client, { from, to }, log) {
 }
 
 // campaign_id -> landing url, from the performance report grouped by campaign + RSOC link fields.
+// Window runs from the launch date through TODAY: campaigns are usually scheduled for the next day, so
+// on their launch day they have no traffic and no row — reading only [from,to] missed almost all of them.
+// Indexed by BOTH ids (FB campaign_id and Skalio external_campaign_id) so either campaign-log id matches.
+// Value: { url, exact } — exact = came from rsoc_link, the real final link with its channel.
 async function fetchPerfLinks(client, { from, to }, log) {
   const map = new Map();
+  const endDate = [to, todayYmd()].filter(Boolean).sort().pop();
+  const put = (key, val) => { if (!key) return; const k = String(key); const cur = map.get(k); if (!cur || (!cur.exact && val.exact)) map.set(k, val); };
   for (let page = 1; page <= MAX_PERF_PAGES; page++) {
     let json;
     try {
       json = await client.queryPublicPerformance({
-        startDate: from, endDate: to,
-        groupBy: ['campaign_id', 'rsoc_link', 'article_link'],
+        startDate: from, endDate,
+        groupBy: ['campaign_id', 'external_campaign_id', 'rsoc_link', 'article_link'],
         sortBy: 'spend', sortDir: 'desc', page, pageSize: PERF_PAGE_SIZE,
       });
     } catch (e) { log(`performance/query FAIL page=${page} status=${e.status} ${String(e.message).slice(0, 140)}`); break; }
     const rows = (json && json.data) || [];
     if (page === 1 && rows[0]) log(`perf sample keys=${Object.keys(rows[0]).join(',')}`);
-    for (const r of rows) { const id = r.campaign_id; const url = pickPerfUrl(r); if (id && url) map.set(String(id), url); }
+    for (const r of rows) {
+      const url = pickPerfUrl(r); if (!url) continue;
+      const val = { url, exact: !!r.rsoc_link };
+      put(r.campaign_id, val); put(r.external_campaign_id, val);
+    }
     const total = json?.pagination?.total ?? json?.meta?.pagination?.total;
     if (rows.length < PERF_PAGE_SIZE || (Number.isFinite(total) && page * PERF_PAGE_SIZE >= total)) break;
     await sleep(PAGE_DELAY_MS);   // gentle pacing
@@ -190,7 +236,8 @@ async function buildArticleMap(client, { from, to }, log) {
 export async function gatherWarmUrls(client, username, { from, to } = {}) {
   const log = (...a) => { if (process.env.AUTO_OPEN_DEBUG !== 'off') console.log('[auto-open]', ...a); };
   const urls = new Set();
-  const counts = { completed: 0, perf: 0, template: 0, shared: 0, unresolved: 0, swapped: 0, total: 0 };
+  // perf = exact final link (with channel) · template = rebuilt, no channel (no traffic yet)
+  const counts = { completed: 0, perf: 0, template: 0, noChannel: 0, shared: 0, unresolved: 0, swapped: 0, total: 0 };
   const reasons = {};   // why each unresolved campaign failed (see resolveUrl)
   log(`gather user=${username} from=${from} to=${to}`);
 
@@ -208,14 +255,13 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
   // 1) Resolve via the performance report (batched).
   const perf = await fetchPerfLinks(client, { from, to }, log);
   log(`perf links = ${perf.size}`);
-  if (completed[0]) { const c0 = completed[0]; log(`sample completed: campaignId=${c0.campaignId} fbId=${c0.facebookCampaignId} | perf has uuid=${perf.has(String(c0.campaignId))} fb=${perf.has(String(c0.facebookCampaignId))}`); }
   const needFallback = [];
   for (const c of completed) {
-    // performance keys rows by the SKALIO campaign uuid; try that first, then the fb id.
-    const url = perf.get(String(c.campaignId)) || perf.get(String(c.facebookCampaignId)) || '';
-    if (url) { if (!urls.has(url)) counts.perf++; urls.add(url); }
-    else needFallback.push(c);
+    const hit = perf.get(String(c.campaignId)) || perf.get(String(c.facebookCampaignId)) || null;
+    if (hit && hit.exact) { if (!urls.has(hit.url)) counts.perf++; urls.add(hit.url); }
+    else needFallback.push(c);   // no traffic yet (or only a bare article_link) -> rebuild from the template
   }
+  log(`exact final links from performance = ${counts.perf}; rebuilding ${needFallback.length}`);
 
   // 2) clone-template fallback ONLY for the campaigns performance didn't cover (zero delivery yet).
   if (needFallback.length) {
@@ -231,9 +277,10 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
       try { tpl = await cloneTemplate(client, fbId); }
       catch (e) { counts.unresolved++; log(`clone-template FAIL cid=${fbId} status=${e.status}`); return; }
       const agrsaid = agrsaidOf(tpl);
-      const { url, why } = await resolveUrl(client, agrsaid, articleMap, storeMap, urlCache, log, tpl);
+      const { url: articleUrl, why } = await resolveUrl(client, agrsaid, articleMap, storeMap, urlCache, log, tpl);
+      const url = toFinalLink(articleUrl, tpl);
       if (url) {
-        if (!urls.has(url)) { counts.template++; if (why === 'ok_shared') counts.shared++; }
+        if (!urls.has(url)) { counts.template++; counts.noChannel++; if (why === 'ok_shared') counts.shared++; }
         urls.add(url);
       } else {
         counts.unresolved++;
@@ -244,12 +291,16 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
     if (Object.keys(reasons).length) log(`unresolved by reason: ${JSON.stringify(reasons)}`);
   }
 
-  // DOMAIN SWAP — re-host every resolved URL onto a different domain in its feed (warm the alternate combo).
-  const swapCache = new Map();
-  const swapped = new Set();
-  for (const u of urls) { const s = swapDomain(u, swapCache, log); if (s !== u) counts.swapped++; swapped.add(s); }
+  // DOMAIN SWAP — off by default; the exact final link is opened as-is.
+  let finalUrls = [...urls];
+  if (process.env.AUTO_OPEN_DOMAIN_SWAP === 'on') {
+    const swapCache = new Map();
+    const swapped = new Set();
+    for (const u of urls) { const s = swapDomain(u, swapCache, log); if (s !== u) counts.swapped++; swapped.add(s); }
+    finalUrls = [...swapped];
+  }
 
-  counts.total = swapped.size;
+  counts.total = finalUrls.length;
   log(`done: ${JSON.stringify(counts)}`);
-  return { urls: [...swapped], counts };
+  return { urls: finalUrls, counts };
 }

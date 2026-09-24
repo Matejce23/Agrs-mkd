@@ -115,8 +115,8 @@ export default function AutoOpenView() {
           {counts && (
             <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 13, marginBottom: phase === 'opening' || phase === 'done' ? 12 : 0 }}>
               <Stat label="Completed campaigns" value={counts.completed} />
-              <Stat label="From performance" value={counts.perf} />
-              <Stat label="From template" value={counts.template} />
+              <Stat label="Exact final link" value={counts.perf} />
+              <Stat label="Without channel (no traffic yet)" value={counts.noChannel ?? counts.template} />
               <Stat label="Unresolved" value={counts.unresolved} />
               <Stat label="URLs to warm" value={counts.total} />
             </div>
