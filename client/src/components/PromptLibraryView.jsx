@@ -47,7 +47,13 @@ export default function PromptLibraryView() {
     return Object.entries(counts).sort((a, b) => a[0].localeCompare(b[0]));
   }, [prompts, categories]);
   const knownCats = useMemo(() => catCounts.map(([c]) => c), [catCounts]);
-  const shown = cat === 'All' ? prompts : prompts.filter((p) => (p.category || 'General') === cat);
+  // Oldest first, newest at the bottom. Seeds carry no createdAt → they count as the oldest and keep
+  // their stored order; everything added later follows by creation time.
+  const ordered = useMemo(() => prompts
+    .map((p, i) => ({ p, i, t: p.createdAt ? Date.parse(p.createdAt) || 0 : -1 }))
+    .sort((a, b) => (a.t - b.t) || (a.i - b.i))
+    .map((x) => x.p), [prompts]);
+  const shown = cat === 'All' ? ordered : ordered.filter((p) => (p.category || 'General') === cat);
 
   async function copyText(p) {
     try { await navigator.clipboard.writeText(p.text || ''); setCopiedId(p.id); setTimeout(() => setCopiedId(''), 1500); } catch { /* */ }
@@ -106,36 +112,41 @@ export default function PromptLibraryView() {
       {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>{err}</div>}
 
       {/* category filters — All first, then each category with a count, then a single Manage button */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18, alignItems: 'center' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 16, alignItems: 'center' }}>
         <CatBtn label="All" count={prompts.length} active={cat === 'All'} onClick={() => setCat('All')} />
         {catCounts.map(([c, n]) => <CatBtn key={c} label={c} count={n} active={cat === c} onClick={() => setCat(c)} />)}
         <button onClick={() => { setErr(''); setNewCat(''); setCatDraft({}); setManageOpen(true); }} title="Add, rename or delete categories"
-          style={{ fontSize: 12.5, padding: '6px 12px', borderRadius: 999, cursor: 'pointer', border: '1px dashed var(--border)', background: 'transparent', color: 'var(--text-muted)' }}>⚙ Manage categories</button>
+          style={{ fontSize: 11.5, padding: '4px 10px', borderRadius: 999, cursor: 'pointer', border: '1px dashed var(--border)', background: 'transparent', color: 'var(--text-muted)' }}>⚙ Manage categories</button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 16 }}>
-        {shown.map((p) => (
-          <div key={p.id} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: (p.images?.length > 1 ? '1fr 1fr' : '1fr'), gap: 2, background: 'var(--surface-2)' }}>
-              {(p.images || []).map((src, i) => (
-                <img key={i} src={src} alt="" loading="lazy" style={{ width: '100%', aspectRatio: '3/4', objectFit: 'cover', display: 'block' }} />
-              ))}
-            </div>
-            <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontWeight: 600, fontSize: 13.5, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name || 'Untitled'}</span>
-                <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{p.category || 'General'}</span>
+      {/* Uniform card grid: every card has the same image strip (2 tiles), title row, 2-line description,
+          fixed-height prompt box and action row — so rows line up no matter how many images a prompt has. */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 14, alignItems: 'stretch' }}>
+        {shown.map((p) => {
+          const imgs = (p.images || []).filter(Boolean);
+          const tiles = imgs.length === 0 ? [] : imgs.length === 1 ? [imgs[0], imgs[0]] : imgs.slice(0, 2);   // 1 image → shown twice
+          const desc = p.tag || p.note || '';
+          return (
+            <div key={p.id} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 10, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gridTemplateRows: 'minmax(0, 1fr)', gap: 2, borderRadius: 6, overflow: 'hidden', background: 'var(--surface-2)', aspectRatio: '8/5' }}>
+                {tiles.length ? tiles.map((src, i) => (
+                  <img key={i} src={src} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', minHeight: 0 }} />
+                )) : <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11.5, color: 'var(--text-muted)' }}>No preview</div>}
               </div>
-              {p.tag && <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{p.tag}</div>}
-              <pre style={{ margin: 0, fontSize: 11.5, lineHeight: 1.5, color: 'var(--text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 150, overflow: 'auto', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, padding: 10, fontFamily: 'inherit' }}>{p.text}</pre>
-              <div style={{ display: 'flex', gap: 8, marginTop: 'auto' }}>
-                <button className="btn primary" style={{ flex: 1 }} onClick={() => copyText(p)}>{copiedId === p.id ? 'Copied ✓' : 'Copy prompt'}</button>
-                <button className="btn" onClick={() => openEdit(p)}>Edit</button>
-                <button className="btn" onClick={() => remove(p)} style={{ color: 'var(--danger)' }}>Delete</button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                <span title={p.name || 'Untitled'} style={{ fontWeight: 600, fontSize: 12.5, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name || 'Untitled'}</span>
+                <span style={{ fontSize: 10.5, padding: '1px 7px', borderRadius: 999, background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--text-muted)', whiteSpace: 'nowrap', maxWidth: '45%', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.category || 'General'}</span>
+              </div>
+              <div title={desc} style={{ fontSize: 11, lineHeight: 1.4, color: 'var(--text-muted)', height: '2.8em', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{desc}</div>
+              <pre style={{ margin: 0, fontSize: 11, lineHeight: 1.45, color: 'var(--text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', height: 96, overflow: 'auto', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 6, padding: 8, fontFamily: 'inherit' }}>{p.text}</pre>
+              <div style={{ display: 'flex', gap: 6, marginTop: 'auto' }}>
+                <button className="btn primary" style={{ flex: 1, padding: '6px 8px', fontSize: 12 }} onClick={() => copyText(p)}>{copiedId === p.id ? 'Copied ✓' : 'Copy prompt'}</button>
+                <button className="btn" style={{ padding: '6px 10px', fontSize: 12 }} onClick={() => openEdit(p)}>Edit</button>
+                <button className="btn" onClick={() => remove(p)} style={{ padding: '6px 10px', fontSize: 12, color: 'var(--danger)' }}>Delete</button>
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {shown.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 13, marginTop: 8 }}>No prompts in this category yet.</div>}
@@ -233,7 +244,7 @@ export default function PromptLibraryView() {
 function CatBtn({ label, count, active, onClick }) {
   return (
     <button onClick={onClick} style={{
-      fontSize: 12.5, padding: '6px 12px', borderRadius: 999, cursor: 'pointer',
+      fontSize: 11.5, padding: '4px 10px', borderRadius: 999, cursor: 'pointer',
       border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
       background: active ? 'var(--accent)' : 'transparent', color: active ? '#fff' : 'var(--text)',
     }}>{label} <span style={{ opacity: 0.7 }}>({count})</span></button>

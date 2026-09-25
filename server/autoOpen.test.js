@@ -13,7 +13,7 @@ process.env.AUTO_OPEN_DEBUG = 'off';
 const { recordWarmArticles } = await import('./rulesStore.js');
 const { gatherWarmUrls } = await import('./autoOpen.js');
 
-function makeClient({ logs = [], perfRows = [], articles = [], templates = {}, searchById = {}, onClone } = {}) {
+function makeClient({ logs = [], perfRows = [], articles = [], templates = {}, searchById = {}, onClone, creation } = {}) {
   const pg = (rows) => ({ data: rows, pagination: { total: rows.length, page: 1, pageSize: 200 } });
   const empty = { data: [], pagination: { total: 0, page: 2, pageSize: 100 } };
   return {
@@ -24,23 +24,36 @@ function makeClient({ logs = [], perfRows = [], articles = [], templates = {}, s
       return page === 1 ? pg(articles) : empty;
     },
     getCloneTemplate: async (id) => { if (onClone) await onClone(id); return templates[id] || {}; },
+    ...(creation ? { token: 'jwt', getCreationLog: async (pid) => creation[pid] || { logs: [] } } : {}),
   };
 }
+// Minimal Mine creation log: feed-campaign response with link + channelId.
+const mineLog = (link, channelId) => ({ logs: [{ details: { complete_feed_campaign_response: { link, channelId, feedType: 'Mine - RSOC' } } }] });
 const RANGE = { from: '2026-06-17', to: '2026-06-17' };
 
-test('only camps-log campaigns are warmed — extra articles/perf rows are ignored', async () => {
+test('only camps-log campaigns are warmed — extra articles are ignored', async () => {
   const client = makeClient({
-    logs: [{ facebookCampaignId: '120111' }, { facebookCampaignId: '120222' }],
-    perfRows: [
-      { campaign_id: '120111', rsoc_link: 'https://x/dcg/1/a' },
-      { campaign_id: '120222', rsoc_link: 'https://x/dcg/2/b' },
-      { campaign_id: '120999', rsoc_link: 'https://x/dcg/9/NOT-A-CAMPAIGN' },
-    ],
+    logs: [{ campaignId: 'p1', facebookCampaignId: '120111' }, { campaignId: 'p2', facebookCampaignId: '120222' }],
+    creation: { p1: mineLog('https://www.all-you-search.com/a', '1'), p2: mineLog('https://www.all-you-search.com/b', '2') },
     articles: [{ agrsaid: 'Z', articleUrl: 'https://x/dcg/extra/UNRELATED' }],
   });
   const { urls, counts } = await gatherWarmUrls(client, 'u_strict', RANGE);
-  assert.deepEqual(urls.sort(), ['https://x/dcg/1/a', 'https://x/dcg/2/b']);
+  assert.deepEqual(urls.sort(), ['https://www.all-you-search.com/a?channel=1', 'https://www.all-you-search.com/b?channel=2']);
   assert.equal(counts.total, 2);
+});
+
+test('the performance report is never read — every campaign resolves from its creation log', async () => {
+  let cloned = false;
+  const client = makeClient({
+    logs: [{ campaignId: 'p1', facebookCampaignId: '120111' }],
+    creation: { p1: mineLog('https://www.all-you-search.com/live', '40000') },
+    onClone: async () => { cloned = true; },
+  });
+  client.queryPublicPerformance = async () => { throw new Error('performance must not be called'); };
+  const { urls, counts } = await gatherWarmUrls(client, 'u_noperf', RANGE);
+  assert.deepEqual(urls, ['https://www.all-you-search.com/live?channel=40000']);
+  assert.equal(counts.perf, 1); assert.equal(counts.fromLogs, 1);
+  assert.equal(cloned, false);
 });
 
 test('OLDER reused article resolves via /articles?search=<agrsaid> (not in today map)', async () => {
@@ -85,19 +98,6 @@ test('clone-template retries on 5xx then succeeds', async () => {
   const { urls } = await gatherWarmUrls(client, 'u_retry', RANGE);
   assert.deepEqual(urls, ['https://x/after-retry']);
   assert.equal(calls, 2);
-});
-
-test('performance link short-circuits (no clone-template needed)', async () => {
-  let cloned = false;
-  const client = makeClient({
-    logs: [{ facebookCampaignId: '120111' }],
-    perfRows: [{ campaign_id: '120111', rsoc_link: 'https://x/live' }],
-    onClone: async () => { cloned = true; },
-  });
-  const { urls, counts } = await gatherWarmUrls(client, 'u_perf', RANGE);
-  assert.deepEqual(urls, ['https://x/live']);
-  assert.equal(counts.perf, 1);
-  assert.equal(cloned, false);
 });
 
 test('reused article NOT owned by this buyer resolves via the shared (old-API) library, exact AGRSAID only', async () => {
@@ -147,14 +147,14 @@ test('domain swap — a known feed domain is re-hosted onto a DIFFERENT domain i
   try {
   const { MINE_DOMAINS } = await import('./launchConfig.js');
   const client = makeClient({
-    logs: [{ facebookCampaignId: '120111' }],
-    perfRows: [{ campaign_id: '120111', rsoc_link: 'https://www.owlsintel.com/some-article?channel=1&x=1' }],
+    logs: [{ campaignId: 'p1', facebookCampaignId: '120111' }],
+    creation: { p1: mineLog('https://www.owlsintel.com/some-article?x=1', '1') },
   });
   const { urls, counts } = await gatherWarmUrls(client, 'u_swap', RANGE);
   assert.equal(urls.length, 1);
   const swapped = urls[0];
   assert.equal(counts.swapped, 1);
-  assert.match(swapped, /\/some-article\?channel=1&x=1$/, 'article path + query preserved');
+  assert.match(swapped, /\/some-article\?x=1&channel=1$/, 'article path + query preserved');
   assert.ok(!swapped.startsWith('https://www.owlsintel.com/'), 'launched domain was replaced');
   const host = swapped.replace(/^https?:\/\//, '').split('/')[0];
   assert.ok(MINE_DOMAINS.includes(host) && host !== 'www.owlsintel.com', 'alternate is another mine domain');
@@ -165,11 +165,11 @@ test('domain swap — unrecognised domain is left unchanged', async () => {
   process.env.AUTO_OPEN_DOMAIN_SWAP = 'on';
   try {
   const client = makeClient({
-    logs: [{ facebookCampaignId: '120111' }],
-    perfRows: [{ campaign_id: '120111', rsoc_link: 'https://x/dcg/1/a' }],
+    logs: [{ campaignId: 'p1', facebookCampaignId: '120111' }],
+    creation: { p1: mineLog('https://x/dcg/1/a', '1') },
   });
   const { urls, counts } = await gatherWarmUrls(client, 'u_noswap', RANGE);
-  assert.deepEqual(urls, ['https://x/dcg/1/a']);
+  assert.deepEqual(urls, ['https://x/dcg/1/a?channel=1']);
   assert.equal(counts.swapped, 0);
   } finally { delete process.env.AUTO_OPEN_DOMAIN_SWAP; }
 });
@@ -179,8 +179,9 @@ test('domain swap — path-carrying tarzo domain (www.atv.com/dcg) matches befor
   try {
   const { TARZO_DOMAINS } = await import('./launchConfig.js');
   const client = makeClient({
-    logs: [{ facebookCampaignId: '120111' }],
-    perfRows: [{ campaign_id: '120111', rsoc_link: 'https://www.atv.com/dcg/99/boots' }],
+    logs: [{ facebookCampaignId: '120111' }],                 // tarzo: no creation-log link -> clone-template
+    templates: { '120111': { agrsaid: 'T1', feed: 'tarzo' } },
+    searchById: { T1: { agrsaid: 'T1', articleUrl: 'https://www.atv.com/dcg/99/boots' } },
   });
   const { urls } = await gatherWarmUrls(client, 'u_tarzo', RANGE);
   const swapped = urls[0];
@@ -192,36 +193,6 @@ test('domain swap — path-carrying tarzo domain (www.atv.com/dcg) matches befor
 });
 
 
-// ---- Sep 2026: open the campaign's EXACT final link (no domain swap by default) ----
-const FINAL = 'https://www.all-you-search.com/ireland-scholarships-without-ielts-your-complete-2026-primer?channel=40000&st=bluen&as=l';
-
-test('default: the performance rsoc_link (the exact final link) is opened verbatim — no domain swap', async () => {
-  const client = makeClient({ logs: [{ facebookCampaignId: '120111' }], perfRows: [{ campaign_id: '120111', rsoc_link: FINAL }] });
-  const { urls, counts } = await gatherWarmUrls(client, 'u_exact', RANGE);
-  assert.deepEqual(urls, [FINAL]);
-  assert.equal(counts.perf, 1);
-  assert.equal(counts.swapped, 0);
-});
-
-test('performance rows match on the Skalio campaign id too (external_campaign_id)', async () => {
-  const client = makeClient({
-    logs: [{ campaignId: '9b8c7c70-uuid-497272', facebookCampaignId: '52589857407757' }],
-    perfRows: [{ campaign_id: '120999999999999999', external_campaign_id: '9b8c7c70-uuid-497272', rsoc_link: FINAL }],
-  });
-  const { urls } = await gatherWarmUrls(client, 'u_ext', RANGE);
-  assert.deepEqual(urls, [FINAL]);
-});
-
-test('performance is read from the launch date THROUGH TODAY (campaigns start the day after launch)', async () => {
-  let asked;
-  const client = makeClient({ logs: [{ facebookCampaignId: '120111' }], perfRows: [{ campaign_id: '120111', rsoc_link: FINAL }] });
-  const orig = client.queryPublicPerformance;
-  client.queryPublicPerformance = async (q) => { asked = asked || q; return orig(q); };
-  await gatherWarmUrls(client, 'u_window', { from: '2026-09-01', to: '2026-09-01' });
-  assert.equal(asked.startDate, '2026-09-01');
-  assert.ok(asked.endDate > '2026-09-01', `endDate should reach today, got ${asked.endDate}`);
-  assert.ok(asked.groupBy.includes('external_campaign_id'));
-});
 
 test('no traffic yet: article rebuilt on the LAUNCHED domain with st/as from the template (no channel)', async () => {
   const client = makeClient({
@@ -235,19 +206,7 @@ test('no traffic yet: article rebuilt on the LAUNCHED domain with st/as from the
   assert.equal(counts.noChannel, 1);
 });
 
-test('a perf row with only a bare article_link is not treated as the final link', async () => {
-  const client = makeClient({
-    logs: [{ facebookCampaignId: '120111' }],
-    perfRows: [{ campaign_id: '120111', article_link: 'https://www.owlsintel.com/a' }],
-    templates: { '120111': { agrsaid: 'AG1', feed: 'mine', domain: 'www.all-you-search.com', articleStyle: 'bluen', adsCategory: 'l' } },
-    searchById: { AG1: { agrsaid: 'AG1', articleUrl: 'https://www.owlsintel.com/a' } },
-  });
-  const { urls, counts } = await gatherWarmUrls(client, 'u_bare', RANGE);
-  assert.deepEqual(urls, ['https://www.all-you-search.com/a?st=bluen&as=l']);
-  assert.equal(counts.perf, 0);
-});
-
-// ---- creation log (old API, dashboard "Campaign Details") -> exact link for no-traffic campaigns ----
+// ---- creation log (old API, dashboard "Campaign Details") -> exact final link ----
 const { finalLinksFromCreationLog } = await import('./autoOpen.js');
 const CREATION_LOG = {
   success: true, process_id: 'b845ff81', status: 'COMPLETED',
@@ -312,28 +271,3 @@ test('creation log failure or no JWT falls back to clone-template', async () => 
   assert.equal(called, false); assert.deepEqual(r2.urls, ['https://x/base']);
 });
 
-test('bare Mine rsoc_link (no channel) is NOT exact — creation log supplies the channel', async () => {
-  const client = makeClient({
-    logs: [{ campaignId: 'p9', facebookCampaignId: '120999' }],
-    perfRows: [{ campaign_id: '120999', rsoc_link: 'https://articlespeaks.com/modern-bathroom-2026-check' }],
-  });
-  client.token = 'jwt';
-  client.getCreationLog = async () => ({ logs: [{ details: { complete_feed_campaign_response: {
-    link: 'https://articlespeaks.com/modern-bathroom-2026-check', channelId: '40000', styleId: 'bluen', feedType: 'Mine - RSOC' } } }],
-    originalRequestData: { adsCategory: 'l' } });
-  const { urls, counts } = await gatherWarmUrls(client, 'u_bare_mine', RANGE);
-  assert.deepEqual(urls, ['https://articlespeaks.com/modern-bathroom-2026-check?channel=40000&st=bluen&as=l']);
-  assert.equal(counts.fromLogs, 1);
-});
-
-test('non-Mine rsoc_link without channel stays exact (its own format)', async () => {
-  let asked = false;
-  const client = makeClient({
-    logs: [{ campaignId: 'p8', facebookCampaignId: '120888' }],
-    perfRows: [{ campaign_id: '120888', rsoc_link: 'https://unknown-feed.example/dcg/1/a' }],
-  });
-  client.token = 'jwt'; client.getCreationLog = async () => { asked = true; return {}; };
-  const { urls } = await gatherWarmUrls(client, 'u_nonmine', RANGE);
-  assert.deepEqual(urls, ['https://unknown-feed.example/dcg/1/a']);
-  assert.equal(asked, false);
-});

@@ -3,20 +3,16 @@
 //
 // STRICTLY gated to the campaigns campaign-logs returns (the buyer's launches), nothing else.
 // For each COMPLETED campaign we resolve its landing URL via, in order:
-//   1) PERFORMANCE report (batched) — campaign_id -> rsoc_link/article_link. Covers any campaign
-//      with delivery in range (incl. older reused articles). One paginated call for all of them.
-//   2) clone-template fallback — only for campaigns the performance report didn't cover (freshly
-//      launched, zero delivery yet). Low concurrency so it never 504-storms; uses the fb campaign id.
-//      agrsaid -> articleUrl via a date-ranged /articles map, with the manual store as a fallback.
+//   1) CREATION LOG (old API, buyer's own JWT — the dashboard's "Campaign Details" call). Its feed-campaign
+//      response has link + channelId + styleId from launch, so it gives the exact final link whether the
+//      campaign has traffic or not. Used for EVERY campaign (the performance report is no longer read).
+//   2) clone-template fallback — only if the creation log couldn't resolve it (no JWT, non-Mine feed).
+//      agrsaid -> articleUrl, rebuilt on the launched domain WITHOUT a channel (counted as `noChannel`).
 //
 // This never warms an article that isn't tied to a completed campaign.
 //
 // WHAT GETS OPENED: the campaign's EXACT final link on its launched domain — e.g.
 //   https://www.all-you-search.com/<article>?channel=40000&st=bluen&as=l
-// Source 1 (performance `rsoc_link`) IS that link, channel included — but only once there's traffic.
-// Source 2 (old-API creation log, the dashboard's "Campaign Details" call) has link + channelId + styleId
-// from launch, so no-traffic Mine campaigns get the exact link too. Both count as `perf` (exact).
-// Source 3 (clone-template) is the last resort and can only rebuild it WITHOUT the channel (`noChannel`).
 //
 // DOMAIN SWAP is OFF (buyer decision, Sep 2026). It used to re-host every URL onto a DIFFERENT domain in
 // the same feed. Set AUTO_OPEN_DOMAIN_SWAP=on to bring that behaviour back.
@@ -32,12 +28,6 @@ const KNOWN_DOMAINS = Object.entries(DOMAINS_BY_FEED)
   .sort((a, b) => b.domain.length - a.domain.length);
 
 const stripScheme = (u) => String(u || '').replace(/^https?:\/\//i, '');
-// Which feed a landing URL belongs to, by its domain ('' if unknown).
-const feedOfUrl = (u) => {
-  const bare = stripScheme(u);
-  const m = KNOWN_DOMAINS.find(({ domain }) => bare.startsWith(domain) && ['', '/', '?', '#'].includes(bare.charAt(domain.length)));
-  return m ? m.feed : '';
-};
 const schemeOf = (u) => (/^http:\/\//i.test(String(u || '')) ? 'http://' : 'https://');
 
 // Re-host a resolved landing URL onto a random DIFFERENT domain in the SAME feed. Identifies the feed by
@@ -68,13 +58,8 @@ const CLONE_POOL = Math.max(1, Number(process.env.AUTO_OPEN_CLONE_CONCURRENCY) |
 const CLONE_TIMEOUT_MS = Number(process.env.AUTO_OPEN_CLONE_TIMEOUT_MS) || 120000;       // give the slow endpoint room to respond
 const MAX_LOG_PAGES = 60;
 const MAX_ARTICLE_PAGES = 200;
-const MAX_PERF_PAGES = 80;
-const PERF_PAGE_SIZE = 200;
 const PAGE_DELAY_MS = Number(process.env.AUTO_OPEN_PAGE_DELAY_MS) || 400;   // gentle pacing between log/perf pages so it never overloads the API mid-launch
 
-const pickPerfUrl = (r) => r.rsoc_link || r.article_link || r.rsoc_article_link || r.rsoc_redirect_link || r.rsoc_url || '';
-const TZ = process.env.BOT_TIMEZONE || 'Europe/Skopje';
-const todayYmd = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
 // clone-template returns the domain markdown-wrapped: "[www.x.com](https://www.x.com)" -> "www.x.com".
 const bareDomain = (d) => { const m = /^\[([^\]]+)\]\(/.exec(String(d || '')); return (m ? m[1] : String(d || '')).replace(/^https?:\/\//i, '').replace(/\/+$/, ''); };
@@ -221,41 +206,6 @@ async function fetchCompletedCampaigns(client, { from, to }, log) {
   return out;
 }
 
-// campaign_id -> landing url, from the performance report grouped by campaign + RSOC link fields.
-// Window runs from the launch date through TODAY: campaigns are usually scheduled for the next day, so
-// on their launch day they have no traffic and no row — reading only [from,to] missed almost all of them.
-// Indexed by BOTH ids (FB campaign_id and Skalio external_campaign_id) so either campaign-log id matches.
-// Value: { url, exact } — exact = came from rsoc_link, the real final link with its channel.
-async function fetchPerfLinks(client, { from, to }, log) {
-  const map = new Map();
-  const endDate = [to, todayYmd()].filter(Boolean).sort().pop();
-  const put = (key, val) => { if (!key) return; const k = String(key); const cur = map.get(k); if (!cur || (!cur.exact && val.exact)) map.set(k, val); };
-  for (let page = 1; page <= MAX_PERF_PAGES; page++) {
-    let json;
-    try {
-      json = await client.queryPublicPerformance({
-        startDate: from, endDate,
-        groupBy: ['campaign_id', 'external_campaign_id', 'rsoc_link', 'article_link'],
-        sortBy: 'spend', sortDir: 'desc', page, pageSize: PERF_PAGE_SIZE,
-      });
-    } catch (e) { log(`performance/query FAIL page=${page} status=${e.status} ${String(e.message).slice(0, 140)}`); break; }
-    const rows = (json && json.data) || [];
-    if (page === 1 && rows[0]) log(`perf sample keys=${Object.keys(rows[0]).join(',')}`);
-    for (const r of rows) {
-      const url = pickPerfUrl(r); if (!url) continue;
-      // Exact only if it really carries the channel — Skalio sometimes reports a bare rsoc_link, which
-      // must still go through the creation-log lookup to get ?channel=…&st=…&as=….
-      // (Mine only — other feeds use their own link format and keep the report's link as-is.)
-      const val = { url, exact: !!r.rsoc_link && (/[?&]channel=/.test(r.rsoc_link) || feedOfUrl(r.rsoc_link) !== 'mine') };
-      put(r.campaign_id, val); put(r.external_campaign_id, val);
-    }
-    const total = json?.pagination?.total ?? json?.meta?.pagination?.total;
-    if (rows.length < PERF_PAGE_SIZE || (Number.isFinite(total) && page * PERF_PAGE_SIZE >= total)) break;
-    await sleep(PAGE_DELAY_MS);   // gentle pacing
-  }
-  return map;
-}
-
 // agrsaid -> articleUrl for articles in [from,to] (paginated) — for the clone-template fallback.
 async function buildArticleMap(client, { from, to }, log) {
   const map = new Map();
@@ -278,7 +228,7 @@ async function buildArticleMap(client, { from, to }, log) {
 export async function gatherWarmUrls(client, username, { from, to } = {}) {
   const log = (...a) => { if (process.env.AUTO_OPEN_DEBUG !== 'off') console.log('[auto-open]', ...a); };
   const urls = new Set();
-  // perf = exact final link (with channel) · template = rebuilt, no channel (no traffic yet)
+  // perf = exact final link (with channel, from the creation log) · template = rebuilt, no channel
   const counts = { completed: 0, perf: 0, fromLogs: 0, template: 0, noChannel: 0, shared: 0, unresolved: 0, swapped: 0, total: 0 };
   const reasons = {};   // why each unresolved campaign failed (see resolveUrl)
   log(`gather user=${username} from=${from} to=${to}`);
@@ -294,19 +244,12 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
   log(`completed campaigns = ${completed.length}`);
   if (!completed.length) { counts.total = 0; log(`done: ${JSON.stringify(counts)}`); return { urls: [], counts }; }
 
-  // 1) Resolve via the performance report (batched).
-  const perf = await fetchPerfLinks(client, { from, to }, log);
-  log(`perf links = ${perf.size}`);
-  const needFallback = [];
-  for (const c of completed) {
-    const hit = perf.get(String(c.campaignId)) || perf.get(String(c.facebookCampaignId)) || null;
-    if (hit && hit.exact) { if (!urls.has(hit.url)) counts.perf++; urls.add(hit.url); }
-    else needFallback.push(c);   // no traffic yet (or only a bare article_link) -> rebuild from the template
-  }
-  log(`exact final links from performance = ${counts.perf}; ${needFallback.length} without traffic`);
+  // Every campaign resolves from its creation log — traffic or not (buyer decision, Sep 2026). The
+  // performance report is no longer read: it matched nothing in practice and the log is always exact.
+  const needFallback = [...completed];
 
-  // 2) Creation log (old API, buyer's own JWT) — the exact ad destination for campaigns with no traffic
-  //    yet. Anything it can't resolve (no JWT, non-Mine feed, missing process) drops to step 3.
+  // 1) Creation log (old API, buyer's own JWT) — the exact ad destination. Anything it can't resolve
+  //    (no JWT, non-Mine feed, missing process) drops to the clone-template fallback below.
   if (needFallback.length && typeof client.getCreationLog === 'function' && client.token) {
     const rest = [];
     let failed = 0;
@@ -323,7 +266,7 @@ export async function gatherWarmUrls(client, username, { from, to } = {}) {
     needFallback.length = 0; needFallback.push(...rest);
   }
 
-  // 3) clone-template fallback ONLY for what neither source covered (no channel available).
+  // 2) clone-template fallback ONLY for what the creation log didn't cover (no channel available).
   if (needFallback.length) {
     log(`clone-template fallback for ${needFallback.length} campaign(s)`);
     const articleMap = await buildArticleMap(client, { from, to }, log);

@@ -607,7 +607,7 @@ app.post('/api/prompts', requireAuth, (req, res) => {
   const store = getPromptStore();
   const entry = { id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, ...p, createdAt: new Date().toISOString() };
   const categories = [...new Set([...store.categories, p.category])].sort((a, b) => a.localeCompare(b));
-  const saved = savePromptStore({ prompts: [entry, ...store.prompts], categories });
+  const saved = savePromptStore({ prompts: [...store.prompts, entry], categories });   // newest at the bottom
   res.json({ ok: true, prompt: entry, ...saved });
 });
 app.put('/api/prompts/:id', requireAuth, (req, res) => {
