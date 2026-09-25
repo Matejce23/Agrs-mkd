@@ -121,7 +121,7 @@ export default function PromptLibraryView() {
 
       {/* Uniform card grid: every card has the same image strip (2 tiles), title row, 2-line description,
           fixed-height prompt box and action row — so rows line up no matter how many images a prompt has. */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 14, alignItems: 'stretch' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(max(230px, calc((100% - 6 * 14px) / 7)), 1fr))', gap: 14,   /* max 7 per row; fewer on smaller screens */ alignItems: 'stretch' }}>
         {shown.map((p) => {
           const imgs = (p.images || []).filter(Boolean);
           const tiles = imgs.length === 0 ? [] : imgs.length === 1 ? [imgs[0], imgs[0]] : imgs.slice(0, 2);   // 1 image → shown twice
