@@ -452,7 +452,8 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
       if (!refs.length) {
         return res.status(400).json({ error: `None of the chosen prompts could be used as a reference image${failed.length ? ` — ${failed.map((f) => `${f.name || f.id}: ${f.error}`).join('; ')}` : ' — choose at least one prompt'}.` });
       }
-      creativeRefImages = refs.map((r) => r.url);
+      creativeRefImages = refs.map((r) => ({ url: r.url, instructions: r.instructions }));   // per-prompt instructions (plain vs photo background)
+      console.log(`[prompt refs] ${refs.map((r) => `${r.name || r.id}=${r.kind}-bg`).join(', ')}`);
     }
 
     // Per-feed launch counts: each feed launches only the FIRST N previewed keywords (top-N by rank).

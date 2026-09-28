@@ -14,7 +14,7 @@
 //   • article: { mode:'ai' } or { mode:'manual', id:<AGRSAID> }.
 //   • keywords/texts: AI-generated server-side (provider from the UI; gemini default).
 
-import { DEFAULT_FEEDS, DEFAULT_PRESET_ID, DEFAULT_AI_CREATIVE_INSTRUCTIONS, DEFAULT_PROMPT_REF_INSTRUCTIONS, buildFeedSetup, CUSTOM_PIXEL_BY_FEED } from './launchConfig.js';
+import { DEFAULT_FEEDS, DEFAULT_PRESET_ID, DEFAULT_AI_CREATIVE_INSTRUCTIONS, DEFAULT_PROMPT_REF_INSTRUCTIONS, NO_SERIF_RULE, buildFeedSetup, CUSTOM_PIXEL_BY_FEED } from './launchConfig.js';
 
 // Custom Preset: target ROAS comes from the UI as a PERCENT (100 = 1.0). The API wants a decimal.
 const roasDecimal = (pct) => { const n = Number(pct); return (Number.isFinite(n) && n > 0) ? n / 100 : 0.7; };
@@ -35,16 +35,17 @@ export function buildPublicCreative(spec, opts = {}) {
   // Prompts mode — IMAGE REFERENCE: each chosen prompt's preview image (already on the file manager) is
   // the reference; default instructions keep its design and swap in our headline/intro/CTA. One ad per
   // prompt. Always sends the banner headline — "keep the reference's text" would copy the preview's topic.
+  // Each ref is { url, instructions } (per-prompt: plain vs photo background); a bare URL string still works.
   const refs = (opts.creativeMode === 'ai' && opts.creativePreset === 'prompts' && Array.isArray(opts.creativeRefImages))
-    ? opts.creativeRefImages.filter(Boolean).slice(0, 10) : [];
+    ? opts.creativeRefImages.map((r) => (typeof r === 'string' ? { url: r } : r)).filter((r) => r && r.url).slice(0, 10) : [];
   if (refs.length) {
     const headline = spec.bannerHeadline || spec.keyword || '';
-    const instructions = opts.promptRefInstructions || DEFAULT_PROMPT_REF_INSTRUCTIONS;
+    const instr = (r) => [opts.promptRefPrefix, r.instructions || DEFAULT_PROMPT_REF_INSTRUCTIONS].filter(Boolean).join('\n\n');
     const intro = opts.introText || '';
     const introFields = intro ? { textStyle: 'intro', introText: intro } : { textStyle: 'no_intro' };
     const aspect = opts.aspectRatio ? { aspectRatio: opts.aspectRatio } : {};
-    const base = { mode: 'ai', model: PUBLIC_IMAGE_MODEL, templateMode: 'reference', referenceImage: refs[0], headline, instructions, ...introFields, ...aspect, ...ctaField };
-    if (refs.length > 1) base.variations = refs.map((url) => ({ referenceImage: url, templateMode: 'reference', headline, instructions, ...introFields, ...aspect, ...ctaField }));
+    const base = { mode: 'ai', model: PUBLIC_IMAGE_MODEL, templateMode: 'reference', referenceImage: refs[0].url, headline, instructions: instr(refs[0]), ...introFields, ...aspect, ...ctaField };
+    if (refs.length > 1) base.variations = refs.map((r) => ({ referenceImage: r.url, templateMode: 'reference', headline, instructions: instr(r), ...introFields, ...aspect, ...ctaField }));
     return base;
   }
   // Prompts mode: each chosen Prompt-Library prompt becomes ONE creative, generated purely from its
@@ -53,7 +54,9 @@ export function buildPublicCreative(spec, opts = {}) {
   const promptsAi = opts.creativeMode === 'ai' && opts.creativePreset === 'prompts'
     && Array.isArray(opts.creativePrompts) && opts.creativePrompts.length;
   if (promptsAi) {
-    const prompts = opts.creativePrompts.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 10);
+    // Every prompt ends with the no-serif rule (buyer rule) — it overrides any serif font the prompt names.
+    const prompts = opts.creativePrompts.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 10)
+      .map((s) => `${s}\n\n${NO_SERIF_RULE}`);
     if (prompts.length) {
       const headline = (opts.textSource === 'reference') ? '' : (spec.bannerHeadline || '');
       const intro = opts.introText || '';

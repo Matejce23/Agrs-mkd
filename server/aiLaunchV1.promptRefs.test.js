@@ -18,10 +18,11 @@ test('one prompt reference -> reference creative with our headline, default inst
 });
 
 test('several prompt references -> one variation each, every one carrying intro/cta/instructions', () => {
-  const c = buildPublicCreative(spec, { creativeMode: 'ai', creativePreset: 'prompts', creativeRefImages: ['https://fm/a.jpg', 'https://fm/b.jpg'], cta: 'Learn More', promptRefInstructions: 'PILLS\n\nkeep design' });
+  const c = buildPublicCreative(spec, { creativeMode: 'ai', creativePreset: 'prompts', creativeRefImages: [{ url: 'https://fm/a.jpg', instructions: 'keep A' }, { url: 'https://fm/b.jpg', instructions: 'keep B' }], cta: 'Learn More', promptRefPrefix: 'PILLS' });
   assert.equal(c.variations.length, 2);
   assert.deepEqual(c.variations.map((v) => v.referenceImage), ['https://fm/a.jpg', 'https://fm/b.jpg']);
-  assert.ok(c.variations.every((v) => v.cta === 'Learn More' && v.instructions === 'PILLS\n\nkeep design' && v.textStyle === 'no_intro'));
+  assert.deepEqual(c.variations.map((v) => v.instructions), ['PILLS\n\nkeep A', 'PILLS\n\nkeep B'], 'per-prompt instructions, pills first');
+  assert.ok(c.variations.every((v) => v.cta === 'Learn More' && v.textStyle === 'no_intro'));
 });
 
 test('CTA is added to the general reference creative; omitted when empty', () => {

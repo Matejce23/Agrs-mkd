@@ -3,6 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildPublicCreative, buildPublicLaunchPayload } from './aiLaunchV1.js';
+import { NO_SERIF_RULE } from './launchConfig.js';
+const ns = (t) => `${t}\n\n${NO_SERIF_RULE}`;   // every prompt carries the no-serif rule
 
 const spec = { keyword: 'foldable mobility devices', bannerHeadline: 'Foldable Mobility', images: [{ URL: 'https://x/1.jpg' }] };
 
@@ -17,17 +19,17 @@ test('2 prompts -> 2 creatives (variations), templateMode template, no reference
   assert.equal(c.template, undefined);          // no saved-layout id
   assert.equal(c.referenceImage, undefined);    // pure instructions, no reference
   assert.equal(c.headline, 'Foldable Mobility'); // banner text untouched
-  assert.equal(c.instructions, 'dark moody studio shot');
+  assert.equal(c.instructions, ns('dark moody studio shot'));
   assert.equal(c.aspectRatio, '9:16');
   assert.equal(c.variations.length, 2);         // one ad per prompt
-  assert.deepEqual(c.variations.map((v) => v.instructions), ['dark moody studio shot', 'bright minimal white background']);
+  assert.deepEqual(c.variations.map((v) => v.instructions), [ns('dark moody studio shot'), ns('bright minimal white background')]);
   assert.ok(c.variations.every((v) => v.templateMode === 'template' && v.referenceImage === undefined && v.headline === 'Foldable Mobility'));
 });
 
 test('1 prompt -> single creative, no variations', () => {
   const c = buildPublicCreative(spec, { creativeMode: 'ai', creativePreset: 'prompts', creativePrompts: ['one look'] });
   assert.equal(c.templateMode, 'template');
-  assert.equal(c.instructions, 'one look');
+  assert.equal(c.instructions, ns('one look'));
   assert.equal(c.variations, undefined);
   assert.equal(c.referenceImage, undefined);
 });

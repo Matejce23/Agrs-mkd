@@ -175,20 +175,56 @@ export const DEFAULT_AI_GEN = {
 
 // Default instructions for the "General" AI-creative template (reference image +
 // gpt-image-2-low). Editable + saved per buyer; this is the fallback when none saved.
-// Prompt Library used as IMAGE REFERENCE: sent with each chosen prompt's preview image. Keeps the
-// preview's design, swaps in our headline / intro / CTA and a topic-matching subject.
-export const DEFAULT_PROMPT_REF_INSTRUCTIONS = [
-  'Recreate this reference ad image as a NEW ad for the headline provided, keeping its visual design as close as possible:',
-  'same layout and composition, same background style, same colour palette, same typography style (font weight, letter case,',
-  'relative text sizes, text colours, outlines and shadows), same decorative elements and the same button shape and colour.',
-  'Replace ALL of the text: the main headline is exactly the headline provided, spelled letter for letter, with no words added',
-  'or removed; the small line above it is exactly the intro text provided (drop that line if none is provided); the button',
-  'label is exactly the call-to-action provided. Imagery follows the reference: if the reference has a photo, illustration or',
-  "objects, replace them with ones that match the new headline's topic, in the same style and position; if the reference is a",
-  'text-only design on a solid colour, gradient or plain textured background, keep exactly that — do NOT add any photo,',
-  'illustration, objects or people. Do not copy any words, numbers, names, logos or brand marks from the reference, and add',
-  'no other text anywhere in the image. Any person shown is fully clothed; family-friendly.',
+// Prompt Library used as IMAGE REFERENCE: instructions sent with each chosen prompt's preview image.
+// Built PER PROMPT: the background rule is the part the model gets wrong (it pulls the background toward
+// the headline's topic), so a plain/solid/gradient design gets a hard "keep this exact background, no
+// photo" rule, and the prompt's own "Background: …" line is quoted when it has one.
+const REF_TEXT_RULES = [
+  'TEXT: replace ALL of the words. The main headline is exactly the headline provided, spelled letter for letter, with no',
+  'words added or removed; the small line above it is exactly the intro text provided (drop that line if none is provided);',
+  'the button label is exactly the call-to-action provided. Do not copy any words, numbers, names, logos or brand marks from',
+  'the reference, and add no other text anywhere. Any person shown is fully clothed; family-friendly.',
 ].join(' ');
+// Buyer rule (Sep 2026): never serif. Applied to EVERY prompt-based creative (reference and text modes).
+export const NO_SERIF_RULE = [
+  'FONT: every piece of text must be a clean sans-serif typeface (for example Montserrat, Poppins, Inter or a bold condensed',
+  'sans). NEVER use a serif, slab-serif, script, handwritten or decorative font anywhere — if the reference uses a serif font,',
+  'use a sans-serif of the same weight, size and colour instead.',
+].join(' ');
+const REF_KEEP_DESIGN = [
+  'KEEP THE DESIGN: same layout, same text positions and sizes, same text weight, letter case, text colours, outlines and',
+  'shadows, same decorative elements, and the same button shape, colour and position.',
+].join(' ');
+
+// kind: 'photo'   — the reference background IS a real photograph → a new photo of the topic, same framing.
+//       'graphic' — anything else (solid, gradient, texture, rays, pattern, cartoon/3D/icons) → keep it
+//                   exactly; never turn it into a photo. Drawn objects are redrawn for the topic in the same style.
+//       'plain'   — graphic with no imagery at all → keep it text-only.
+export function buildPromptRefInstructions({ kind = 'graphic', backgroundLine = '', summary = '' } = {}) {
+  const bg = {
+    plain: ['BACKGROUND — MOST IMPORTANT: keep the reference background EXACTLY as it is: the same flat colour, gradient or plain',
+      'texture, in the same colours. Do NOT add any photo, scenery, room, objects, people or illustration behind or around',
+      'the text, even though the headline is about a different topic. This is a text-only design and must stay text-only.'].join(' '),
+    graphic: ['BACKGROUND — MOST IMPORTANT: keep the reference background EXACTLY as it is: the same colours, gradient, texture,',
+      'pattern, light rays, frame and shapes. Do NOT turn it into a photograph and do NOT add any photo, scenery, room or real',
+      'people. If the reference contains drawn objects, icons, cartoons or 3D renders, redraw them so they fit the new',
+      "headline's topic, in exactly the same art style, size, colours and position; if it contains none, add none."].join(' '),
+    photo: ['BACKGROUND: the reference uses a real photograph. Replace only that photo with a new realistic photo about the new',
+      "headline's topic, with the same framing, camera distance, colour grading, brightness and position, so the text areas",
+      'stay exactly where they are and just as readable. Keep every overlay, colour panel, band, frame and darkening exactly',
+      'as in the reference.'].join(' '),
+  }[kind] || '';
+  return [
+    'Copy this reference ad image\'s design as closely as possible and create the same ad for the headline provided.',
+    bg,
+    backgroundLine ? `The reference background is described as: "${backgroundLine}"` : '',
+    summary ? `Design summary: ${summary}` : '',
+    REF_KEEP_DESIGN,
+    NO_SERIF_RULE,
+    REF_TEXT_RULES,
+  ].filter(Boolean).join('\n');
+}
+export const DEFAULT_PROMPT_REF_INSTRUCTIONS = buildPromptRefInstructions();
 
 export const DEFAULT_AI_CREATIVE_INSTRUCTIONS =`change colors, fonts and make sure there is no brand logos,arrows,any kind of signs, also if you see: jobs word change it to careers and job -> career.
 

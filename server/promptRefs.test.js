@@ -23,7 +23,8 @@ test('uploads each preview once, caches the URL, reports unusable prompts', asyn
   let uploads = 0;
   const client = { uploadFileFromBuffer: async ({ buffer, contentType }) => { uploads++; assert.equal(contentType, 'image/png'); assert.equal(buffer.toString(), 'fake-png'); return { URL: 'https://storage.googleapis.com/file_manager_bucket/x.png' }; } };
   const r1 = await resolvePromptRefs(client, ['u1', 'u2', 'u3', 'gone']);
-  assert.deepEqual(r1.refs, [{ id: 'u1', name: 'Uploaded', url: 'https://storage.googleapis.com/file_manager_bucket/x.png' }]);
+  assert.deepEqual(r1.refs.map(({ id, name, url }) => ({ id, name, url })), [{ id: 'u1', name: 'Uploaded', url: 'https://storage.googleapis.com/file_manager_bucket/x.png' }]);
+  assert.match(r1.refs[0].instructions, /BACKGROUND/);
   assert.deepEqual(r1.failed.map((f) => f.id), ['u2', 'u3', 'gone']);
   const r2 = await resolvePromptRefs(client, ['u1']);
   assert.equal(r2.refs[0].url, 'https://storage.googleapis.com/file_manager_bucket/x.png');
@@ -39,4 +40,18 @@ test('seed images under /prompts/ are read from the client folder', async () => 
   const r = await resolvePromptRefs(client, [seed.id]);
   assert.equal(r.refs[0].url, 'https://fm/seed.jpg');
   assert.ok(got.buffer.length > 100 && /^image\//.test(got.contentType));
+});
+
+test('background detection: plain designs get the hard keep-background rule', async () => {
+  const { backgroundOf, promptRefInstructionsFor } = await import('./promptRefs.js');
+  assert.equal(backgroundOf({ text: 'Background: a solid pure black (#000000) fill, no texture or imagery.' }).kind, 'plain');
+  assert.equal(backgroundOf({ name: 'Solid Color Background', text: 'choose 1 vivid color' }).kind, 'plain');
+  assert.equal(backgroundOf({ name: 'Background Image', text: 'Relevant Photographic Background' }).kind, 'photo');
+  assert.equal(backgroundOf({ text: 'Background: a bright, soft, professional photo that illustrates the topic' }).kind, 'photo');
+  assert.equal(backgroundOf({ text: 'Background: deep royal blue (#1C3FA0) with darker blue diagonal light rays.\nIn each corner: glossy cartoon objects' }).kind, 'graphic');
+  assert.equal(backgroundOf({ text: 'Background: a flat pure black (#080808) fill, no photograph' }).kind, 'plain', 'negated photo is not a photo');
+  const i = promptRefInstructionsFor({ text: 'Background: a solid pure black (#000000) fill, no texture or imagery.' });
+  assert.match(i, /Do NOT add any photo/);
+  assert.match(i, /solid pure black/);
+  assert.match(i, /NEVER use a serif/);
 });

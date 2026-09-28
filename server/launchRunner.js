@@ -4,7 +4,7 @@
 
 import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative, isVideoUrl } from './aiLaunch.js';
 import { buildPublicLaunchPayload } from './aiLaunchV1.js';
-import { DEFAULT_FEEDS, pickFeedDomain, DEFAULT_PROMPT_REF_INSTRUCTIONS } from './launchConfig.js';
+import { DEFAULT_FEEDS, pickFeedDomain } from './launchConfig.js';
 import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normalizeMainKeyword, cleanMainKeyword, geoForLanguage } from './launchClassify.js';
 import { buildAdText } from './launchText.js';
 import { scanImage as realScanImage, visionConfigured } from './complianceVision.js';
@@ -488,8 +488,8 @@ export async function launchOne(client, item, ctx) {
     if (block) {
       const base = (Array.isArray(baseOpts.creativePrompts) && baseOpts.creativePrompts.length) ? baseOpts.creativePrompts : [''];
       baseOpts.creativePrompts = base.map((p) => `${block}\n\n${p || ''}`.trim());
-      // Reference mode: the pills ride along ahead of the default keep-the-design instructions.
-      baseOpts.promptRefInstructions = `${block}\n\n${DEFAULT_PROMPT_REF_INSTRUCTIONS}`;
+      // Reference mode: the pills ride along ahead of each prompt's keep-the-design instructions.
+      baseOpts.promptRefPrefix = block;
     }
   }
   // Per-feed article mode: feeds with the same mode launch together; mixed modes split into
