@@ -175,7 +175,22 @@ export const DEFAULT_AI_GEN = {
 
 // Default instructions for the "General" AI-creative template (reference image +
 // gpt-image-2-low). Editable + saved per buyer; this is the fallback when none saved.
-export const DEFAULT_AI_CREATIVE_INSTRUCTIONS = `change colors, fonts and make sure there is no brand logos,arrows,any kind of signs, also if you see: jobs word change it to careers and job -> career.
+// Prompt Library used as IMAGE REFERENCE: sent with each chosen prompt's preview image. Keeps the
+// preview's design, swaps in our headline / intro / CTA and a topic-matching subject.
+export const DEFAULT_PROMPT_REF_INSTRUCTIONS = [
+  'Recreate this reference ad image as a NEW ad for the headline provided, keeping its visual design as close as possible:',
+  'same layout and composition, same background style, same colour palette, same typography style (font weight, letter case,',
+  'relative text sizes, text colours, outlines and shadows), same decorative elements and the same button shape and colour.',
+  'Replace ALL of the text: the main headline is exactly the headline provided, spelled letter for letter, with no words added',
+  'or removed; the small line above it is exactly the intro text provided (drop that line if none is provided); the button',
+  'label is exactly the call-to-action provided. Imagery follows the reference: if the reference has a photo, illustration or',
+  "objects, replace them with ones that match the new headline's topic, in the same style and position; if the reference is a",
+  'text-only design on a solid colour, gradient or plain textured background, keep exactly that — do NOT add any photo,',
+  'illustration, objects or people. Do not copy any words, numbers, names, logos or brand marks from the reference, and add',
+  'no other text anywhere in the image. Any person shown is fully clothed; family-friendly.',
+].join(' ');
+
+export const DEFAULT_AI_CREATIVE_INSTRUCTIONS =`change colors, fonts and make sure there is no brand logos,arrows,any kind of signs, also if you see: jobs word change it to careers and job -> career.
 
 Filter For No Compliance words This Are Strictly Restricted no matter in which context used.Here is The list:
 funded,fully funded,instant,pricing,apporoved,now,right now, government,covered,buy,sell,shop,deals,cash,money,,instant,free,paid,budget,cheap,today,now,near you,near your area,in your city,in your area,in your place,bad credit,low credit,guarantee,immediately,action now,action,future,fully funded,funded,funding,best,most,top,greatest,perfect,amazing,claim now,only today,close,near,no deposit,no down payment,limited offers,get yours,register inside,claim it,dont miss,start training,apply,get now,sign up,buy now,debt,jobs,job,wages,wage,hours,openings,for sale,Money,Cash,Best,Free,Quick,Today,Fast,Only,Paid,Limited,Enhanced,Guaranteed,Tomorrow,Near Me,Near Your,In you Area,Deals,Clearence,Top,Immediately,Price,Cost,Amazon,Apple,Google,Microsoft,Macy's,Gucci,Rolex,Low Rent.These are not allowed by them or in sentence in no shape or form.Strictly Prohibited no exceptions.

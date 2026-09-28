@@ -14,7 +14,7 @@
 //   • article: { mode:'ai' } or { mode:'manual', id:<AGRSAID> }.
 //   • keywords/texts: AI-generated server-side (provider from the UI; gemini default).
 
-import { DEFAULT_FEEDS, DEFAULT_PRESET_ID, DEFAULT_AI_CREATIVE_INSTRUCTIONS, buildFeedSetup, CUSTOM_PIXEL_BY_FEED } from './launchConfig.js';
+import { DEFAULT_FEEDS, DEFAULT_PRESET_ID, DEFAULT_AI_CREATIVE_INSTRUCTIONS, DEFAULT_PROMPT_REF_INSTRUCTIONS, buildFeedSetup, CUSTOM_PIXEL_BY_FEED } from './launchConfig.js';
 
 // Custom Preset: target ROAS comes from the UI as a PERCENT (100 = 1.0). The API wants a decimal.
 const roasDecimal = (pct) => { const n = Number(pct); return (Number.isFinite(n) && n > 0) ? n / 100 : 0.7; };
@@ -29,6 +29,24 @@ const PUBLIC_IMAGE_MODEL = 'gpt-image-2-low';
 
 export function buildPublicCreative(spec, opts = {}) {
   const images = spec.images || [];
+  // On-image button label ("Learn More" / "Read More" / custom). Sent on the creative AND every variation
+  // (variations don't inherit top-level fields). Empty = let Skalio decide (previous behaviour).
+  const ctaField = opts.cta ? { cta: String(opts.cta) } : {};
+  // Prompts mode — IMAGE REFERENCE: each chosen prompt's preview image (already on the file manager) is
+  // the reference; default instructions keep its design and swap in our headline/intro/CTA. One ad per
+  // prompt. Always sends the banner headline — "keep the reference's text" would copy the preview's topic.
+  const refs = (opts.creativeMode === 'ai' && opts.creativePreset === 'prompts' && Array.isArray(opts.creativeRefImages))
+    ? opts.creativeRefImages.filter(Boolean).slice(0, 10) : [];
+  if (refs.length) {
+    const headline = spec.bannerHeadline || spec.keyword || '';
+    const instructions = opts.promptRefInstructions || DEFAULT_PROMPT_REF_INSTRUCTIONS;
+    const intro = opts.introText || '';
+    const introFields = intro ? { textStyle: 'intro', introText: intro } : { textStyle: 'no_intro' };
+    const aspect = opts.aspectRatio ? { aspectRatio: opts.aspectRatio } : {};
+    const base = { mode: 'ai', model: PUBLIC_IMAGE_MODEL, templateMode: 'reference', referenceImage: refs[0], headline, instructions, ...introFields, ...aspect, ...ctaField };
+    if (refs.length > 1) base.variations = refs.map((url) => ({ referenceImage: url, templateMode: 'reference', headline, instructions, ...introFields, ...aspect, ...ctaField }));
+    return base;
+  }
   // Prompts mode: each chosen Prompt-Library prompt becomes ONE creative, generated purely from its
   // instructions via templateMode:'template' (NO reference image, NO saved-layout `template` id).
   // Count of prompts = count of creatives. Banner text (headline) + intro + aspect are untouched.
@@ -41,9 +59,9 @@ export function buildPublicCreative(spec, opts = {}) {
       const intro = opts.introText || '';
       const introFields = intro ? { textStyle: 'intro', introText: intro } : { textStyle: 'no_intro' };
       const aspect = opts.aspectRatio ? { aspectRatio: opts.aspectRatio } : {};
-      const base = { mode: 'ai', model: PUBLIC_IMAGE_MODEL, templateMode: 'template', headline, instructions: prompts[0], ...introFields, ...aspect };
+      const base = { mode: 'ai', model: PUBLIC_IMAGE_MODEL, templateMode: 'template', headline, instructions: prompts[0], ...introFields, ...aspect, ...ctaField };
       // One ad per prompt. When >1, variations REPLACE the inline creative (so the count = prompts.length).
-      if (prompts.length > 1) base.variations = prompts.map((instructions) => ({ templateMode: 'template', headline, instructions, ...introFields, ...aspect }));
+      if (prompts.length > 1) base.variations = prompts.map((instructions) => ({ templateMode: 'template', headline, instructions, ...introFields, ...aspect, ...ctaField }));
       return base;
     }
   }
@@ -70,6 +88,7 @@ export function buildPublicCreative(spec, opts = {}) {
       instructions,
       ...introFields,
       ...aspect,
+      ...ctaField,
       // ALWAYS set a top-level referenceImage: templateMode:'reference' with no reference image
       // is what made the multi-image call error/time out (which then triggered the retry that
       // double-launched). With variations present this top-level one just satisfies validation.
@@ -83,6 +102,7 @@ export function buildPublicCreative(spec, opts = {}) {
         headline,
         ...introFields,
         ...aspect,
+        ...ctaField,
       }));
     }
     return base;

@@ -12,6 +12,7 @@ import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendL
 import { getLaunchPerformance } from './launchPerf.js';
 import { gatherWarmUrls } from './autoOpen.js';
 import { getPromptStore, savePromptStore } from './promptStore.js';
+import { resolvePromptRefs } from './promptRefs.js';
 import { listGreenCampaigns, relaunchCampaign } from './relaunch.js';
 import { listExpandableCampaigns, getCountryBreakdown, probeCampaign, EXP_LOG } from './expansion.js';
 import { buildExpansionTasks, countExpansionTasks, buildVideoLaunchTask } from './expansionRun.js';
@@ -441,6 +442,19 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
     const presetForCategory = customPreset ? {} : await buildPresetMap({ client, user, presetMode: body.presetMode || 'auto', presetId: body.presetId, bidStrategyByFeed });
     const creatives = await resolveCreatives({ client, user, creativeMode: body.creativeMode, creativePresetId: body.creativePresetId });
 
+    // Prompts used as IMAGE REFERENCE: each chosen prompt's preview image goes to the AI as the reference
+    // (uploaded to the Skalio file manager once, then reused forever). Resolved before anything is
+    // recorded, so a failure here launches nothing.
+    let creativeRefImages;
+    if (body.creativeMode === 'ai' && body.creativePreset === 'prompts' && body.promptUse === 'reference') {
+      const { refs, failed } = await resolvePromptRefs(client, body.creativePromptIds);
+      if (failed.length) console.warn(`[prompt refs] ${failed.length} skipped: ${failed.map((f) => `${f.name || f.id} (${f.error})`).join('; ')}`);
+      if (!refs.length) {
+        return res.status(400).json({ error: `None of the chosen prompts could be used as a reference image${failed.length ? ` — ${failed.map((f) => `${f.name || f.id}: ${f.error}`).join('; ')}` : ' — choose at least one prompt'}.` });
+      }
+      creativeRefImages = refs.map((r) => r.url);
+    }
+
     // Per-feed launch counts: each feed launches only the FIRST N previewed keywords (top-N by rank).
     // A keyword at index i launches to feed f only when i < launchCountByFeed[f] (no/blank cap = all).
     // ALL items are still recorded as launched below (dedupe), even ones a feed didn't take — so nothing
@@ -507,6 +521,8 @@ app.post('/api/launch/run', requireAuth, async (req, res) => {
         articleModeByFeed: body.articleModeByFeed || null,   // per-feed AI/manual article (overrides articleMode)
         creativePreset: body.creativePreset, introText: body.introText, aspectRatio: body.aspectRatio,
         creativePrompts: Array.isArray(body.creativePrompts) ? body.creativePrompts : undefined,   // prompts-mode: chosen prompt instructions
+        creativeRefImages,                                                    // prompts-mode (reference): file-manager URLs of the chosen previews
+        cta: typeof body.cta === 'string' ? body.cta.trim().slice(0, 40) : '', // image button label ("Learn More" / "Read More" / custom)
         customPreset,                                                          // Custom Preset: no-preset launch (per-feed bid/budget + hardcoded fields)
         customByFeed: customPreset && body.customByFeed && typeof body.customByFeed === 'object' ? body.customByFeed : undefined,
 

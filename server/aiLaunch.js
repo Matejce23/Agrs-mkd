@@ -239,7 +239,7 @@ export function buildLaunchPayload(spec, opts = {}) {
       creativeMode,
       manualCreativeFiles: manualFiles,
       creativeSettings: {
-        headline: spec.bannerHeadline || '', cta: '', textSource, referenceFile: topReferenceFile,
+        headline: spec.bannerHeadline || '', cta: opts.cta || '', textSource, referenceFile: topReferenceFile,
         creatives,
         imageModel,
         // The dashboard's reference creativeSettings has NO languages / number keys.

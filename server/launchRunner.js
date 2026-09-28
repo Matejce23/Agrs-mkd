@@ -4,7 +4,7 @@
 
 import { buildLaunchPayload, parseGeo, bestImageUrl, imagesFromAds, buildFixCreative, isVideoUrl } from './aiLaunch.js';
 import { buildPublicLaunchPayload } from './aiLaunchV1.js';
-import { DEFAULT_FEEDS, pickFeedDomain } from './launchConfig.js';
+import { DEFAULT_FEEDS, pickFeedDomain, DEFAULT_PROMPT_REF_INSTRUCTIONS } from './launchConfig.js';
 import { classifyCategory, complianceBlock, resolveGeo, CATEGORY_LABEL, normalizeMainKeyword, cleanMainKeyword, geoForLanguage } from './launchClassify.js';
 import { buildAdText } from './launchText.js';
 import { scanImage as realScanImage, visionConfigured } from './complianceVision.js';
@@ -474,6 +474,8 @@ export async function launchOne(client, item, ctx) {
     creativeMode: ctx.opts.creativeMode || 'manual', creatives: ctx.opts.creatives || [],
     creativePreset: ctx.opts.creativePreset, creativeInstructions: ctx.opts.creativeInstructions, introText: ctx.opts.introText,
     creativePrompts: ctx.opts.creativePrompts,   // prompts-mode: chosen prompt instructions (one creative each)
+    creativeRefImages: ctx.opts.creativeRefImages,   // prompts-mode (reference): chosen previews as reference images
+    cta: ctx.opts.cta,                               // on-image button label
     aspectRatio: ctx.opts.aspectRatio, textSource: ctx.opts.textSource,
     domainByFeed, mineStyle: ctx.opts.mineStyle, mineAdsCategory: ctx.opts.mineAdsCategory,
     // tarzoDomain kept for any older callers/tests that read it directly.
@@ -486,6 +488,8 @@ export async function launchOne(client, item, ctx) {
     if (block) {
       const base = (Array.isArray(baseOpts.creativePrompts) && baseOpts.creativePrompts.length) ? baseOpts.creativePrompts : [''];
       baseOpts.creativePrompts = base.map((p) => `${block}\n\n${p || ''}`.trim());
+      // Reference mode: the pills ride along ahead of the default keep-the-design instructions.
+      baseOpts.promptRefInstructions = `${block}\n\n${DEFAULT_PROMPT_REF_INSTRUCTIONS}`;
     }
   }
   // Per-feed article mode: feeds with the same mode launch together; mixed modes split into

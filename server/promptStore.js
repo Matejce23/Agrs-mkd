@@ -31,6 +31,7 @@ function seed() {
     prompts: PROMPT_SEEDS.map((p) => ({ ...p })),
     categories: [...DEFAULT_PROMPT_CATEGORIES],
     imports: [],
+    refHosted: {},
   };
 }
 
@@ -104,7 +105,8 @@ export function getPromptStore() {
     const stored = Array.isArray(s.categories) ? s.categories : [];
     const categories = [...new Set([...stored, ...used])].sort((a, b) => a.localeCompare(b));
     const imports = Array.isArray(s.imports) ? s.imports : [];
-    return maybeImport({ prompts, categories, imports });
+    const refHosted = (s.refHosted && typeof s.refHosted === 'object') ? s.refHosted : {};
+    return maybeImport({ prompts, categories, imports, refHosted });
   } catch {
     return maybeImport(write(seed()));
   }
@@ -116,5 +118,14 @@ export function savePromptStore(data) {
     prompts: Array.isArray(data.prompts) ? data.prompts : cur.prompts,
     categories: Array.isArray(data.categories) ? data.categories : cur.categories,
     imports: cur.imports || [],
+    refHosted: cur.refHosted || {},
   });
+}
+
+// Prompt preview image -> its Skalio file-manager URL, uploaded ONCE and kept forever (keyed by a hash
+// of the image source), so launches reference it directly instead of re-uploading every time.
+export function getHostedRef(key) { return (getPromptStore().refHosted || {})[key] || ''; }
+export function setHostedRef(key, url) {
+  const cur = getPromptStore();
+  write({ ...cur, refHosted: { ...(cur.refHosted || {}), [key]: url } });
 }
