@@ -148,7 +148,7 @@ export default function AILaunchView({ user } = {}) {
   const [launchNote, setLaunchNote] = useState('');     // free-text launch note — shown in Launch History
   const [launchCountByFeed, setLaunchCountByFeed] = useState({});   // per-feed launch cap (top-N of previewed keywords; blank = all)
   const [log, setLog] = useState([]);
-  const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', bidStrategyByFeed: {}, creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, complianceFilter: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', visymoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [], cta: 'Learn More', promptUse: 'reference' });
+  const [p, setP] = useState({ feedProvider: '', feeds: ['tarzo', 'mine'], keyword: '', notes: '', introText: 'Guide To', language: 'EN', mediaType: 'image', lastDays: 7, daysActiveMin: '', daysActiveMax: '', quantity: 5, geoMode: 'competitor', presetSel: 'auto', bidStrategyByFeed: {}, creativeMode: 'ai', creativePresetId: 'general', keywordProvider: 'gemini', textTemplate: 'RSOC Template 5', scanImages: false, complianceFilter: false, concurrency: 4, articleModeByFeed: {}, aspectRatio: '1:1', tarzoDomain: 'auto', mineDomain: 'auto', predictoDomain: 'auto', visymoDomain: 'auto', mineStyle: 'bluen', mineAdsCategory: 'l', textSource: 'keyword', apiVersion: 'v1', extraLanguages: [], cta: 'Learn More' });
   const [ctaOther, setCtaOther] = useState(false);   // CTA dropdown is on "Custom" (free text)
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
@@ -240,10 +240,6 @@ export default function AILaunchView({ user } = {}) {
     creativeInstructions: (p.creativeMode === 'ai' && p.creativePresetId === 'general') ? aiInstr : undefined,
     // Prompts mode: send the chosen prompts' instructions — one creative per prompt.
     creativePrompts: (p.creativeMode === 'ai' && p.creativePresetId === 'prompts') ? chosenPrompts.map((x) => x.text) : undefined,
-    // 'reference' = each chosen prompt's PREVIEW IMAGE is the AI reference (keeps its design, swaps our text);
-    // 'template' = generate from the prompt text (old behaviour).
-    promptUse: (p.creativeMode === 'ai' && p.creativePresetId === 'prompts') ? p.promptUse : undefined,
-    creativePromptIds: (p.creativeMode === 'ai' && p.creativePresetId === 'prompts') ? chosenPrompts.map((x) => x.id) : undefined,
     cta: p.creativeMode === 'ai' ? (p.cta || '').trim() || undefined : undefined,   // on-image button label
     aspectRatio: p.aspectRatio,
     tarzoDomain: p.feeds.includes('tarzo') ? p.tarzoDomain : undefined,
@@ -743,13 +739,6 @@ export default function AILaunchView({ user } = {}) {
                   style={{ ...inp, marginTop: 5, cursor: 'pointer', textAlign: 'left' }}>
                   {chosenPrompts.length ? `${chosenPrompts.length} prompt${chosenPrompts.length === 1 ? '' : 's'} chosen — ${chosenPrompts.length} creative${chosenPrompts.length === 1 ? '' : 's'}` : 'Choose prompts…'}
                 </button>
-              )}
-              {p.creativePresetId === 'prompts' && (
-                <select style={{ ...sel, marginTop: 5 }} value={p.promptUse} onChange={(e) => set('promptUse', e.target.value)}
-                  title="Image reference: the prompt's preview image is copied in style with your headline, intro and CTA. Prompt text: the image is generated from the prompt's written instructions.">
-                  <option value="reference">Use preview image as reference</option>
-                  <option value="template">Use prompt text</option>
-                </select>
               )}
             </div>
           )}
