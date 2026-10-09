@@ -107,3 +107,13 @@ test('resolveGeo — templates vs competitor', () => {
   assert.equal(resolveGeo('t1', []).length, 17);
   assert.deepEqual(resolveGeo('competitor', ['US', 'CA']), ['US', 'CA']);
 });
+
+test('government -> Credit (housing and lawyer rules still win)', async () => {
+  const { classifyCategory } = await import('./launchClassify.js');
+  assert.equal(classifyCategory('Government Grants For Seniors'), 'credit');
+  assert.equal(classifyCategory('Government Phones For Seniors'), 'credit');
+  assert.equal(classifyCategory('Governments Benefits 2026'), 'credit');
+  assert.equal(classifyCategory('Government Housing Programs'), 'housing');
+  assert.equal(classifyCategory('Government Lawyers'), 'none');
+  assert.equal(classifyCategory('governance software'), 'none');
+});

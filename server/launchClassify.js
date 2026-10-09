@@ -92,6 +92,9 @@ export const CREDIT_TERMS = [
   // (\bpays?\b) so it does NOT match "payments" — that gap put financing offers in No-special.
   'payment',
   'assistance program', 'trial', 'clinical trial',
+  // Government programs/benefits/aid are financial assistance -> Credit (FB "Financial products & services").
+  // Housing words still win ("government housing" -> Housing), and "lawyer" still forces No special.
+  'government',
 ];
 // leading-boundary credit terms: "financ" catches finance / finances / financing / financed /
 // financial (and the French "financement"), which whole-word matching misses entirely. Meta treats
