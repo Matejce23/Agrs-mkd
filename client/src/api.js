@@ -17,6 +17,8 @@ async function req(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
+    // Not on the site allow-list -> drop the session and show the "site is down" page.
+    if (res.status === 503 && body.unavailable) { setToken(null); window.location.replace('/unavailable'); }
     throw new Error(body.error || `Request failed (${res.status})`);
   }
   return res.json();

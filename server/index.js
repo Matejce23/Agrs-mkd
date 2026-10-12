@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 
 import { verifyCredentials, getUserByUsername } from './store.js';
-import { issueSession, requireAuth } from './auth.js';
+import { issueSession, requireAuth, siteAllowed, UNAVAILABLE } from './auth.js';
 import { RULE_TYPES, METRICS, OPS, ACTIONS } from './ruleEngine.js';
 import { getState, saveRules, saveBot, resetRules, saveSettings, getLog, appendLaunchLog, getLaunchLog, recordLaunchedKeywords, removeLaunchedKeywords, clearLaunchedKeywords, getLaunchedKeywords, appendRelaunchHistory, getRelaunchHistory, appendLaunchHistory, getLaunchHistory, getLaunchHistoryEntry, setLaunchEntryPerf, recordWarmArticles, clearWarmArticles, appendExpansionHistory, getExpansionHistory } from './rulesStore.js';
 import { getLaunchPerformance } from './launchPerf.js';
@@ -45,8 +45,17 @@ const app = express();
 app.use(express.json({ limit: '25mb' })); // large AI-launch batches (items + fix creatives)
 
 // ---- auth ----
+// The "site is down" page shown to anyone not on the SITE_USERS allow-list. Plain, unbranded, real 503.
+const UNAVAILABLE_HTML = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>503 Service Unavailable</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fff;color:#222;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+main{text-align:center;padding:24px}h1{font-size:28px;font-weight:600;margin:0 0 10px}p{margin:0;color:#666;font-size:15px}</style></head>
+<body><main><h1>503 Service Unavailable</h1><p>The server is temporarily unable to handle your request. Please try again later.</p></main></body></html>`;
+app.get('/unavailable', (req, res) => res.status(503).set('Cache-Control', 'no-store').type('html').send(UNAVAILABLE_HTML));
+
 app.post('/api/login', (req, res) => {
   const { username, password } = req.body || {};
+  // Not on the allow-list -> "site down", whatever the password (a wrong-password message would show it works).
+  if (!siteAllowed(username)) return res.status(503).json(UNAVAILABLE);
   const user = verifyCredentials(username, password);
   if (!user) return res.status(401).json({ error: 'Invalid username or password' });
   res.json({ token: issueSession(user), user });
